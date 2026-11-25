@@ -216,7 +216,7 @@ object TvAmbient {
      * whenever TV ambient is not disabled ("none"), even when a fixed ambient color is selected.
      */
     fun applyChannelOverride(context: Context, scope: CoroutineScope, urls: List<String?>) {
-        val prefKey = context.prefs().getString(C.TV_AMBIENT_COLOR, "violet") ?: "violet"
+        val prefKey = context.prefs().getString(C.TV_AMBIENT_COLOR, "kick_green") ?: "kick_green"
         if (prefKey == "none") return
         val list = urls.filterNot { it.isNullOrBlank() }.map { it!! }.distinct()
         if (list.isEmpty()) return

@@ -23,7 +23,7 @@
                 android:id="@+id/searchView"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:imeOptions="flagNoFullscreen"
+                android:imeOptions="actionSearch|flagNoFullscreen"
                 android:inputType="textAutoComplete"
                 android:textDirection="locale"
                 app:iconifiedByDefault="false"

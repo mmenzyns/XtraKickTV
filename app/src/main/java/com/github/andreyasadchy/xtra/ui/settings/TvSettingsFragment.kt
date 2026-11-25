@@ -1462,7 +1462,7 @@ class TvSettingsFragment : Fragment() {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (item.key == C.TV_AMBIENT_COLOR && item.kind is Kind.Choice) {
-                        val colorInt = TvAmbient.colorOf(item.kind.value ?: "violet")
+                        val colorInt = TvAmbient.colorOf(item.kind.value ?: "kick_green")
                         if (colorInt != null) {
                             Box(
                                 Modifier
@@ -1516,7 +1516,7 @@ class TvSettingsFragment : Fragment() {
                 }
                 is Kind.Choice -> {
                     if (inlineRightBadge == null && item.key == C.TV_AMBIENT_COLOR) {
-                        val colorInt = TvAmbient.colorOf(k.value ?: "violet")
+                        val colorInt = TvAmbient.colorOf(k.value ?: "kick_green")
                         if (colorInt != null) {
                             Box(
                                 Modifier

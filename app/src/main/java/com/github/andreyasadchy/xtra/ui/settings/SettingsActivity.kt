@@ -2224,7 +2224,7 @@ class SettingsActivity : AppCompatActivity() {
             }
             // the ambiance color is drawn when the app starts: it offers to restart it
             findPreference<ListPreference>(C.TV_AMBIENT_COLOR)?.setOnPreferenceChangeListener { _, newValue ->
-                if (newValue != requireContext().prefs().getString(C.TV_AMBIENT_COLOR, "violet")) {
+                if (newValue != requireContext().prefs().getString(C.TV_AMBIENT_COLOR, "kick_green")) {
                     (requireActivity() as? SettingsActivity)?.setResult()
                     requireContext().getAlertDialogBuilder()
                         .setMessage(R.string.tv_ambient_restart)
