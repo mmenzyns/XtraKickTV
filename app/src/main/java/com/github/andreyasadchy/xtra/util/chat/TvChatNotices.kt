@@ -188,7 +188,7 @@ object TvChatNotices {
         remainingSeconds: Long? = null,
     ): String {
         if (remainingSeconds != null && remainingSeconds > 0L) {
-            val waitText = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getDurationFromSeconds(
+            val waitText = com.github.andreyasadchy.xtra.util.KickApiHelper.getDurationFromSeconds(
                 context,
                 remainingSeconds.coerceAtLeast(1L).toString()
             )
@@ -197,7 +197,7 @@ object TvChatNotices {
         return when (code?.trim()) {
             "FOLLOWERS_ONLY", "msg_followersonly", "msg_followersonly_zero" -> {
                 if (followersMinutes != null && followersMinutes > 0) {
-                    val duration = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getDurationFromSeconds(
+                    val duration = com.github.andreyasadchy.xtra.util.KickApiHelper.getDurationFromSeconds(
                         context,
                         (followersMinutes * 60).toString()
                     )
@@ -208,7 +208,7 @@ object TvChatNotices {
             }
             "msg_followersonly_followed" -> {
                 if (followersMinutes != null && followersMinutes > 0) {
-                    val duration = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getDurationFromSeconds(
+                    val duration = com.github.andreyasadchy.xtra.util.KickApiHelper.getDurationFromSeconds(
                         context,
                         (followersMinutes * 60).toString()
                     )

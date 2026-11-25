@@ -56,7 +56,7 @@ import coil3.compose.AsyncImage
 import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.model.ui.Game
 import com.github.andreyasadchy.xtra.model.ui.Stream
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -589,7 +589,7 @@ object TvBlacklist {
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        val avatar = ch.avatarUrl?.let { TwitchApiHelper.getProfileImage(it) ?: it }
+                                        val avatar = ch.avatarUrl?.let { KickApiHelper.getTemplateUrl(it, "profileimage") ?: it }
                                         if (!avatar.isNullOrBlank()) {
                                             AsyncImage(
                                                 model = avatar,
@@ -675,7 +675,7 @@ object TvBlacklist {
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        val art = cat.boxArtUrl?.let { TwitchApiHelper.getGameBoxArt(it) ?: it }
+                                        val art = cat.boxArtUrl?.let { KickApiHelper.getTemplateUrl(it, "game") ?: it }
                                         if (!art.isNullOrBlank()) {
                                             AsyncImage(
                                                 model = art,

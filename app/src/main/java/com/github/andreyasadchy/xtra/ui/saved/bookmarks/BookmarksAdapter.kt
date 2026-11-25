@@ -28,8 +28,8 @@ import com.github.andreyasadchy.xtra.ui.game.GameMediaFragmentDirections
 import com.github.andreyasadchy.xtra.ui.game.GamePagerFragmentDirections
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper.getDurationFromSeconds
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper.getDurationFromSeconds
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -115,7 +115,7 @@ class BookmarksAdapter(
                             }
                         )
                     }
-                    val durationSeconds = item.duration?.let { duration -> duration.toIntOrNull() ?: TwitchApiHelper.getDuration(duration) }
+                    val durationSeconds = item.duration?.let { duration -> duration.toLongOrNull() ?: KickApiHelper.getDuration(duration)?.toLong() }
                     val position = item.videoId?.toLongOrNull()?.let { id -> positions?.find { it.id == id }?.position }
                     val ignore = ignored?.find { it.userId == item.userId } != null
                     val isTv = com.github.andreyasadchy.xtra.ui.view.TvUi.isTv(context)
@@ -124,14 +124,14 @@ class BookmarksAdapter(
                         channelId = item.userId,
                         channelLogin = item.userLogin,
                         channelName = item.userName,
-                        channelImageURL = item.userLogo,
+                        profileImageUrl = item.userLogo,
                         gameId = item.gameId,
                         gameSlug = item.gameSlug,
                         gameName = item.gameName,
                         title = item.title,
-                        thumbnailURL = item.thumbnail,
-                        createdAt = item.createdAt,
-                        durationSeconds = durationSeconds,
+                        thumbnailUrl = item.thumbnail,
+                        uploadDate = item.createdAt,
+                        duration = item.duration,
                         type = item.type,
                         animatedPreviewURL = item.animatedPreviewURL,
                     )
@@ -187,7 +187,7 @@ class BookmarksAdapter(
                                                     channelId = item.userId,
                                                     channelLogin = item.userLogin,
                                                     channelName = item.userName,
-                                                    channelImageURL = item.userLogo,
+                                                    profileImageUrl = item.userLogo,
                                                 ),
                                                 null,
                                             )
@@ -244,7 +244,7 @@ class BookmarksAdapter(
                     if (item.createdAt != null) {
                         val text = item.createdAt?.let { createdAt ->
                             Instant.parseOrNull(createdAt)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let {
-                                TwitchApiHelper.formatDate(context, it)
+                                KickApiHelper.formatDate(context, it)
                             }
                         }
                         if (text != null) {
@@ -290,7 +290,7 @@ class BookmarksAdapter(
                         duration.visibility = View.GONE
                     }
                     if (item.type != null) {
-                        val text = TwitchApiHelper.getType(context, item.type)
+                        val text = KickApiHelper.getType(context, item.type)
                         if (text != null) {
                             type.visibility = View.VISIBLE
                             type.text = text
@@ -381,13 +381,13 @@ class BookmarksAdapter(
                                             channelId = item.userId,
                                             channelLogin = item.userLogin,
                                             channelName = item.userName,
-                                            channelImageURL = item.userLogo,
+                                            profileImageUrl = item.userLogo,
                                             gameId = item.gameId,
                                             gameName = item.gameName,
                                             title = item.title,
-                                            thumbnailURL = item.thumbnail,
-                                            createdAt = item.createdAt,
-                                            durationSeconds = durationSeconds,
+                                            thumbnailUrl = item.thumbnail,
+                                            uploadDate = item.createdAt,
+                                            duration = item.duration,
                                             type = item.type,
                                             animatedPreviewURL = item.animatedPreviewURL,
                                         )

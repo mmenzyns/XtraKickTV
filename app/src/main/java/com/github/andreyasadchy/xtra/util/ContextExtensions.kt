@@ -22,11 +22,71 @@ import com.github.andreyasadchy.xtra.R
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.color.DynamicColorsOptions
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.chromium.net.CronetException
+import org.chromium.net.UrlResponseInfo
+import org.chromium.net.apihelpers.ByteArrayCronetCallback
+import org.chromium.net.apihelpers.CronetRequestCompletionListener
+import java.io.IOException
 import java.util.Locale
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 fun Context.prefs(): SharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
 
-fun Context.tokenPrefs(): SharedPreferences = getSharedPreferences("prefs2", Context.MODE_PRIVATE)
+fun Context.app(): com.github.andreyasadchy.xtra.XtraApp = applicationContext as com.github.andreyasadchy.xtra.XtraApp
+
+private const val LEGACY_TOKEN_PREFS_NAME = "prefs2"
+private const val TOKEN_PREFS_NAME = "prefs2_secure"
+private val tokenPrefsLock = Any()
+
+@Volatile
+private var tokenPrefsInstance: SharedPreferences? = null
+
+fun Context.tokenPrefs(): SharedPreferences {
+    tokenPrefsInstance?.let { return it }
+    synchronized(tokenPrefsLock) {
+        tokenPrefsInstance?.let { return it }
+        val app = applicationContext
+        val instance = KeystoreTokenPrefs.create(app, TOKEN_PREFS_NAME)
+        val legacy = app.getSharedPreferences(LEGACY_TOKEN_PREFS_NAME, Context.MODE_PRIVATE)
+        if (instance.migrateLegacy(legacy)) app.deleteSharedPreferences(LEGACY_TOKEN_PREFS_NAME)
+        tokenPrefsInstance = instance
+        return instance
+    }
+}
+
+fun SharedPreferences.safeGetBoolean(key: String, defValue: Boolean): Boolean =
+    try {
+        getBoolean(key, defValue)
+    } catch (_: ClassCastException) {
+        runCatching { getString(key, null) }.getOrNull()?.toBooleanStrictOrNull() ?: defValue
+    }
+
+fun getByteArrayCronetCallback(
+    continuation: Continuation<Pair<UrlResponseInfo, ByteArray>>,
+    shouldFollowRedirect: (String?) -> Boolean = { true },
+): ByteArrayCronetCallback {
+    return object : ByteArrayCronetCallback() {
+        override fun shouldFollowRedirect(info: UrlResponseInfo?, newLocationUrl: String?): Boolean {
+            return shouldFollowRedirect(newLocationUrl)
+        }
+    }.also {
+        it.addCompletionListener(object : CronetRequestCompletionListener<ByteArray> {
+            override fun onFailed(info: UrlResponseInfo?, exception: CronetException) {
+                continuation.resumeWithException(exception)
+            }
+
+            override fun onCanceled(info: UrlResponseInfo?) {
+                continuation.resumeWithException(IOException("The request was canceled!"))
+            }
+
+            override fun onSucceeded(info: UrlResponseInfo, body: ByteArray) {
+                continuation.resume(Pair(info, body))
+            }
+        })
+    }
+}
 
 fun Activity.applyTheme() {
     // On Android 15, wrong language is used when multiple languages are set in device settings

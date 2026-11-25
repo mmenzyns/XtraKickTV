@@ -33,7 +33,6 @@ import com.github.andreyasadchy.xtra.ui.download.DownloadDialog
 import com.github.andreyasadchy.xtra.ui.game.GamePagerFragmentArgs
 import com.github.andreyasadchy.xtra.ui.game.videos.GameVideosViewModel.Companion.GameVideosViewModelFactory
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -75,8 +74,6 @@ class GameVideosFragment : PagedListFragment(), Scrollable, Sortable, VideosSort
                 requireContext().filesDir.path,
                 it,
                 requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                TwitchApiHelper.getGQLHeaders(requireContext()),
-                TwitchApiHelper.getHelixHeaders(requireContext()),
             )
         }, showGame = false)
         setAdapter(binding.recyclerView, pagingAdapter)
@@ -95,9 +92,7 @@ class GameVideosFragment : PagedListFragment(), Scrollable, Sortable, VideosSort
                 val sortValues = args.gameId?.let { viewModel.getGameSort(it) } ?: viewModel.getGameSort("default")
                 viewModel.setFilter(
                     sort = sortValues?.videoSort,
-                    period = if (!TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()) {
-                        sortValues?.videoPeriod
-                    } else null,
+                    period = sortValues?.videoPeriod,
                     type = sortValues?.videoType,
                     languages = sortValues?.videoLanguages?.split(',')?.toTypedArray(),
                 )
@@ -198,15 +193,13 @@ class GameVideosFragment : PagedListFragment(), Scrollable, Sortable, VideosSort
                     args.gameId?.let { id ->
                         val item = viewModel.getGameSort(id)?.apply {
                             videoSort = sort
-                            if (!TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()) {
-                                videoPeriod = period
-                            }
+                            videoPeriod = period
                             videoType = type
                             videoLanguages = languages.takeIf { it.isNotEmpty() }?.joinToString(",")
                         } ?: GameSort(
                             id = id,
                             videoSort = sort,
-                            videoPeriod = if (!TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()) period else null,
+                            videoPeriod = period,
                             videoType = type,
                             videoLanguages = languages.takeIf { it.isNotEmpty() }?.joinToString(",")
                         )
@@ -216,15 +209,13 @@ class GameVideosFragment : PagedListFragment(), Scrollable, Sortable, VideosSort
                 if (saveDefault) {
                     val item = viewModel.getGameSort("default")?.apply {
                         videoSort = sort
-                        if (!TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()) {
-                            videoPeriod = period
-                        }
+                        videoPeriod = period
                         videoType = type
                         videoLanguages = languages.takeIf { it.isNotEmpty() }?.joinToString(",")
                     } ?: GameSort(
                         id = "default",
                         videoSort = sort,
-                        videoPeriod = if (!TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()) period else null,
+                        videoPeriod = period,
                         videoType = type,
                         videoLanguages = languages.takeIf { it.isNotEmpty() }?.joinToString(",")
                     )

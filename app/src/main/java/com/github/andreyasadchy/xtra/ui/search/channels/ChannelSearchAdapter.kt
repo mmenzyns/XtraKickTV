@@ -19,7 +19,7 @@ import com.github.andreyasadchy.xtra.databinding.FragmentSearchChannelsListItemB
 import com.github.andreyasadchy.xtra.model.ui.User
 import com.github.andreyasadchy.xtra.ui.channel.ChannelPagerFragmentDirections
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 
 class ChannelSearchAdapter(
@@ -90,11 +90,11 @@ class ChannelSearchAdapter(
                     }
                     if (item.followerCount != null) {
                         userFollowers.visibility = View.VISIBLE
-                        val count = item.followerCount
+                        val count = item.followerCount ?: 0
                         userFollowers.text = context.resources.getQuantityString(
                             R.plurals.followers,
                             count,
-                            TwitchApiHelper.formatCount(count, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                            KickApiHelper.formatCount(count, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                         )
                     } else {
                         userFollowers.visibility = View.GONE

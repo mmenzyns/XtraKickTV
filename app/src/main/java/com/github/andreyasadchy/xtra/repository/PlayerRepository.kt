@@ -3,14 +3,8 @@ package com.github.andreyasadchy.xtra.repository
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.http.HttpEngine
-import android.net.http.ProxyOptions
-import android.util.Base64
-import androidx.core.net.toUri
-import com.apollographql.apollo.api.CustomScalarAdapters
-import com.apollographql.apollo.api.json.buildJsonString
-import com.apollographql.apollo.api.json.jsonReader
-import com.apollographql.apollo.api.json.writeObject
-import com.apollographql.apollo.api.parseResponse
+import android.os.Build
+import android.os.ext.SdkExtensions
 import com.github.andreyasadchy.xtra.BuildConfig
 import com.github.andreyasadchy.xtra.db.CustomProxiesDao
 import com.github.andreyasadchy.xtra.db.PlaybackStatesDao
@@ -19,73 +13,74 @@ import com.github.andreyasadchy.xtra.db.StreamProxiesDao
 import com.github.andreyasadchy.xtra.db.TranslatedChannelsDao
 import com.github.andreyasadchy.xtra.db.VideoPositionsDao
 import com.github.andreyasadchy.xtra.db.VideoSwapDao
-import com.github.andreyasadchy.xtra.graphql.StreamPlaybackAccessTokenQuery
-import com.github.andreyasadchy.xtra.graphql.type.BadgeImageSize
-import com.github.andreyasadchy.xtra.graphql.type.EmoteType
 import com.github.andreyasadchy.xtra.model.PlaybackState
 import com.github.andreyasadchy.xtra.model.VideoPosition
 import com.github.andreyasadchy.xtra.model.VideoQuality
-import com.github.andreyasadchy.xtra.model.chat.CheerEmote
 import com.github.andreyasadchy.xtra.model.chat.Emote
 import com.github.andreyasadchy.xtra.model.chat.RecentEmote
-import com.github.andreyasadchy.xtra.model.chat.TwitchBadge
-import com.github.andreyasadchy.xtra.model.chat.TwitchEmote
-import com.github.andreyasadchy.xtra.model.gql.playlist.PlaybackAccessTokenResponse
-import com.github.andreyasadchy.xtra.model.misc.BTTVResponse
-import com.github.andreyasadchy.xtra.model.misc.FFZChannelResponse
-import com.github.andreyasadchy.xtra.model.misc.FFZGlobalResponse
-import com.github.andreyasadchy.xtra.model.misc.FFZResponse
-import com.github.andreyasadchy.xtra.model.misc.RecentMessagesResponse
-import com.github.andreyasadchy.xtra.model.misc.STVChannelResponse
-import com.github.andreyasadchy.xtra.model.misc.STVEmoteSetResponse
+import com.github.andreyasadchy.xtra.model.misc.StvChannelResponse
+import com.github.andreyasadchy.xtra.model.misc.StvGlobalResponse
+import com.github.andreyasadchy.xtra.model.misc.StvResponse
 import com.github.andreyasadchy.xtra.model.ui.CustomProxy
 import com.github.andreyasadchy.xtra.model.ui.StreamProxy
 import com.github.andreyasadchy.xtra.model.ui.TranslatedChannel
+import com.github.andreyasadchy.xtra.model.ui.Video
 import com.github.andreyasadchy.xtra.model.ui.VideoSwap
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.prefs
+import com.github.andreyasadchy.xtra.util.HttpEngineUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils
-import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
+import com.github.andreyasadchy.xtra.util.NetworkUtils.useCancellable
+import com.github.andreyasadchy.xtra.util.getByteArrayCronetCallback
+import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.buffer
-import okio.source
 import org.chromium.net.CronetEngine
-import org.chromium.net.CronetProvider
-import org.chromium.net.QuicOptions
 import org.chromium.net.apihelpers.UploadDataProviders
-import org.json.JSONException
 import org.json.JSONObject
-import java.net.InetSocketAddress
-import java.net.Proxy
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.TimeUnit
-import kotlin.math.roundToInt
-import kotlin.random.Random
-import kotlin.uuid.Uuid
+import java.util.zip.DeflaterOutputStream
+import java.util.zip.InflaterOutputStream
 
 class PlayerRepository(
+    private val context: Context,
     private val httpEngine: Lazy<HttpEngine?>,
     private val cronetEngine: Lazy<CronetEngine?>,
     private val cronetExecutor: Lazy<ExecutorService>,
     private val okHttpClient: Lazy<OkHttpClient>,
     private val json: Json,
+    private val kickRepository: KickRepository,
     private val recentEmotes: RecentEmotesDao,
     private val translatedChannelsDao: TranslatedChannelsDao,
     private val customProxiesDao: CustomProxiesDao,
@@ -93,1026 +88,479 @@ class PlayerRepository(
     private val videoSwapDao: VideoSwapDao,
     private val videoPositions: VideoPositionsDao,
     private val playbackStatesDao: PlaybackStatesDao,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
 ) {
 
-    suspend fun loadStreamPlaylistUrl(context: Context, networkLibrary: String?, gqlHeaders: Map<String, String>, channelLogin: String, platform: String?, playerType: String?, supportedCodecs: String?, proxyPlaybackAccessToken: Boolean, proxyHost: String?, proxyPort: Int?, proxyUser: String?, proxyPassword: String?, proxyTimeout: Int?, enableIntegrity: Boolean): String = withContext(Dispatchers.IO) {
-        val platform = platform?.takeIf { it.isNotBlank() } ?: "web"
-        val playerType = playerType?.takeIf { it.isNotBlank() } ?: "site"
-        val accessToken = loadStreamPlaybackAccessToken(context, networkLibrary, gqlHeaders, channelLogin, platform, playerType, proxyPlaybackAccessToken, proxyHost, proxyPort, proxyUser, proxyPassword, proxyTimeout, enableIntegrity).let { token ->
-            if (token.second?.contains("\"forbidden\":true") == true && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                loadStreamPlaybackAccessToken(context, networkLibrary, gqlHeaders.filterNot { it.key == C.HEADER_TOKEN }, channelLogin, platform, playerType, proxyPlaybackAccessToken, proxyHost, proxyPort, proxyUser, proxyPassword, proxyTimeout, enableIntegrity)
-            } else token
-        }
-        val signature = accessToken.first
-        val token = accessToken.second
-        "https://usher.ttvnw.net/api/v2/channel/hls/${channelLogin}.m3u8".toUri().buildUpon().apply {
-            appendQueryParameter("allow_source", "true")
-            appendQueryParameter("allow_audio_only", "true")
-            appendQueryParameter("fast_bread", "true") // low latency
-            appendQueryParameter("include_unavailable", "true")
-            appendQueryParameter("multigroup_video", "false")
-            appendQueryParameter("p", Random.nextInt(9999999).toString())
-            appendQueryParameter("platform", platform)
-            appendQueryParameter("playlist_include_framerate", "true")
-            signature?.let { appendQueryParameter("sig", it) }
-            if (!supportedCodecs.isNullOrBlank()) {
-                appendQueryParameter("supported_codecs", supportedCodecs)
-            }
-            token?.let { appendQueryParameter("token", it) }
-        }.build().toString()
+    val resolutionChangeFlow = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val qualityChangeFlow = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    suspend fun loadStreamPlaylistUrl(
+        channelLogin: String,
+        channelId: String? = null,
+        forceRefresh: Boolean = true,
+    ): String = withContext(Dispatchers.IO) {
+        val slug = channelLogin.trim().ifBlank { channelId?.trim().orEmpty() }
+        kickRepository.getPlaybackUrl(slug, forceRefresh = forceRefresh)
+            ?.takeIf { it.isNotBlank() }
+            ?: throw IOException("Kick stream playback URL unavailable for $slug")
     }
 
-    private suspend fun loadStreamPlaybackAccessToken(context: Context, networkLibrary: String?, gqlHeaders: Map<String, String>, channelLogin: String, platform: String, playerType: String, proxyPlaybackAccessToken: Boolean, proxyHost: String?, proxyPort: Int?, proxyUser: String?, proxyPassword: String?, proxyTimeout: Int?, enableIntegrity: Boolean): Pair<String?, String?> = withContext(Dispatchers.IO) {
-        val accessTokenHeaders = if (enableIntegrity) {
-            gqlHeaders
-        } else {
-            gqlHeaders.toMutableMap().apply {
-                put("X-Device-Id", Uuid.random().toHexString())
-            }
-        }
-        val url = "https://gql.twitch.tv/gql"
-        val proxyRequestHeaders = accessTokenHeaders.filterKeys { it == C.HEADER_CLIENT_ID || it == "X-Device-Id" }
-        try {
-            val response = if (proxyPlaybackAccessToken && !proxyHost.isNullOrBlank() && proxyPort != null) {
-                val body = graphQLRepository.getPlaybackAccessTokenRequestBody(channelLogin, "", platform, playerType)
-                when {
-                    networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                        val proxyEngine = (context.applicationContext as com.github.andreyasadchy.xtra.XtraApp)
-                            .xtraModule.getOrCreateProxyHttpEngine(context, proxyHost, proxyPort, proxyUser, proxyPassword)
-                        if (proxyEngine != null) {
-                            val response = suspendCancellableCoroutine { continuation ->
-                                val timeout = NetworkUtils.HttpEngineTimeout(proxyTimeout?.toLong() ?: 3000)
-                                val request = proxyEngine.newUrlRequestBuilder(
-                                    url,
-                                    cronetExecutor.value,
-                                    NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                                ).apply {
-                                    proxyRequestHeaders.forEach { addHeader(it.key, it.value) }
-                                    addHeader("Content-Type", "application/json")
-                                    setUploadDataProvider(NetworkUtils.ByteArrayUploadProvider(body.toByteArray()), cronetExecutor.value)
-                                }.build()
-                                timeout.start(request, continuation)
-                                request.start()
-                                continuation.invokeOnCancellation {
-                                    request.cancel()
-                                    timeout.stop()
-                                }
-                            }
-                            json.decodeFromString<PlaybackAccessTokenResponse>(response.body.decodeToString())
-                        } else {
-                            okHttpClient.value.newBuilder().apply {
-                                val proxyTimeout = proxyTimeout?.toLong() ?: 3000
-                                connectTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                writeTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                readTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort)))
-                                if (!proxyUser.isNullOrBlank() && !proxyPassword.isNullOrBlank()) {
-                                    proxyAuthenticator { _, response ->
-                                        response.request.newBuilder().header(
-                                            "Proxy-Authorization", Credentials.basic(proxyUser, proxyPassword)
-                                        ).build()
-                                    }
-                                }
-                            }.build().newCall(Request.Builder().apply {
-                                url(url)
-                                proxyRequestHeaders.forEach {
-                                    addHeader(it.key, it.value)
-                                }
-                                header("Content-Type", "application/json")
-                                post(body.toRequestBody())
-                            }.build()).executeAsync().use { response ->
-                                json.decodeFromString<PlaybackAccessTokenResponse>(response.body.string())
-                            }
-                        }
-                    }
-                    networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                        val proxyEngine = (context.applicationContext as com.github.andreyasadchy.xtra.XtraApp)
-                            .xtraModule.getOrCreateProxyCronetEngine(context, proxyHost, proxyPort, proxyUser, proxyPassword)
-                        if (proxyEngine != null) {
-                            val response = suspendCancellableCoroutine { continuation ->
-                                val timeout = NetworkUtils.CronetTimeout(proxyTimeout?.toLong() ?: 3000)
-                                val request = proxyEngine.newUrlRequestBuilder(
-                                    url,
-                                    NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                                    cronetExecutor.value
-                                ).apply {
-                                    proxyRequestHeaders.forEach { addHeader(it.key, it.value) }
-                                    addHeader("Content-Type", "application/json")
-                                    setUploadDataProvider(UploadDataProviders.create(body.toByteArray()), cronetExecutor.value)
-                                }.build()
-                                timeout.start(request, continuation)
-                                request.start()
-                                continuation.invokeOnCancellation {
-                                    request.cancel()
-                                    timeout.stop()
-                                }
-                            }
-                            json.decodeFromString<PlaybackAccessTokenResponse>(response.body.decodeToString())
-                        } else {
-                            okHttpClient.value.newBuilder().apply {
-                                val proxyTimeout = proxyTimeout?.toLong() ?: 3000
-                                connectTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                writeTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                readTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort)))
-                                if (!proxyUser.isNullOrBlank() && !proxyPassword.isNullOrBlank()) {
-                                    proxyAuthenticator { _, response ->
-                                        response.request.newBuilder().header(
-                                            "Proxy-Authorization", Credentials.basic(proxyUser, proxyPassword)
-                                        ).build()
-                                    }
-                                }
-                            }.build().newCall(Request.Builder().apply {
-                                url(url)
-                                proxyRequestHeaders.forEach {
-                                    addHeader(it.key, it.value)
-                                }
-                                header("Content-Type", "application/json")
-                                post(body.toRequestBody())
-                            }.build()).executeAsync().use { response ->
-                                json.decodeFromString<PlaybackAccessTokenResponse>(response.body.string())
-                            }
-                        }
-                    }
-                    else -> {
-                        okHttpClient.value.newBuilder().apply {
-                            val proxyTimeout = proxyTimeout?.toLong() ?: 3000
-                            connectTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                            writeTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                            readTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                            proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort)))
-                            if (!proxyUser.isNullOrBlank() && !proxyPassword.isNullOrBlank()) {
-                                proxyAuthenticator { _, response ->
-                                    response.request.newBuilder().header(
-                                        "Proxy-Authorization", Credentials.basic(proxyUser, proxyPassword)
-                                    ).build()
-                                }
-                            }
-                        }.build().newCall(Request.Builder().apply {
-                            url(url)
-                            proxyRequestHeaders.forEach {
-                                addHeader(it.key, it.value)
-                            }
-                            header("Content-Type", "application/json")
-                            post(body.toRequestBody())
-                        }.build()).executeAsync().use { response ->
-                            json.decodeFromString<PlaybackAccessTokenResponse>(response.body.string())
-                        }
-                    }
-                }
-            } else {
-                graphQLRepository.loadPlaybackAccessToken(
-                    networkLibrary = networkLibrary,
-                    headers = accessTokenHeaders,
-                    login = channelLogin,
-                    platform = platform,
-                    playerType = playerType,
-                )
-            }
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            response.data!!.streamPlaybackAccessToken!!.let {
-                it.signature to it.value
-            }
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-            val response = if (proxyPlaybackAccessToken && !proxyHost.isNullOrBlank() && proxyPort != null) {
-                val query = StreamPlaybackAccessTokenQuery(channelLogin, platform, playerType)
-                val body = buildJsonString {
-                    query.apply {
-                        writeObject {
-                            name("variables")
-                            writeObject {
-                                serializeVariables(this, CustomScalarAdapters.Empty, false)
-                            }
-                            name("query")
-                            value(document().replaceFirst(name(), "null"))
-                        }
-                    }
-                }
-                when {
-                    networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                        val proxyEngine = (context.applicationContext as com.github.andreyasadchy.xtra.XtraApp)
-                            .xtraModule.getOrCreateProxyHttpEngine(context, proxyHost, proxyPort, proxyUser, proxyPassword)
-                        if (proxyEngine != null) {
-                            val response = suspendCancellableCoroutine { continuation ->
-                                val timeout = NetworkUtils.HttpEngineTimeout(proxyTimeout?.toLong() ?: 3000)
-                                val request = proxyEngine.newUrlRequestBuilder(
-                                    url,
-                                    cronetExecutor.value,
-                                    NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                                ).apply {
-                                    proxyRequestHeaders.forEach { addHeader(it.key, it.value) }
-                                    addHeader("Content-Type", "application/json")
-                                    setUploadDataProvider(NetworkUtils.ByteArrayUploadProvider(body.toByteArray()), cronetExecutor.value)
-                                }.build()
-                                timeout.start(request, continuation)
-                                request.start()
-                                continuation.invokeOnCancellation {
-                                    request.cancel()
-                                    timeout.stop()
-                                }
-                            }
-                            response.body.inputStream().source().buffer().jsonReader().use {
-                                query.parseResponse(it)
-                            }
-                        } else {
-                            okHttpClient.value.newBuilder().apply {
-                                val proxyTimeout = proxyTimeout?.toLong() ?: 3000
-                                connectTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                writeTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                readTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort)))
-                                if (!proxyUser.isNullOrBlank() && !proxyPassword.isNullOrBlank()) {
-                                    proxyAuthenticator { _, response ->
-                                        response.request.newBuilder().header(
-                                            "Proxy-Authorization", Credentials.basic(proxyUser, proxyPassword)
-                                        ).build()
-                                    }
-                                }
-                            }.build().newCall(Request.Builder().apply {
-                                url(url)
-                                proxyRequestHeaders.forEach {
-                                    addHeader(it.key, it.value)
-                                }
-                                header("Content-Type", "application/json")
-                                post(body.toRequestBody())
-                            }.build()).executeAsync().use { response ->
-                                response.body.byteStream().source().buffer().jsonReader().use {
-                                    query.parseResponse(it)
-                                }
-                            }
-                        }
-                    }
-                    networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                        val proxyEngine = (context.applicationContext as com.github.andreyasadchy.xtra.XtraApp)
-                            .xtraModule.getOrCreateProxyCronetEngine(context, proxyHost, proxyPort, proxyUser, proxyPassword)
-                        if (proxyEngine != null) {
-                            val response = suspendCancellableCoroutine { continuation ->
-                                val timeout = NetworkUtils.CronetTimeout(proxyTimeout?.toLong() ?: 3000)
-                                val request = proxyEngine.newUrlRequestBuilder(
-                                    url,
-                                    NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                                    cronetExecutor.value
-                                ).apply {
-                                    proxyRequestHeaders.forEach { addHeader(it.key, it.value) }
-                                    addHeader("Content-Type", "application/json")
-                                    setUploadDataProvider(UploadDataProviders.create(body.toByteArray()), cronetExecutor.value)
-                                }.build()
-                                timeout.start(request, continuation)
-                                request.start()
-                                continuation.invokeOnCancellation {
-                                    request.cancel()
-                                    timeout.stop()
-                                }
-                            }
-                            response.body.inputStream().source().buffer().jsonReader().use {
-                                query.parseResponse(it)
-                            }
-                        } else {
-                            okHttpClient.value.newBuilder().apply {
-                                val proxyTimeout = proxyTimeout?.toLong() ?: 3000
-                                connectTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                writeTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                readTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                                proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort)))
-                                if (!proxyUser.isNullOrBlank() && !proxyPassword.isNullOrBlank()) {
-                                    proxyAuthenticator { _, response ->
-                                        response.request.newBuilder().header(
-                                            "Proxy-Authorization", Credentials.basic(proxyUser, proxyPassword)
-                                        ).build()
-                                    }
-                                }
-                            }.build().newCall(Request.Builder().apply {
-                                url(url)
-                                proxyRequestHeaders.forEach {
-                                    addHeader(it.key, it.value)
-                                }
-                                header("Content-Type", "application/json")
-                                post(body.toRequestBody())
-                            }.build()).executeAsync().use { response ->
-                                response.body.byteStream().source().buffer().jsonReader().use {
-                                    query.parseResponse(it)
-                                }
-                            }
-                        }
-                    }
-                    else -> {
-                        okHttpClient.value.newBuilder().apply {
-                            val proxyTimeout = proxyTimeout?.toLong() ?: 3000
-                            connectTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                            writeTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                            readTimeout(proxyTimeout, TimeUnit.MILLISECONDS)
-                            proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort)))
-                            if (!proxyUser.isNullOrBlank() && !proxyPassword.isNullOrBlank()) {
-                                proxyAuthenticator { _, response ->
-                                    response.request.newBuilder().header(
-                                        "Proxy-Authorization", Credentials.basic(proxyUser, proxyPassword)
-                                    ).build()
-                                }
-                            }
-                        }.build().newCall(Request.Builder().apply {
-                            url(url)
-                            proxyRequestHeaders.forEach {
-                                addHeader(it.key, it.value)
-                            }
-                            header("Content-Type", "application/json")
-                            post(body.toRequestBody())
-                        }.build()).executeAsync().use { response ->
-                            response.body.byteStream().source().buffer().jsonReader().use {
-                                query.parseResponse(it)
-                            }
-                        }
-                    }
-                }
-            } else {
-                graphQLRepository.loadQueryStreamPlaybackAccessToken(
-                    networkLibrary = networkLibrary,
-                    headers = accessTokenHeaders,
-                    login = channelLogin,
-                    platform = platform,
-                    playerType = playerType,
-                )
-            }
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            response.data!!.streamPlaybackAccessToken!!.let {
-                it.signature to it.value
-            }
-        }
-    }
-
-    suspend fun loadVideoPlaylistUrl(networkLibrary: String?, gqlHeaders: Map<String, String>, videoId: String?, supportedCodecs: String?, enableIntegrity: Boolean): Pair<String, List<String>> = withContext(Dispatchers.IO) {
-        val accessTokenHeaders = if (enableIntegrity) {
-            gqlHeaders
-        } else {
-            gqlHeaders.toMutableMap().apply {
-                put("X-Device-Id", Uuid.random().toHexString())
-            }
-        }
-        val accessToken = try {
-            val response = graphQLRepository.loadPlaybackAccessToken(
-                networkLibrary = networkLibrary,
-                headers = accessTokenHeaders,
-                vodId = videoId,
-                platform = "web",
-                playerType = "site",
-            )
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            response.data!!.videoPlaybackAccessToken!!.let {
-                it.signature to it.value
-            }
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-            val response = graphQLRepository.loadQueryVideoPlaybackAccessToken(
-                networkLibrary = networkLibrary,
-                headers = accessTokenHeaders,
-                videoId = videoId!!,
-                platform = "web",
-                playerType = "site",
-            )
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            response.data!!.videoPlaybackAccessToken!!.let {
-                it.signature to it.value
-            }
-        }
-        val signature = accessToken.first
-        val token = accessToken.second
-        val backupQualities = mutableListOf<String>()
-        token?.let { value ->
-            val json = try {
-                JSONObject(value)
-            } catch (e: JSONException) {
-                null
-            }
-            val array = json?.optJSONObject("chansub")?.optJSONArray("restricted_bitrates")
-            if (array != null) {
-                for (i in 0 until array.length()) {
-                    val quality = array.optString(i)
-                    if (!quality.isNullOrBlank()) {
-                        backupQualities.add(quality)
-                    }
-                }
-            }
-        }
-        val url = "https://usher.ttvnw.net/vod/v2/${videoId}.m3u8".toUri().buildUpon().apply {
-            appendQueryParameter("allow_source", "true")
-            appendQueryParameter("allow_audio_only", "true")
-            appendQueryParameter("include_unavailable", "true")
-            appendQueryParameter("p", Random.nextInt(9999999).toString())
-            appendQueryParameter("platform", "web")
-            signature?.let { appendQueryParameter("sig", it) }
-            if (!supportedCodecs.isNullOrBlank()) {
-                appendQueryParameter("supported_codecs", supportedCodecs)
-            }
-            token?.let { appendQueryParameter("token", it) }
-        }.build().toString()
-        url to backupQualities
-    }
-
-    suspend fun loadClipQualities(networkLibrary: String?, gqlHeaders: Map<String, String>, clipId: String?, supportedCodecs: String?, enableIntegrity: Boolean): List<VideoQuality>? = withContext(Dispatchers.IO) {
-        try {
-            val supportedCodecs = mutableListOf<String>().apply {
-                if (!supportedCodecs.isNullOrBlank()) {
-                    val list = supportedCodecs.split(',')
-                    if (list.find { it.equals("h264", true) } != null) {
-                        add("AVC")
-                    }
-                    if (list.find { it.equals("h265", true) } != null) {
-                        add("HEVC")
-                    }
-                    if (list.find { it.equals("av1", true) } != null) {
-                        add("AV1")
-                    }
-                }
-            }
-            val response = graphQLRepository.loadClipUrls(networkLibrary, gqlHeaders, clipId, supportedCodecs)
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            val accessToken = response.data?.clip?.playbackAccessToken
-            response.data!!.clip.assets.let { assets ->
-                (assets.maxByOrNull { it.aspectRatio ?: 0f } ?: assets.firstOrNull())?.videoQualities?.mapIndexedNotNull { index, quality ->
-                    if (quality.sourceURL.isNotBlank()) {
-                        val name = if (!quality.quality.isNullOrBlank()) {
-                            val frameRate = quality.frameRate?.roundToInt() ?: ""
-                            "${quality.quality}p${frameRate}"
-                        } else {
-                            index.toString()
-                        }
-                        val url = quality.sourceURL.toUri().buildUpon().apply {
-                            appendQueryParameter("sig", accessToken?.signature)
-                            appendQueryParameter("token", accessToken?.value)
-                        }.build().toString()
-                        VideoQuality(name, quality.quality?.toIntOrNull(), quality.frameRate, quality.bitrate, quality.codecs, url)
-                    } else null
-                }
-            }
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-            val response = graphQLRepository.loadQueryClipUrls(networkLibrary, gqlHeaders, clipId!!)
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            val accessToken = response.data?.clip?.playbackAccessToken
-            response.data?.clip?.assets?.let { assets ->
-                (assets.maxByOrNull { it?.aspectRatio ?: 0.0 } ?: assets.firstOrNull())?.videoQualities?.mapIndexedNotNull { index, quality ->
-                    if (!quality?.sourceURL.isNullOrBlank()) {
-                        val name = if (!quality.quality.isNullOrBlank()) {
-                            val frameRate = quality.frameRate?.roundToInt() ?: ""
-                            "${quality.quality}p${frameRate}"
-                        } else {
-                            index.toString()
-                        }
-                        val url = quality.sourceURL.toUri().buildUpon().apply {
-                            appendQueryParameter("sig", accessToken?.signature)
-                            appendQueryParameter("token", accessToken?.value)
-                        }.build().toString()
-                        VideoQuality(name, quality.quality?.toIntOrNull(), quality.frameRate?.toFloat(), quality.bitrate, quality.codecs, url)
-                    } else null
-                }
-            }
-        }
-    }
-
-    @Volatile
-    private var cachedSpadeUrl: String? = null
-    @Volatile
-    private var cachedPresenceKey: String? = null
-    @Volatile
-    private var cachedPresenceVariantUrl: String? = null
-    @Volatile
-    private var cachedPresenceFetchedAtMs: Long = 0L
-    private val presenceDeviceId = Uuid.random().toHexString()
-
-    private suspend fun resolveSpadeUrl(networkLibrary: String?, channelLogin: String?): String {
-        cachedSpadeUrl?.let { return it }
-        val spadeRegex = Regex("\"(?:beacon_url|spade_url)\":\"(.*?)\"")
-        val resolved = runCatching {
-            val pageResponse = channelLogin?.takeIf { it.isNotBlank() }?.let {
-                val pageUrl = "https://www.twitch.tv/${channelLogin}"
-                when {
-                    networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                        val response = suspendCancellableCoroutine { continuation ->
-                            val timeout = NetworkUtils.HttpEngineTimeout()
-                            val request = httpEngine.value!!.newUrlRequestBuilder(
-                                pageUrl,
-                                cronetExecutor.value,
-                                NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                            ).build()
-                            timeout.start(request, continuation)
-                            request.start()
-                            continuation.invokeOnCancellation {
-                                request.cancel()
-                                timeout.stop()
-                            }
-                        }
-                        response.body.decodeToString()
-                    }
-                    networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                        val response = suspendCancellableCoroutine { continuation ->
-                            val timeout = NetworkUtils.CronetTimeout()
-                            val request = cronetEngine.value!!.newUrlRequestBuilder(
-                                pageUrl,
-                                NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                                cronetExecutor.value
-                            ).build()
-                            timeout.start(request, continuation)
-                            request.start()
-                            continuation.invokeOnCancellation {
-                                request.cancel()
-                                timeout.stop()
-                            }
-                        }
-                        response.body.decodeToString()
-                    }
-                    else -> {
-                        okHttpClient.value.newCall(Request.Builder().url(pageUrl).build()).executeAsync().use { response ->
-                            response.body.string()
-                        }
-                    }
-                }
-            }
-            val directFromPage = pageResponse?.let { spadeRegex.find(it)?.groups?.get(1)?.value?.replace("\\/", "/") }
-                ?.takeIf { it.isNotBlank() }
-            if (directFromPage != null) {
-                directFromPage
-            } else if (!pageResponse.isNullOrBlank()) {
-                val settingsRegex = Regex("https://[\\w.-]+/config/settings\\.\\w+?\\.js")
-                val settingsUrl = settingsRegex.find(pageResponse)?.value
-                val settingsResponse = settingsUrl?.let {
-                    when {
-                        networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                            val response = suspendCancellableCoroutine { continuation ->
-                                val timeout = NetworkUtils.HttpEngineTimeout()
-                                val request = httpEngine.value!!.newUrlRequestBuilder(
-                                    settingsUrl,
-                                    cronetExecutor.value,
-                                    NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                                ).build()
-                                timeout.start(request, continuation)
-                                request.start()
-                                continuation.invokeOnCancellation {
-                                    request.cancel()
-                                    timeout.stop()
-                                }
-                            }
-                            response.body.decodeToString()
-                        }
-                        networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                            val response = suspendCancellableCoroutine { continuation ->
-                                val timeout = NetworkUtils.CronetTimeout()
-                                val request = cronetEngine.value!!.newUrlRequestBuilder(
-                                    settingsUrl,
-                                    NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                                    cronetExecutor.value
-                                ).build()
-                                timeout.start(request, continuation)
-                                request.start()
-                                continuation.invokeOnCancellation {
-                                    request.cancel()
-                                    timeout.stop()
-                                }
-                            }
-                            response.body.decodeToString()
-                        }
-                        else -> {
-                            okHttpClient.value.newCall(Request.Builder().url(settingsUrl).build()).executeAsync().use { response ->
-                                response.body.string()
-                            }
-                        }
-                    }
-                }
-                settingsResponse?.let { spadeRegex.find(it)?.groups?.get(1)?.value?.replace("\\/", "/") }
-                    ?.takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
-        }.getOrNull() ?: "https://spade.twitch.tv/track"
-        cachedSpadeUrl = resolved
-        return resolved
-    }
-
-    private suspend fun resolvePresenceVariantUrl(
+    /** Overload kept for TV player/service callers. */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun loadStreamPlaylistUrl(
+        context: Context,
         networkLibrary: String?,
         gqlHeaders: Map<String, String>,
         channelLogin: String,
-    ): String? {
-        val tokenHeaders = if (gqlHeaders.containsKey("X-Device-Id") || gqlHeaders.containsKey("Client-Integrity")) {
-            gqlHeaders
-        } else {
-            gqlHeaders.toMutableMap().apply { put("X-Device-Id", presenceDeviceId) }
-        }
-        val tokenResp = graphQLRepository.loadPlaybackAccessToken(
-            networkLibrary = networkLibrary,
-            headers = tokenHeaders,
-            login = channelLogin,
-            vodId = null,
-            platform = "web",
-            playerType = "site",
-        )
-        val sig = tokenResp.data?.streamPlaybackAccessToken?.signature?.takeIf { it.isNotBlank() } ?: return null
-        val token = tokenResp.data?.streamPlaybackAccessToken?.value?.takeIf { it.isNotBlank() } ?: return null
-        val usherUrl = "https://usher.ttvnw.net/api/channel/hls/${channelLogin}.m3u8".toUri().buildUpon()
-            .appendQueryParameter("allow_source", "true")
-            .appendQueryParameter("allow_audio_only", "true")
-            .appendQueryParameter("p", Random.nextInt(9_999_999).toString())
-            .appendQueryParameter("sig", sig)
-            .appendQueryParameter("token", token)
-            .build()
-            .toString()
-        val masterText = okHttpClient.value.newCall(Request.Builder().url(usherUrl).build()).executeAsync().use { resp ->
-            if (!resp.isSuccessful) return null
-            resp.body.string()
-        }
-        return masterText.lineSequence()
-            .map { it.trim() }
-            .filter { it.startsWith("https://") }
-            .lastOrNull()
+        platform: String?,
+        playerType: String?,
+        supportedCodecs: String?,
+        proxyPlaybackAccessToken: Boolean,
+        proxyHost: String?,
+        proxyPort: Int?,
+        proxyUser: String?,
+        proxyPassword: String?,
+        proxyTimeout: Int?,
+        enableIntegrity: Boolean,
+    ): String = loadStreamPlaylistUrl(channelLogin = channelLogin)
+
+    suspend fun loadVideoDetails(
+        videoId: String?,
+        channelSlugOrId: String? = null,
+        channelId: String? = null,
+    ): Video? = withContext(Dispatchers.IO) {
+        val id = videoId?.trim()?.takeIf { it.isNotBlank() } ?: return@withContext null
+        kickRepository.getVideoById(id, channelSlugOrId = channelSlugOrId, channelId = channelId)
     }
 
-    private suspend fun sendPresenceHeadPing(
+    suspend fun loadVideoPlaylistUrl(
+        videoId: String?,
+        channelSlugOrId: String? = null,
+        channelId: String? = null,
+    ): Pair<String, List<String>> = withContext(Dispatchers.IO) {
+        val id = videoId?.trim()?.takeIf { it.isNotBlank() } ?: throw IOException("Missing Kick videoId")
+        val listed = kickRepository.getVideoById(id, channelSlugOrId = channelSlugOrId, channelId = channelId)
+        val directUrl = listed?.url?.takeIf { it.isNotBlank() }
+            ?: kickRepository.resolveSubOnlyVodPlaybackUrl(
+                videoId = id,
+                channelId = channelId ?: listed?.channelId,
+                channelLogin = channelSlugOrId ?: listed?.channelLogin,
+                listedVideo = listed,
+            )
+            ?: throw IOException("Kick video playback URL unavailable for $id")
+        directUrl to listOf("source", "1080p60", "720p60", "480p30", "360p30", "160p30")
+    }
+
+    /** Overload kept for TV player/service callers. */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun loadVideoPlaylistUrl(
         networkLibrary: String?,
         gqlHeaders: Map<String, String>,
-        channelLogin: String,
-        streamId: String?,
-    ) {
-        val key = "${channelLogin.lowercase()}|${streamId ?: ""}"
-        val nowMs = android.os.SystemClock.elapsedRealtime()
-        var variantUrl = cachedPresenceVariantUrl?.takeIf {
-            cachedPresenceKey == key && (nowMs - cachedPresenceFetchedAtMs) < 10 * 60_000L
-        }
-        if (variantUrl == null) {
-            variantUrl = resolvePresenceVariantUrl(networkLibrary, gqlHeaders, channelLogin) ?: return
-            cachedPresenceKey = key
-            cachedPresenceVariantUrl = variantUrl
-            cachedPresenceFetchedAtMs = nowMs
-        }
-        var mediaText = okHttpClient.value.newCall(Request.Builder().url(variantUrl).build()).executeAsync().use { resp ->
-            if (resp.isSuccessful) resp.body.string() else null
-        }
-        if (mediaText == null) {
-            cachedPresenceVariantUrl = null
-            variantUrl = resolvePresenceVariantUrl(networkLibrary, gqlHeaders, channelLogin) ?: return
-            cachedPresenceKey = key
-            cachedPresenceVariantUrl = variantUrl
-            cachedPresenceFetchedAtMs = android.os.SystemClock.elapsedRealtime()
-            mediaText = okHttpClient.value.newCall(Request.Builder().url(variantUrl).build()).executeAsync().use { resp ->
-                if (resp.isSuccessful) resp.body.string() else null
-            } ?: return
-        }
-        val segmentUrl = mediaText.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .lastOrNull()
-            ?.let { line ->
-                if (line.startsWith("http://") || line.startsWith("https://")) {
-                    line
-                } else {
-                    variantUrl.substringBeforeLast('/') + "/" + line.trimStart('/')
+        videoId: String?,
+        supportedCodecs: String?,
+        enableIntegrity: Boolean,
+        channelSlugOrId: String? = null,
+        channelId: String? = null,
+    ): Pair<String, List<String>> = loadVideoPlaylistUrl(
+        videoId = videoId,
+        channelSlugOrId = channelSlugOrId,
+        channelId = channelId,
+    )
+
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun loadClipQualities(
+        networkLibrary: String?,
+        gqlHeaders: Map<String, String>,
+        clipId: String?,
+        supportedCodecs: String?,
+        enableIntegrity: Boolean,
+    ): List<VideoQuality>? = withContext(Dispatchers.IO) {
+        val id = clipId?.trim()?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val playback = kickRepository.getClipPlayback(id) ?: return@withContext null
+        buildList {
+            playback.qualities.forEach { quality ->
+                val res = quality.name.substringBefore("p").takeWhile { it.isDigit() }.toIntOrNull()
+                val fps = quality.name.substringAfter("p", "").takeWhile { it.isDigit() }.toFloatOrNull()
+                add(
+                    VideoQuality(
+                        name = quality.name,
+                        resolution = res,
+                        frameRate = fps,
+                        bitrate = quality.bitrate?.takeIf { it > 0 },
+                        codecs = quality.codec,
+                        url = quality.url,
+                    )
+                )
+            }
+            playback.sourceUrl?.takeIf { it.isNotBlank() }?.let { src ->
+                if (none { it.name.equals("source", ignoreCase = true) }) {
+                    add(
+                        0,
+                        VideoQuality(
+                            name = "source",
+                            resolution = 1080,
+                            frameRate = 60f,
+                            bitrate = Int.MAX_VALUE,
+                            codecs = null,
+                            url = src,
+                        )
+                    )
                 }
-            } ?: return
-        okHttpClient.value.newCall(Request.Builder().url(segmentUrl).head().build()).executeAsync().use { }
+            }
+        }.takeIf { it.isNotEmpty() }
     }
 
-    suspend fun sendMinuteWatched(
+    suspend fun downloadTo(
         networkLibrary: String?,
-        userId: String?,
-        streamId: String?,
-        channelId: String?,
-        channelLogin: String?,
-        gameId: String? = null,
-        gameName: String? = null,
-        gqlHeaders: Map<String, String>? = null,
-        needsPresencePing: Boolean = false,
+        url: String,
+        output: OutputStream,
+        progressListener: NetworkUtils.ProgressListener? = null,
     ) = withContext(Dispatchers.IO) {
-        if (needsPresencePing && !channelLogin.isNullOrBlank() && gqlHeaders != null && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-            runCatching {
-                sendPresenceHeadPing(networkLibrary, gqlHeaders, channelLogin, streamId)
+        var bytesRead = 0
+        val progress = NetworkUtils.ProgressListener {
+            bytesRead = it
+            progressListener?.update(it)
+        }
+        val http = NetworkUtils.resolveHttpEngine(networkLibrary, httpEngine)
+        val cronet = NetworkUtils.resolveCronetEngine(networkLibrary, cronetEngine)
+        val status = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7 &&
+                http is HttpEngine -> {
+                val response = NetworkUtils.awaitDownloadRequest { continuation, touch ->
+                    val trackedProgress = NetworkUtils.ProgressListener {
+                        touch()
+                        progress.update(it)
+                    }
+                    val request = http.newUrlRequestBuilder(
+                        url, cronetExecutor.value, HttpEngineUtils.byteArrayUrlCallback(continuation, trackedProgress, output)
+                    ).build()
+                    request.start()
+                    return@awaitDownloadRequest { request.cancel() }
+                }
+                response.first.httpStatusCode
+            }
+            cronet != null -> {
+                val response = NetworkUtils.awaitDownloadRequest { continuation, touch ->
+                    val trackedProgress = NetworkUtils.ProgressListener {
+                        touch()
+                        progress.update(it)
+                    }
+                    val request = cronet.newUrlRequestBuilder(
+                        url, NetworkUtils.ByteArrayCronetUrlCallback(continuation, trackedProgress, output), cronetExecutor.value
+                    ).build()
+                    request.start()
+                    return@awaitDownloadRequest { request.cancel() }
+                }
+                response.first.httpStatusCode
+            }
+            else -> okHttpClient.value.newCall(Request.Builder().url(url).build()).useCancellable { response ->
+                if (response.isSuccessful) {
+                    response.body.byteStream().use { input ->
+                        val buffer = ByteArray(32 * 1024)
+                        var count = input.read(buffer)
+                        while (count != -1) {
+                            output.write(buffer, 0, count)
+                            progress.update(Math.addExact(bytesRead, count))
+                            count = input.read(buffer)
+                        }
+                    }
+                }
+                response.code
             }
         }
-        if (streamId.isNullOrBlank() || channelId.isNullOrBlank()) return@withContext
-        val spadeUrl = resolveSpadeUrl(networkLibrary, channelLogin)
-        val body = buildJsonArray {
-            addJsonObject {
-                put("event", "minute-watched")
-                putJsonObject("properties") {
-                    put("broadcast_id", streamId)
-                    put("channel_id", channelId)
-                    if (!channelLogin.isNullOrBlank()) {
-                        put("channel", channelLogin)
-                    }
-                    if (!gameName.isNullOrBlank()) {
-                        put("game", gameName)
-                    }
-                    if (!gameId.isNullOrBlank()) {
-                        put("game_id", gameId)
-                    }
-                    put("hidden", false)
-                    put("live", true)
-                    put("location", "channel")
-                    put("logged_in", !userId.isNullOrBlank())
-                    put("muted", false)
-                    put("player", "site")
-                    userId?.toLongOrNull()?.let { uid ->
-                        put("user_id", uid)
-                    } ?: userId?.takeIf { it.isNotBlank() }?.let { uid ->
-                        put("user_id", uid)
-                    }
-                }
-            }
-        }.toString()
-        val spadeRequest = "data=" + Base64.encodeToString(body.toByteArray(), Base64.NO_WRAP)
+        if (status !in 200..299 || bytesRead == 0) throw IOException("Update download failed: HTTP $status, $bytesRead bytes")
+    }
+
+    suspend fun loadTextFromUrl(networkLibrary: String?, url: String, headers: Map<String, String> = emptyMap()): String? = withContext(Dispatchers.IO) {
+        val http = NetworkUtils.resolveHttpEngine(networkLibrary, httpEngine)
+        val cronet = NetworkUtils.resolveCronetEngine(networkLibrary, cronetEngine)
         when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        spadeUrl,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("Content-Type", "application/x-www-form-urlencoded")
-                        setUploadDataProvider(NetworkUtils.ByteArrayUploadProvider(spadeRequest.toByteArray()), cronetExecutor.value)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7 &&
+                http is HttpEngine -> {
+                val response = withTimeout(20_000L) {
+                    suspendCancellableCoroutine { continuation ->
+                        val request = http.newUrlRequestBuilder(url, cronetExecutor.value, HttpEngineUtils.byteArrayUrlCallback(continuation)).apply {
+                            headers.forEach { (name, value) -> addHeader(name, value) }
+                        }.build()
+                        continuation.invokeOnCancellation { request.cancel() }
+                        request.start()
                     }
                 }
+                if (response.first.httpStatusCode in 200..299) {
+                    String(response.second)
+                } else null
             }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                suspendCancellableCoroutine<NetworkUtils.CronetResponse> { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        spadeUrl,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("Content-Type", "application/x-www-form-urlencoded")
-                        setUploadDataProvider(UploadDataProviders.create(spadeRequest.toByteArray()), cronetExecutor.value)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
+            cronet != null -> {
+                val response = withTimeout(20_000L) {
+                    suspendCancellableCoroutine { continuation ->
+                        val request = cronet.newUrlRequestBuilder(url, getByteArrayCronetCallback(continuation), cronetExecutor.value).apply {
+                            headers.forEach { (name, value) -> addHeader(name, value) }
+                        }.build()
+                        continuation.invokeOnCancellation { request.cancel() }
+                        request.start()
                     }
                 }
+                String(response.second).takeIf { response.first.httpStatusCode in 200..299 }
             }
             else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(spadeUrl)
-                    header("Content-Type", "application/x-www-form-urlencoded")
-                    post(spadeRequest.toRequestBody())
-                }.build()).executeAsync().use { }
-            }
-        }
-    }
-
-    suspend fun loadRecentMessages(networkLibrary: String?, recentMessagesUrl: String, channelLogin: String, limit: String): RecentMessagesResponse = withContext(Dispatchers.IO) {
-        val url = recentMessagesUrl.replace("\$channel", channelLogin) + "?limit=${limit}"
-        when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                json.decodeFromString<RecentMessagesResponse>(response.body.decodeToString())
-            }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                json.decodeFromString<RecentMessagesResponse>(response.body.decodeToString())
-            }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    json.decodeFromString<RecentMessagesResponse>(response.body.string())
+                okHttpClient.value.newCall(Request.Builder().url(url).apply {
+                    headers.forEach { (name, value) -> header(name, value) }
+                }.build()).useCancellable { response ->
+                    if (response.isSuccessful) {
+                        response.body.string()
+                    } else null
                 }
             }
         }
     }
 
-    suspend fun loadGlobalSTVEmoteSetResponse(networkLibrary: String?): String = withContext(Dispatchers.IO) {
-        val url = "https://7tv.io/v3/emote-sets/global"
-        when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun loadClipUrls(networkLibrary: String?, kickWebHeaders: Map<String, String>, clipId: String?, enableIntegrity: Boolean): Map<Pair<String, String?>, String>? = withContext(Dispatchers.IO) {
+        val id = clipId?.takeIf { it.isNotBlank() } ?: return@withContext null
+        kickRepository.getClipPlayback(id)?.let { playback ->
+            val map = linkedMapOf<Pair<String, String?>, String>()
+            playback.sourceUrl?.let { map[Pair("source", null)] = it }
+            playback.qualities.forEach { quality ->
+                map.putIfAbsent(Pair(quality.name, quality.codec), quality.url)
             }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    response.body.string()
-                }
-            }
+            map.takeIf { it.isNotEmpty() }
         }
     }
 
-    suspend fun loadSTVEmoteSetResponse(networkLibrary: String?, setId: String): String = withContext(Dispatchers.IO) {
-        val url = "https://7tv.io/v3/emote-sets/${setId}"
-        when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    response.body.string()
-                }
-            }
+    private fun readCachedEmoteResponse(name: String): String? = try {
+        val bytes = FileInputStream(File(File(context.cacheDir, "emote_responses"), name)).use { it.readBytes() }
+        val decompressed = ByteArrayOutputStream()
+        InflaterOutputStream(decompressed).use { it.write(bytes) }
+        decompressed.toByteArray().decodeToString()
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun writeCachedEmoteResponse(name: String, response: String) {
+        try {
+            val directory = File(context.cacheDir, "emote_responses")
+            directory.mkdirs()
+            val compressed = ByteArrayOutputStream()
+            DeflaterOutputStream(compressed).use { it.write(response.encodeToByteArray()) }
+            File(directory, name).writeBytes(compressed.toByteArray())
+        } catch (_: Exception) {
         }
     }
 
-    suspend fun loadSTVEmoteSet(response: String, useWebp: Boolean, global: Boolean): Pair<String?, List<Emote>> = withContext(Dispatchers.IO) {
-        val response = json.decodeFromString<STVEmoteSetResponse>(response)
-        Pair(response.id, parseSTVEmotes(response.emotes, useWebp, if (global) Emote.GLOBAL_STV else Emote.CHANNEL_STV))
+    private val stvResponseMemoryCache = ConcurrentHashMap<String, Pair<Long, String>>()
+    private val STV_GLOBAL_CACHE_TTL_MS = 6L * 60 * 60 * 1000
+    private val STV_EMOTE_SET_CACHE_TTL_MS = 60L * 60 * 1000
+    private val STV_LOOKUP_CACHE_TTL_MS = 10L * 60 * 1000
+    private val STV_CACHE_MAX_ENTRIES = 32
+    private val stvFetchMutexes = Array(32) { Mutex() }
+
+    fun clearStvMemoryCache() {
+        stvResponseMemoryCache.clear()
     }
 
-    suspend fun loadSTVUserResponse(networkLibrary: String?, channelId: String): String = withContext(Dispatchers.IO) {
-        val url = "https://7tv.io/v3/users/twitch/${channelId}"
-        when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
+    private suspend fun stvGetCached(
+        networkLibrary: String?,
+        cacheKey: String,
+        ttlMs: Long,
+        diskCacheName: String? = null,
+        fetch: suspend () -> String? = { stvGet(networkLibrary, cacheKey) },
+    ): String? {
+        val now = System.currentTimeMillis()
+        stvResponseMemoryCache[cacheKey]?.let { (fetchedAtMs, body) ->
+            if (now - fetchedAtMs <= ttlMs) return body
+        }
+        val fetched = stvFetchMutexes[(cacheKey.hashCode() and Int.MAX_VALUE) % stvFetchMutexes.size].withLock {
+            stvResponseMemoryCache[cacheKey]?.let { (fetchedAtMs, body) ->
+                if (System.currentTimeMillis() - fetchedAtMs <= ttlMs) return@withLock body
+            }
+            val body = fetch()
+            if (body != null && body.trimStart().startsWith("{")) {
+                synchronized(stvResponseMemoryCache) {
+                    stvResponseMemoryCache[cacheKey] = System.currentTimeMillis() to body
+                    while (stvResponseMemoryCache.size > STV_CACHE_MAX_ENTRIES) {
+                        stvResponseMemoryCache.entries.minByOrNull { it.value.first }
+                            ?.let { stvResponseMemoryCache.remove(it.key) }
                     }
                 }
-                response.body.decodeToString()
             }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
+            body
+        }
+        if (fetched != null) return fetched
+        return diskCacheName?.let { readCachedEmoteResponse(it) }
+    }
+
+    suspend fun loadGlobalStvEmotes(networkLibrary: String?, useWebp: Boolean): List<Emote> = withContext(Dispatchers.IO) {
+        val response = try {
+            withTimeout(20_000) {
+                val body = stvGetCached(networkLibrary, "https://7tv.io/v3/emote-sets/global", STV_GLOBAL_CACHE_TTL_MS, "global.stv") ?: return@withTimeout null
+                json.decodeFromString<StvGlobalResponse>(body).also { decoded ->
+                    if (decoded.emotes.isNotEmpty()) {
+                        writeCachedEmoteResponse("global.stv", json.encodeToString(StvGlobalResponse.serializer(), decoded))
                     }
                 }
-                response.body.decodeToString()
             }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    response.body.string()
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            readCachedGlobalStvSet()
+        }
+        response?.let { parseStvEmotes(it.emotes, useWebp, Emote.GLOBAL_STV) } ?: emptyList()
+    }
+
+    suspend fun loadCachedGlobalStvEmotes(useWebp: Boolean): List<Emote> = withContext(Dispatchers.IO) {
+        val set = readCachedGlobalStvSet() ?: return@withContext emptyList()
+        parseStvEmotes(set.emotes, useWebp, Emote.GLOBAL_STV)
+    }
+
+    private fun readCachedGlobalStvSet(): StvGlobalResponse? =
+        readCachedEmoteResponse("global.stv")?.let { cached ->
+            runCatching { json.decodeFromString<StvGlobalResponse>(cached) }.getOrNull()
+        }
+
+    suspend fun loadStvEmotes(
+        networkLibrary: String?,
+        channelId: String,
+        useWebp: Boolean,
+        preferGraphQl: Boolean = false,
+        cacheChannelId: String = channelId,
+        useDiskFallback: Boolean = true,
+    ): Pair<String?, List<Emote>> = withContext(Dispatchers.IO) {
+        val cacheName = "channel_$cacheChannelId.stv"
+        val restUrl = "https://7tv.io/v3/users/KICK/$channelId"
+        val response = try {
+            withTimeout(20_000) {
+                val decoded = if (preferGraphQl) {
+                    coroutineScope {
+                        val graphQl = async {
+                            val body = stvGetCached(networkLibrary, "kick-emote-set/$channelId", STV_EMOTE_SET_CACHE_TTL_MS) {
+                                withTimeoutOrNull(7_000) { fetchStvKickEmoteSet(channelId) }
+                            }
+                            decodeStvChannelSet(body)
+                        }
+                        val rest = async {
+                            delay(1_500)
+                            decodeStvChannelSet(stvGetCached(networkLibrary, restUrl, STV_EMOTE_SET_CACHE_TTL_MS))
+                        }
+                        select {
+                            graphQl.onAwait { it?.also { rest.cancel() } ?: rest.await() }
+                            rest.onAwait { it?.also { graphQl.cancel() } ?: graphQl.await() }
+                        }
+                    }
+                } else {
+                    decodeStvChannelSet(stvGetCached(networkLibrary, restUrl, STV_EMOTE_SET_CACHE_TTL_MS))
+                } ?: return@withTimeout null
+                if (decoded.emoteSet.id != null || decoded.emoteSet.emotes.isNotEmpty()) {
+                    writeCachedEmoteResponse(cacheName, json.encodeToString(StvChannelResponse.serializer(), decoded))
                 }
+                decoded
             }
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        } ?: if (useDiskFallback) readCachedStvChannelSet(cacheChannelId) else null
+        val set = response?.emoteSet ?: return@withContext null to emptyList()
+        set.id to parseStvEmotes(set.emotes, useWebp, Emote.CHANNEL_STV)
+    }
+
+    suspend fun loadCachedStvChannelEmotes(channelId: String, useWebp: Boolean): Pair<String?, List<Emote>>? =
+        withContext(Dispatchers.IO) {
+            val set = readCachedStvChannelSet(channelId)?.emoteSet ?: return@withContext null
+            set.id to parseStvEmotes(set.emotes, useWebp, Emote.CHANNEL_STV)
+        }
+
+    private fun readCachedStvChannelSet(channelId: String): StvChannelResponse? =
+        decodeStvChannelSet(readCachedEmoteResponse("channel_$channelId.stv"))
+
+    private fun decodeStvChannelSet(body: String?): StvChannelResponse? =
+        body?.let { runCatching { json.decodeFromString<StvChannelResponse>(it) }.getOrNull() }
+
+    private suspend fun fetchStvKickEmoteSet(channelId: String): String? {
+        val connection = runCatching {
+            val data = requestStvGraphQl(
+                "{ userByConnection(platform: KICK, id: ${JsonPrimitive(channelId)}) { connections { id platform emote_set_id } } }"
+            )
+            data?.get("userByConnection")?.jsonObject?.get("connections")?.jsonArray
+                ?.firstOrNull {
+                    it.jsonObject["platform"]?.jsonPrimitive?.content == "KICK" &&
+                        it.jsonObject["id"]?.jsonPrimitive?.content == channelId
+                }?.jsonObject
+        }.getOrElse {
+            currentCoroutineContext().ensureActive()
+            return null
+        }
+        val setId = connection?.get("emote_set_id") as? JsonPrimitive ?: return null
+        if (setId is JsonNull) return null
+        val data = requestStvGraphQl(
+            "{ emoteSet(id: $setId) { id emotes { name flags data { animated host { url files { name format } } } } } }"
+        )
+        val set = data?.get("emoteSet") as? JsonObject ?: return null
+        return buildJsonObject { put("emote_set", set) }.toString()
+    }
+
+    suspend fun loadStvChannelStyle(networkLibrary: String?, kickUserId: String?): Pair<String?, String?>? = withContext(Dispatchers.IO) {
+        if (kickUserId.isNullOrBlank()) return@withContext null
+        val body = stvGetCached(networkLibrary, "https://7tv.io/v3/users/KICK/$kickUserId", STV_LOOKUP_CACHE_TTL_MS) ?: return@withContext null
+        runCatching {
+            fun JsonObject?.text(key: String): String? =
+                (this?.get(key) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.content
+            val style = json.parseToJsonElement(body).jsonObject["user"]?.jsonObject?.get("style")?.jsonObject
+            Pair(style.text("paint_id"), style.text("badge_id"))
+        }.getOrNull()?.takeIf { (paintId, badgeId) -> !paintId.isNullOrBlank() || !badgeId.isNullOrBlank() }
+    }
+
+    suspend fun loadStvCosmetics(paintIds: List<String>, badgeIds: List<String>): JsonObject? = withContext(Dispatchers.IO) {
+        val ids = (paintIds + badgeIds).filter { it.isNotBlank() }.distinct().joinToString(",") { JsonPrimitive(it).toString() }
+        if (ids.isEmpty()) return@withContext null
+        val query = "{ cosmetics(list: [$ids]) { paints { id name gradients { function angle repeat " +
+            "image_url stops { at color } } shadows { x_offset y_offset radius color } } " +
+            "badges { id name tooltip host { url files { name format } } } } }"
+        requestStvGraphQl(query)?.get("cosmetics") as? JsonObject
+    }
+
+    private suspend fun requestStvGraphQl(query: String): JsonObject? =
+        try {
+            okHttpClient.value.newCall(Request.Builder().apply {
+                url("https://7tv.io/v3/gql")
+                header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
+                post(
+                    buildJsonObject { put("query", query) }.toString()
+                        .toRequestBody("application/json".toMediaType())
+                )
+            }.build()).useCancellable { response ->
+                if (response.isSuccessful) {
+                    json.parseToJsonElement(response.body.string()).jsonObject["data"] as? JsonObject
+                } else null
+            }
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+
+    private suspend fun stvGet(networkLibrary: String?, url: String): String? {
+        return try {
+            loadTextFromUrl(networkLibrary, url, mapOf("User-Agent" to "Xtra/" + BuildConfig.VERSION_NAME))
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
         }
     }
 
-    suspend fun loadSTVUser(response: String, useWebp: Boolean): Pair<String?, List<Emote>?> = withContext(Dispatchers.IO) {
-        val response = json.decodeFromString<STVChannelResponse>(response)
-        Pair(response.emoteSetId, response.emoteSet?.emotes?.let { parseSTVEmotes(it, useWebp, Emote.CHANNEL_STV) })
-    }
-
-    private fun parseSTVEmotes(response: List<STVEmoteSetResponse.Emote>, useWebp: Boolean, source: Int): List<Emote> {
+    private fun parseStvEmotes(response: List<StvResponse>, useWebp: Boolean, source: Int): List<Emote> {
         return response.mapNotNull { emote ->
             emote.name?.takeIf { it.isNotBlank() }?.let { name ->
                 emote.data?.let { data ->
                     data.host?.let { host ->
                         host.url?.takeIf { it.isNotBlank() }?.let { template ->
                             val urls = host.files?.mapNotNull { file ->
-                                file.name?.takeIf { it.isNotBlank() &&
+                                file.name?.takeIf {
+                                    it.isNotBlank() &&
                                         if (useWebp) {
                                             file.format == "WEBP"
                                         } else {
                                             file.format == "GIF" || file.format == "PNG"
                                         }
-                                }?.let { name ->
-                                    "https:${template}/${name}"
+                                }?.let { fileName ->
+                                    "https:${template}/${fileName}"
                                 }
                             }
                             Emote(
@@ -1133,875 +581,56 @@ class PlayerRepository(
         }
     }
 
-    suspend fun getSTVUser(networkLibrary: String?, userId: String): String? = withContext(Dispatchers.IO) {
-        val url = "https://7tv.io/v3/users/twitch/${userId}"
-        val response = when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    response.body.string()
-                }
-            }
-        }
-        JSONObject(response).optJSONObject("user")?.optString("id")
+    suspend fun getStvUser(networkLibrary: String?, userId: String): String? = withContext(Dispatchers.IO) {
+        val response = stvGetCached(networkLibrary, "https://7tv.io/v3/users/KICK/$userId", STV_LOOKUP_CACHE_TTL_MS)
+            ?: return@withContext null
+        runCatching { JSONObject(response).optJSONObject("user")?.optString("id")?.takeIf { it.isNotBlank() } }.getOrNull()
     }
 
-    suspend fun sendSTVPresence(networkLibrary: String?, stvUserId: String, channelId: String, sessionId: String?, self: Boolean) = withContext(Dispatchers.IO) {
-        val url = "https://7tv.io/v3/users/${stvUserId}/presences"
+    suspend fun sendStvPresence(networkLibrary: String?, stvUserId: String, channelId: String, sessionId: String?, self: Boolean) = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("kind", 1)
             put("passive", self)
             put("session_id", if (self) sessionId else "undefined")
             putJsonObject("data") {
-                put("platform", "TWITCH")
+                put("platform", "KICK")
                 put("id", channelId)
             }
         }.toString()
+        val http = NetworkUtils.resolveHttpEngine(networkLibrary, httpEngine)
+        val cronet = NetworkUtils.resolveCronetEngine(networkLibrary, cronetEngine)
         when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7 &&
+                http is HttpEngine -> {
                 suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
+                    val request = http.newUrlRequestBuilder("https://7tv.io/v3/users/${stvUserId}/presences", cronetExecutor.value, HttpEngineUtils.byteArrayUrlCallback(continuation)).apply {
                         addHeader("Content-Type", "application/json")
                         addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                        setUploadDataProvider(NetworkUtils.ByteArrayUploadProvider(body.toByteArray()), cronetExecutor.value)
+                        setUploadDataProvider(HttpEngineUtils.byteArrayUploadProvider(body.toByteArray()), cronetExecutor.value)
                     }.build()
-                    timeout.start(request, continuation)
+                    continuation.invokeOnCancellation { request.cancel() }
                     request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
                 }
             }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                suspendCancellableCoroutine<NetworkUtils.CronetResponse> { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
+            cronet != null -> {
+                suspendCancellableCoroutine<Pair<org.chromium.net.UrlResponseInfo, ByteArray>> { continuation ->
+                    val request = cronet.newUrlRequestBuilder("https://7tv.io/v3/users/${stvUserId}/presences", getByteArrayCronetCallback(continuation), cronetExecutor.value).apply {
                         addHeader("Content-Type", "application/json")
                         addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
                         setUploadDataProvider(UploadDataProviders.create(body.toByteArray()), cronetExecutor.value)
                     }.build()
-                    timeout.start(request, continuation)
+                    continuation.invokeOnCancellation { request.cancel() }
                     request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
                 }
             }
             else -> {
                 okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
+                    url("https://7tv.io/v3/users/${stvUserId}/presences")
                     header("Content-Type", "application/json")
                     header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
                     post(body.toRequestBody())
-                }.build()).executeAsync()
-            }
-        }
-    }
-
-    suspend fun loadGlobalBTTVEmotesResponse(networkLibrary: String?): String = withContext(Dispatchers.IO) {
-        val url = "https://api.betterttv.net/3/cached/emotes/global"
-        when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    response.body.string()
-                }
-            }
-        }
-    }
-
-    suspend fun loadGlobalBTTVEmotes(response: String, useWebp: Boolean): List<Emote> = withContext(Dispatchers.IO) {
-        val response = json.decodeFromString<List<BTTVResponse>>(response)
-        parseBTTVEmotes(response, useWebp, Emote.GLOBAL_BTTV)
-    }
-
-    suspend fun loadBTTVEmotesResponse(networkLibrary: String?, channelId: String): String = withContext(Dispatchers.IO) {
-        val url = "https://api.betterttv.net/3/cached/users/twitch/${channelId}"
-        when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    response.body.string()
-                }
-            }
-        }
-    }
-
-    suspend fun loadBTTVEmotes(response: String, useWebp: Boolean): List<Emote> = withContext(Dispatchers.IO) {
-        val response = json.decodeFromString<Map<String, JsonElement>>(response)
-        parseBTTVEmotes(
-            response.entries.filter { it.key != "bots" && it.value is JsonArray }.map { entry ->
-                (entry.value as JsonArray).map { json.decodeFromJsonElement<BTTVResponse>(it) }
-            }.flatten(),
-            useWebp,
-            Emote.CHANNEL_BTTV
-        )
-    }
-
-    private fun parseBTTVEmotes(response: List<BTTVResponse>, useWebp: Boolean, source: Int): List<Emote> {
-        val list = listOf("IceCold", "SoSnowy", "SantaHat", "TopHat", "CandyCane", "ReinDeer", "cvHazmat", "cvMask")
-        return response.mapNotNull { emote ->
-            emote.code?.takeIf { it.isNotBlank() }?.let { name ->
-                emote.id?.takeIf { it.isNotBlank() }?.let { id ->
-                    Emote(
-                        name = name,
-                        url1x = if (useWebp) "https://cdn.betterttv.net/emote/$id/1x.webp" else "https://cdn.betterttv.net/emote/$id/1x",
-                        url2x = if (useWebp) "https://cdn.betterttv.net/emote/$id/2x.webp" else "https://cdn.betterttv.net/emote/$id/2x",
-                        url3x = if (useWebp) "https://cdn.betterttv.net/emote/$id/2x.webp" else "https://cdn.betterttv.net/emote/$id/2x",
-                        url4x = if (useWebp) "https://cdn.betterttv.net/emote/$id/3x.webp" else "https://cdn.betterttv.net/emote/$id/3x",
-                        format = if (useWebp) "webp" else null,
-                        isAnimated = emote.animated != false,
-                        isOverlayEmote = list.contains(name),
-                        source = source,
-                    )
-                }
-            }
-        }
-    }
-
-    suspend fun loadGlobalFFZEmotesResponse(networkLibrary: String?): String = withContext(Dispatchers.IO) {
-        val url = "https://api.frankerfacez.com/v1/set/global"
-        when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    response.body.string()
-                }
-            }
-        }
-    }
-
-    suspend fun loadGlobalFFZEmotes(response: String, useWebp: Boolean): List<Emote> = withContext(Dispatchers.IO) {
-        val response = json.decodeFromString<FFZGlobalResponse>(response)
-        response.sets.entries.filter { it.key.toIntOrNull()?.let { set -> response.globalSets.contains(set) } == true }.flatMap {
-            it.value.emoticons?.let { emotes -> parseFFZEmotes(emotes, useWebp, Emote.GLOBAL_FFZ) } ?: emptyList()
-        }
-    }
-
-    suspend fun loadFFZEmotesResponse(networkLibrary: String?, channelId: String): String = withContext(Dispatchers.IO) {
-        val url = "https://api.frankerfacez.com/v1/room/id/${channelId}"
-        when {
-            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.HttpEngineTimeout()
-                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        cronetExecutor.value,
-                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                val response = suspendCancellableCoroutine { continuation ->
-                    val timeout = NetworkUtils.CronetTimeout()
-                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                        url,
-                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                        cronetExecutor.value
-                    ).apply {
-                        addHeader("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build()
-                    timeout.start(request, continuation)
-                    request.start()
-                    continuation.invokeOnCancellation {
-                        request.cancel()
-                        timeout.stop()
-                    }
-                }
-                response.body.decodeToString()
-            }
-            else -> {
-                okHttpClient.value.newCall(Request.Builder().apply {
-                    url(url)
-                    header("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                }.build()).executeAsync().use { response ->
-                    response.body.string()
-                }
-            }
-        }
-    }
-
-    suspend fun loadFFZEmotes(response: String, useWebp: Boolean): List<Emote> = withContext(Dispatchers.IO) {
-        val response = json.decodeFromString<FFZChannelResponse>(response)
-        response.sets.entries.flatMap {
-            it.value.emoticons?.let { emotes -> parseFFZEmotes(emotes, useWebp, Emote.CHANNEL_FFZ) } ?: emptyList()
-        }
-    }
-
-    private fun parseFFZEmotes(response: List<FFZResponse.Emote>, useWebp: Boolean, source: Int): List<Emote> {
-        return response.mapNotNull { emote ->
-            emote.name?.takeIf { it.isNotBlank() }?.let { name ->
-                val isAnimated = emote.animated != null
-                if (isAnimated) {
-                    if (useWebp) {
-                        emote.animated
-                    } else {
-                        FFZResponse.Urls(
-                            url1x = emote.animated.url1x + ".gif",
-                            url2x = emote.animated.url2x + ".gif",
-                            url4x = emote.animated.url4x + ".gif",
-                        )
-                    }
-                } else {
-                    emote.urls
-                }?.let { urls ->
-                    Emote(
-                        name = name,
-                        url1x = urls.url1x,
-                        url2x = urls.url2x,
-                        url3x = urls.url2x,
-                        url4x = urls.url4x,
-                        format = if (isAnimated && useWebp) "webp" else null,
-                        isAnimated = isAnimated,
-                        source = source,
-                    )
-                }
-            }
-        }
-    }
-
-    suspend fun loadGlobalBadges(networkLibrary: String?, helixHeaders: Map<String, String>, gqlHeaders: Map<String, String>, emoteQuality: String, enableIntegrity: Boolean): List<TwitchBadge> = withContext(Dispatchers.IO) {
-        try {
-            val response = graphQLRepository.loadQueryBadges(networkLibrary, gqlHeaders,
-                when (emoteQuality) {
-                    "4" -> BadgeImageSize.QUADRUPLE
-                    "3" -> BadgeImageSize.QUADRUPLE
-                    "2" -> BadgeImageSize.DOUBLE
-                    else -> BadgeImageSize.NORMAL
-                }
-            )
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            response.data!!.badges?.mapNotNull {
-                it?.setID?.let { setId ->
-                    it.version?.let { version ->
-                        it.imageURL?.let { url ->
-                            TwitchBadge(
-                                setId = setId,
-                                version = version,
-                                url1x = url,
-                                url2x = url,
-                                url3x = url,
-                                url4x = url,
-                                title = it.title
-                            )
-                        }
-                    }
-                }
-            } ?: emptyList()
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-            try {
-                val response = graphQLRepository.loadChatBadges(networkLibrary, gqlHeaders, "")
-                if (enableIntegrity) {
-                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-                }
-                response.data!!.badges?.mapNotNull {
-                    it.setID?.let { setId ->
-                        it.version?.let { version ->
-                            TwitchBadge(
-                                setId = setId,
-                                version = version,
-                                url1x = it.image1x,
-                                url2x = it.image2x,
-                                url3x = it.image4x,
-                                url4x = it.image4x,
-                                title = it.title,
-                            )
-                        }
-                    }
-                } ?: emptyList()
-            } catch (e: Exception) {
-                if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-                if (helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) throw Exception()
-                helixRepository.getGlobalBadges(networkLibrary, helixHeaders).data.mapNotNull { set ->
-                    set.setId?.let { setId ->
-                        set.versions?.mapNotNull {
-                            it.id?.let { version ->
-                                TwitchBadge(
-                                    setId = setId,
-                                    version = version,
-                                    url1x = it.url1x,
-                                    url2x = it.url2x,
-                                    url3x = it.url4x,
-                                    url4x = it.url4x
-                                )
-                            }
-                        }
-                    }
-                }.flatten()
-            }
-        }
-    }
-
-    suspend fun loadChannelBadges(networkLibrary: String?, helixHeaders: Map<String, String>, gqlHeaders: Map<String, String>, channelId: String?, channelLogin: String?, emoteQuality: String, enableIntegrity: Boolean): List<TwitchBadge> = withContext(Dispatchers.IO) {
-        try {
-            val response = graphQLRepository.loadQueryUserBadges(networkLibrary, gqlHeaders, channelId, channelLogin.takeIf { channelId.isNullOrBlank() },
-                when (emoteQuality) {
-                    "4" -> BadgeImageSize.QUADRUPLE
-                    "3" -> BadgeImageSize.QUADRUPLE
-                    "2" -> BadgeImageSize.DOUBLE
-                    else -> BadgeImageSize.NORMAL
-                }
-            )
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            response.data!!.user?.broadcastBadges?.mapNotNull {
-                it?.setID?.let { setId ->
-                    it.version?.let { version ->
-                        it.imageURL?.let { url ->
-                            TwitchBadge(
-                                setId = setId,
-                                version = version,
-                                url1x = url,
-                                url2x = url,
-                                url3x = url,
-                                url4x = url,
-                                title = it.title
-                            )
-                        }
-                    }
-                }
-            } ?: emptyList()
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-            try {
-                val response = graphQLRepository.loadChatBadges(networkLibrary, gqlHeaders, channelLogin)
-                if (enableIntegrity) {
-                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-                }
-                response.data!!.badges?.mapNotNull {
-                    it.setID?.let { setId ->
-                        it.version?.let { version ->
-                            TwitchBadge(
-                                setId = setId,
-                                version = version,
-                                url1x = it.image1x,
-                                url2x = it.image2x,
-                                url3x = it.image4x,
-                                url4x = it.image4x,
-                                title = it.title,
-                            )
-                        }
-                    }
-                } ?: emptyList()
-            } catch (e: Exception) {
-                if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-                if (helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) throw Exception()
-                helixRepository.getChannelBadges(networkLibrary, helixHeaders, channelId).data.mapNotNull { set ->
-                    set.setId?.let { setId ->
-                        set.versions?.mapNotNull {
-                            it.id?.let { version ->
-                                TwitchBadge(
-                                    setId = setId,
-                                    version = version,
-                                    url1x = it.url1x,
-                                    url2x = it.url2x,
-                                    url3x = it.url4x,
-                                    url4x = it.url4x
-                                )
-                            }
-                        }
-                    }
-                }.flatten()
-            }
-        }
-    }
-
-    suspend fun loadCheerEmotes(networkLibrary: String?, helixHeaders: Map<String, String>, gqlHeaders: Map<String, String>, channelId: String?, channelLogin: String?, animateGifs: Boolean, enableIntegrity: Boolean): List<CheerEmote> = withContext(Dispatchers.IO) {
-        try {
-            val emotes = mutableListOf<CheerEmote>()
-            val response = graphQLRepository.loadQueryUserCheerEmotes(networkLibrary, gqlHeaders, channelId, channelLogin.takeIf { channelId.isNullOrBlank() })
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            response.data!!.cheerConfig?.displayConfig?.let { config ->
-                val background = config.backgrounds?.find { it == "dark" } ?: config.backgrounds?.lastOrNull() ?: ""
-                val format = if (animateGifs) {
-                    config.types?.find { it.animation == "animated" } ?: config.types?.find { it.animation == "static" }
-                } else {
-                    config.types?.find { it.animation == "static" }
-                } ?: config.types?.lastOrNull()
-                val scale1x = config.scales?.find { it.startsWith("1") } ?: config.scales?.lastOrNull() ?: ""
-                val scale2x = config.scales?.find { it.startsWith("2") } ?: scale1x
-                val scale3x = config.scales?.find { it.startsWith("3") } ?: scale2x
-                val scale4x = config.scales?.find { it.startsWith("4") } ?: scale3x
-                response.data!!.cheerConfig?.groups?.mapNotNull { group ->
-                    group.nodes?.mapNotNull { emote ->
-                        emote.tiers?.mapNotNull { tier ->
-                            config.colors?.find { it.bits == tier?.bits }?.let { item ->
-                                val url = group.templateURL!!
-                                    .replaceFirst("PREFIX", emote.prefix!!.lowercase())
-                                    .replaceFirst("TIER", item.bits!!.toString())
-                                    .replaceFirst("BACKGROUND", background)
-                                    .replaceFirst("ANIMATION", format?.animation ?: "")
-                                    .replaceFirst("EXTENSION", format?.extension ?: "")
-                                CheerEmote(
-                                    name = emote.prefix,
-                                    url1x = url.replaceFirst("SCALE", scale1x),
-                                    url2x = url.replaceFirst("SCALE", scale2x),
-                                    url3x = url.replaceFirst("SCALE", scale3x),
-                                    url4x = url.replaceFirst("SCALE", scale4x),
-                                    format = if (format?.animation == "animated") "gif" else null,
-                                    isAnimated = format?.animation == "animated",
-                                    minBits = item.bits,
-                                    color = item.color
-                                )
-                            }
-                        }
-                    }?.flatten()
-                }?.flatten()?.let { emotes.addAll(it) }
-                response.data!!.user?.cheer?.cheerGroups?.mapNotNull { group ->
-                    group.nodes?.mapNotNull { emote ->
-                        emote.tiers?.mapNotNull { tier ->
-                            config.colors?.find { it.bits == tier?.bits }?.let { item ->
-                                val url = group.templateURL!!
-                                    .replaceFirst("PREFIX", emote.prefix!!.lowercase())
-                                    .replaceFirst("TIER", item.bits!!.toString())
-                                    .replaceFirst("BACKGROUND", background)
-                                    .replaceFirst("ANIMATION", format?.animation ?: "")
-                                    .replaceFirst("EXTENSION", format?.extension ?: "")
-                                CheerEmote(
-                                    name = emote.prefix,
-                                    url1x = url.replaceFirst("SCALE", scale1x),
-                                    url2x = url.replaceFirst("SCALE", scale2x),
-                                    url3x = url.replaceFirst("SCALE", scale3x),
-                                    url4x = url.replaceFirst("SCALE", scale4x),
-                                    format = if (format?.animation == "animated") "gif" else null,
-                                    isAnimated = format?.animation == "animated",
-                                    minBits = item.bits,
-                                    color = item.color
-                                )
-                            }
-                        }
-                    }?.flatten()
-                }?.flatten()?.let { emotes.addAll(it) }
-            }
-            emotes
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-            try {
-                val emotes = mutableListOf<CheerEmote>()
-                val response = graphQLRepository.loadGlobalCheerEmotes(networkLibrary, gqlHeaders)
-                if (enableIntegrity) {
-                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-                }
-                response.data!!.cheerConfig.displayConfig.let { config ->
-                    val background = config.backgrounds?.find { it == "dark" } ?: config.backgrounds?.lastOrNull() ?: ""
-                    val format = if (animateGifs) {
-                        config.types?.find { it.animation == "animated" } ?: config.types?.find { it.animation == "static" }
-                    } else {
-                        config.types?.find { it.animation == "static" }
-                    } ?: config.types?.lastOrNull()
-                    val scale1x = config.scales?.find { it.startsWith("1") } ?: config.scales?.lastOrNull() ?: ""
-                    val scale2x = config.scales?.find { it.startsWith("2") } ?: scale1x
-                    val scale3x = config.scales?.find { it.startsWith("3") } ?: scale2x
-                    val scale4x = config.scales?.find { it.startsWith("4") } ?: scale3x
-                    response.data.cheerConfig.groups.map { group ->
-                        group.nodes.map { emote ->
-                            emote.tiers.mapNotNull { tier ->
-                                config.colors.find { it.bits == tier.bits }?.let { item ->
-                                    val url = group.templateURL
-                                        .replaceFirst("PREFIX", emote.prefix.lowercase())
-                                        .replaceFirst("TIER", item.bits.toString())
-                                        .replaceFirst("BACKGROUND", background)
-                                        .replaceFirst("ANIMATION", format?.animation ?: "")
-                                        .replaceFirst("EXTENSION", format?.extension ?: "")
-                                    CheerEmote(
-                                        name = emote.prefix,
-                                        url1x = url.replaceFirst("SCALE", scale1x),
-                                        url2x = url.replaceFirst("SCALE", scale2x),
-                                        url3x = url.replaceFirst("SCALE", scale3x),
-                                        url4x = url.replaceFirst("SCALE", scale4x),
-                                        format = if (format?.animation == "animated") "gif" else null,
-                                        isAnimated = format?.animation == "animated",
-                                        minBits = item.bits,
-                                        color = item.color,
-                                    )
-                                }
-                            }
-                        }.flatten()
-                    }.flatten().let { emotes.addAll(it) }
-                    graphQLRepository.loadChannelCheerEmotes(networkLibrary, gqlHeaders, channelLogin).data?.channel?.cheer?.cheerGroups?.map { group ->
-                        group.nodes.map { emote ->
-                            emote.tiers.mapNotNull { tier ->
-                                config.colors.find { it.bits == tier.bits }?.let { item ->
-                                    val url = group.templateURL
-                                        .replaceFirst("PREFIX", emote.prefix.lowercase())
-                                        .replaceFirst("TIER", item.bits.toString())
-                                        .replaceFirst("BACKGROUND", background)
-                                        .replaceFirst("ANIMATION", format?.animation ?: "")
-                                        .replaceFirst("EXTENSION", format?.extension ?: "")
-                                    CheerEmote(
-                                        name = emote.prefix,
-                                        url1x = url.replaceFirst("SCALE", scale1x),
-                                        url2x = url.replaceFirst("SCALE", scale2x),
-                                        url3x = url.replaceFirst("SCALE", scale3x),
-                                        url4x = url.replaceFirst("SCALE", scale4x),
-                                        format = if (format?.animation == "animated") "gif" else null,
-                                        isAnimated = format?.animation == "animated",
-                                        minBits = item.bits,
-                                        color = item.color,
-                                    )
-                                }
-                            }
-                        }.flatten()
-                    }?.flatten()?.let { emotes.addAll(it) }
-                }
-                emotes
-            } catch (e: Exception) {
-                if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-                if (helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) throw Exception()
-                helixRepository.getCheerEmotes(networkLibrary, helixHeaders, channelId).data.map { set ->
-                    set.tiers.mapNotNull { tier ->
-                        tier.images.let { it.dark ?: it.light }?.let { formats ->
-                            if (animateGifs) {
-                                formats.animated ?: formats.static
-                            } else {
-                                formats.static
-                            }?.let { urls ->
-                                CheerEmote(
-                                    name = set.prefix,
-                                    url1x = urls.url1x,
-                                    url2x = urls.url2x,
-                                    url3x = urls.url3x,
-                                    url4x = urls.url4x,
-                                    format = if (urls == formats.animated) "gif" else null,
-                                    isAnimated = urls == formats.animated,
-                                    minBits = tier.minBits,
-                                    color = tier.color
-                                )
-                            }
-                        }
-                    }
-                }.flatten()
-            }
-        }
-    }
-
-    suspend fun loadUserEmotes(networkLibrary: String?, helixHeaders: Map<String, String>, gqlHeaders: Map<String, String>, channelId: String?, userId: String?, animateGifs: Boolean, enableIntegrity: Boolean): List<TwitchEmote> = withContext(Dispatchers.IO) {
-        try {
-            if (gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) throw Exception()
-            val emotes = mutableListOf<TwitchEmote>()
-            var offset: String? = null
-            do {
-                val response = graphQLRepository.loadUserEmotes(networkLibrary, gqlHeaders, channelId, offset)
-                if (enableIntegrity) {
-                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-                }
-                val sets = response.data!!.channel.self.availableEmoteSetsPaginated
-                val items = sets.edges
-                items.map { item ->
-                    item.node.let { set ->
-                        set.emotes.mapNotNull { emote ->
-                            emote.token?.let { token ->
-                                TwitchEmote(
-                                    id = emote.id,
-                                    name = if (emote.type == "SMILIES") {
-                                        token.replace("\\", "").replace("?", "")
-                                            .replace("&lt;", "<").replace("&gt;", ">")
-                                            .replace(Regex("\\((.)\\|.\\)")) { it.groups[1]?.value ?: "" }
-                                            .replace(Regex("\\[(.).*?]")) { it.groups[1]?.value ?: "" }
-                                    } else token,
-                                    setId = emote.setID,
-                                    ownerId = set.owner?.id
-                                )
-                            }
-                        }
-                    }
-                }.flatten().let { emotes.addAll(it) }
-                offset = items.lastOrNull()?.cursor
-            } while (!items.lastOrNull()?.cursor.isNullOrBlank() && sets.pageInfo?.hasNextPage == true)
-            emotes
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-            try {
-                if (gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) throw Exception()
-                val response = graphQLRepository.loadQueryUserEmotes(networkLibrary, gqlHeaders)
-                if (enableIntegrity) {
-                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-                }
-                response.data!!.user?.emoteSets?.mapNotNull { set ->
-                    set.emotes?.mapNotNull { emote ->
-                        if (emote?.token != null && (!emote.type?.toString().equals("follower", true) || (emote.owner?.id == null || emote.owner.id == channelId))) {
-                            TwitchEmote(
-                                id = emote.id,
-                                name = if (emote.type == EmoteType.SMILIES) {
-                                    emote.token.replace("\\", "").replace("?", "")
-                                        .replace("&lt;", "<").replace("&gt;", ">")
-                                        .replace(Regex("\\((.)\\|.\\)")) { it.groups[1]?.value ?: "" }
-                                        .replace(Regex("\\[(.).*?]")) { it.groups[1]?.value ?: "" }
-                                } else emote.token,
-                                setId = emote.setID,
-                                ownerId = emote.owner?.id
-                            )
-                        } else null
-                    }
-                }?.flatten() ?: emptyList()
-            } catch (e: Exception) {
-                if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-                if (helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) throw Exception()
-                val emotes = mutableListOf<TwitchEmote>()
-                var offset: String? = null
-                do {
-                    val response = helixRepository.getUserEmotes(networkLibrary, helixHeaders, userId, channelId, offset)
-                    response.data.mapNotNull { emote ->
-                        emote.name?.let { name ->
-                            emote.id?.let { id ->
-                                val format = if (animateGifs) {
-                                    emote.format?.find { it == "animated" } ?: emote.format?.find { it == "static" }
-                                } else {
-                                    emote.format?.find { it == "static" }
-                                } ?: emote.format?.firstOrNull() ?: ""
-                                val theme = emote.theme?.find { it == "dark" } ?: emote.theme?.lastOrNull() ?: ""
-                                val scale1x = emote.scale?.find { it.startsWith("1") } ?: emote.scale?.lastOrNull() ?: ""
-                                val scale2x = emote.scale?.find { it.startsWith("2") } ?: scale1x
-                                val scale3x = emote.scale?.find { it.startsWith("3") } ?: scale2x
-                                val url = response.template
-                                    .replaceFirst("{{id}}", id)
-                                    .replaceFirst("{{format}}", format)
-                                    .replaceFirst("{{theme_mode}}", theme)
-                                TwitchEmote(
-                                    name = if (emote.type == "smilies") {
-                                        name.replace("\\", "").replace("?", "")
-                                            .replace("&lt;", "<").replace("&gt;", ">")
-                                            .replace(Regex("\\((.)\\|.\\)")) { it.groups[1]?.value ?: "" }
-                                            .replace(Regex("\\[(.).*?]")) { it.groups[1]?.value ?: "" }
-                                    } else name,
-                                    url1x = url.replaceFirst("{{scale}}", scale1x),
-                                    url2x = url.replaceFirst("{{scale}}", scale2x),
-                                    url3x = url.replaceFirst("{{scale}}", scale3x),
-                                    url4x = url.replaceFirst("{{scale}}", scale3x),
-                                    format = if (format == "animated") "gif" else null,
-                                    setId = emote.setId,
-                                    ownerId = emote.ownerId
-                                )
-                            }
-                        }
-                    }.let { emotes.addAll(it) }
-                    offset = response.pagination?.cursor
-                } while (!response.pagination?.cursor.isNullOrBlank())
-                emotes
-            }
-        }
-    }
-
-    suspend fun loadEmotesFromSet(networkLibrary: String?, helixHeaders: Map<String, String>, setIds: List<String>, animateGifs: Boolean): List<TwitchEmote> = withContext(Dispatchers.IO) {
-        val response = helixRepository.getEmotesFromSet(networkLibrary, helixHeaders, setIds)
-        response.data.mapNotNull { emote ->
-            emote.name?.let { name ->
-                emote.id?.let { id ->
-                    val format = if (animateGifs) {
-                        emote.format?.find { it == "animated" } ?: emote.format?.find { it == "static" }
-                    } else {
-                        emote.format?.find { it == "static" }
-                    } ?: emote.format?.firstOrNull() ?: ""
-                    val theme = emote.theme?.find { it == "dark" } ?: emote.theme?.lastOrNull() ?: ""
-                    val scale1x = emote.scale?.find { it.startsWith("1") } ?: emote.scale?.lastOrNull() ?: ""
-                    val scale2x = emote.scale?.find { it.startsWith("2") } ?: scale1x
-                    val scale3x = emote.scale?.find { it.startsWith("3") } ?: scale2x
-                    val url = response.template
-                        .replaceFirst("{{id}}", id)
-                        .replaceFirst("{{format}}", format)
-                        .replaceFirst("{{theme_mode}}", theme)
-                    TwitchEmote(
-                        name = if (emote.type == "smilies") {
-                            name.replace("\\", "").replace("?", "")
-                                .replace("&lt;", "<").replace("&gt;", ">")
-                                .replace(Regex("\\((.)\\|.\\)")) { it.groups[1]?.value ?: "" }
-                                .replace(Regex("\\[(.).*?]")) { it.groups[1]?.value ?: "" }
-                        } else name,
-                        url1x = url.replaceFirst("{{scale}}", scale1x),
-                        url2x = url.replaceFirst("{{scale}}", scale2x),
-                        url3x = url.replaceFirst("{{scale}}", scale3x),
-                        url4x = url.replaceFirst("{{scale}}", scale3x),
-                        format = if (format == "animated") "gif" else null,
-                        setId = emote.setId,
-                        ownerId = emote.ownerId
-                    )
-                }
+                }.build()).useCancellable { }
             }
         }
     }
@@ -2013,11 +642,10 @@ class PlayerRepository(
     }
 
     suspend fun insertRecentEmotes(emotes: Collection<RecentEmote>) = withContext(Dispatchers.IO) {
-        val listSize = emotes.size
-        val list = if (listSize <= RecentEmote.MAX_SIZE) {
+        val list = if (emotes.size <= RecentEmote.MAX_SIZE) {
             emotes
         } else {
-            emotes.toList().subList(listSize - RecentEmote.MAX_SIZE, listSize)
+            emotes.toList().takeLast(RecentEmote.MAX_SIZE)
         }
         recentEmotes.ensureMaxSizeAndInsert(list)
     }
@@ -2086,13 +714,11 @@ class PlayerRepository(
         videoSwapDao.getAll()
     }
 
-    /** The first time, the list gets all the player types the VAFT userscript uses, all enabled. */
-    suspend fun getVideoSwapItems(context: android.content.Context) = withContext(Dispatchers.IO) {
+    suspend fun getVideoSwapItems(context: Context) = withContext(Dispatchers.IO) {
         val prefs = context.prefs()
         val items = videoSwapDao.getAll()
         var changed = false
         if (!prefs.getBoolean(C.VIDEO_SWAP_DEFAULTS_ENABLED, false)) {
-            // once: the 3 player types of VAFT are in the list and checked, the ones added by the user stay as they are
             val missing = DEFAULT_VIDEO_SWAP.filter { (platform, playerType) -> items.none { it.platform == platform && it.playerType == playerType } }
             items.filter { item -> DEFAULT_VIDEO_SWAP.any { it.first == item.platform && it.second == item.playerType } && !item.enabled }.let { disabled ->
                 if (disabled.isNotEmpty()) {
@@ -2105,33 +731,6 @@ class PlayerRepository(
             }
             prefs.edit().putBoolean(C.VIDEO_SWAP_DEFAULTS_ADDED, true).putBoolean(C.VIDEO_SWAP_DEFAULTS_ENABLED, true).apply()
             changed = true
-        }
-        if (!prefs.getBoolean(C.VIDEO_SWAP_AUTOPLAY_FIRST, false)) {
-            // once: autoplay goes to the top of the list and is checked, the other entries keep their order under it
-            val list = videoSwapDao.getAll().sortedBy { it.position }
-            val autoplay = list.find { it.platform == "android" && it.playerType == "autoplay" }
-            if (autoplay != null) {
-                autoplay.enabled = true
-                videoSwapDao.updateList((listOf(autoplay) + list.filter { it !== autoplay }).onEachIndexed { index, item -> item.position = index })
-            }
-            prefs.edit().putBoolean(C.VIDEO_SWAP_AUTOPLAY_FIRST, true).apply()
-            changed = true
-        }
-        if (!prefs.getBoolean("video_swap_v3_pbp_thunderdome", false)) {
-            val current = videoSwapDao.getAll()
-            val missingExtra = DEFAULT_VIDEO_SWAP.filter { (platform, playerType) ->
-                current.none { it.platform == platform && it.playerType == playerType }
-            }
-            if (missingExtra.isNotEmpty()) {
-                val start = (current.maxOfOrNull { it.position } ?: -1) + 1
-                videoSwapDao.insertList(
-                    missingExtra.mapIndexed { index, (platform, playerType) ->
-                        VideoSwap(platform, playerType, start + index)
-                    }
-                )
-                changed = true
-            }
-            prefs.edit().putBoolean("video_swap_v3_pbp_thunderdome", true).apply()
         }
         if (changed) videoSwapDao.getAll() else items
     }
@@ -2197,13 +796,6 @@ class PlayerRepository(
     }
 
     companion object {
-        // autoplay first: with it last, the ads played while embed and popout were tried
-        val DEFAULT_VIDEO_SWAP = listOf(
-            "android" to "autoplay",
-            "web" to "picture-by-picture",
-            "web" to "embed",
-            "web" to "thunderdome",
-            "web" to "popout",
-        )
+        val DEFAULT_VIDEO_SWAP = emptyList<Pair<String, String>>()
     }
 }

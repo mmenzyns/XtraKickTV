@@ -38,7 +38,7 @@ import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.search.SearchPagerFragmentDirections
 import com.github.andreyasadchy.xtra.ui.settings.SettingsActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
@@ -62,8 +62,7 @@ class GamesFragment : PagedListFragment(), Scrollable, GamesSortDialog.OnFilter 
         super.onViewCreated(view, savedInstanceState)
         with(binding) {
             val activity = requireActivity() as MainActivity
-            val isLoggedIn = !TwitchApiHelper.getGQLHeaders(requireContext(), true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                    !TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()
+            val isLoggedIn = KickApiHelper.isLoggedIn(requireContext())
             val navController = findNavController()
             val appBarConfiguration = AppBarConfiguration(setOf(R.id.rootGamesFragment, R.id.rootTopFragment, R.id.followPagerFragment, R.id.followMediaFragment, R.id.savedPagerFragment, R.id.savedMediaFragment))
             toolbar.setupWithNavController(navController, appBarConfiguration)
@@ -137,7 +136,7 @@ class GamesFragment : PagedListFragment(), Scrollable, GamesSortDialog.OnFilter 
                     viewModel.tags.ifEmpty { args.tags },
                     prefs.getBoolean(C.GAMES_SORT_ASCENDING, false),
                     // "Recommended for you" needs the account: the viewers when logged out
-                    prefs.getBoolean(C.GAMES_SORT_RELEVANCE, false) && TwitchApiHelper.isLoggedIn(requireContext()),
+                    prefs.getBoolean(C.GAMES_SORT_RELEVANCE, false) && KickApiHelper.isLoggedIn(requireContext()),
                 )
                 viewModel.filtersText.value = if (viewModel.tags.isNotEmpty()) {
                     buildString {
@@ -195,7 +194,7 @@ class GamesFragment : PagedListFragment(), Scrollable, GamesSortDialog.OnFilter 
                 updateSortText()
                 sortBar.sortText.visibility = View.VISIBLE
                 sortBar.root.setOnClickListener {
-                    val loggedIn = TwitchApiHelper.isLoggedIn(requireContext())
+                    val loggedIn = KickApiHelper.isLoggedIn(requireContext())
                     // the sorts: relevance (only when logged in), most viewers, fewest viewers; then the tags
                     val sorts = buildList {
                         if (loggedIn) add(SORT_RELEVANCE)

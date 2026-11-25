@@ -16,7 +16,6 @@ import androidx.webkit.WebViewClientCompat
 import com.github.andreyasadchy.xtra.databinding.DialogIntegrityBinding
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
@@ -44,9 +43,9 @@ class IntegrityDialog : DialogFragment() {
         val builder = context.getAlertDialogBuilder()
             .setView(binding.root)
         CookieManager.getInstance().removeAllCookies(null)
-        val token = TwitchApiHelper.getGQLHeaders(context, true)[C.HEADER_TOKEN]?.removePrefix("OAuth ")
+        val token = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
         if (!token.isNullOrBlank()) {
-            CookieManager.getInstance().setCookie("https://www.twitch.tv", "auth-token=$token")
+            CookieManager.getInstance().setCookie("https://kick.com", "session_token=$token")
         }
         with(binding.webView) {
             settings.javaScriptEnabled = true
@@ -81,7 +80,7 @@ class IntegrityDialog : DialogFragment() {
                     return super.shouldInterceptRequest(view, webViewRequest)
                 }
             }
-            loadUrl("https://www.twitch.tv/login")
+            loadUrl("https://kick.com/login")
         }
         return builder.create()
     }

@@ -38,7 +38,7 @@ import com.github.andreyasadchy.xtra.ui.common.StreamsSortDialog.Companion.SORT_
 import com.github.andreyasadchy.xtra.ui.game.GamePagerFragmentArgs
 import com.github.andreyasadchy.xtra.ui.game.streams.GameStreamsViewModel.Companion.GameStreamsViewModelFactory
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -93,7 +93,7 @@ class GameStreamsFragment : PagedListFragment(), Scrollable, Sortable, StreamsSo
                     R.string.sort_by,
                     getString(
                         when (viewModel.sort) {
-                            SORT_RELEVANCE -> if (TwitchApiHelper.isLoggedIn(requireContext())) R.string.tv_sort_recommended else R.string.viewers_high
+                            SORT_RELEVANCE -> if (KickApiHelper.isLoggedIn(requireContext())) R.string.tv_sort_recommended else R.string.viewers_high
                             SORT_VIEWERS -> R.string.viewers_high
                             SORT_VIEWERS_ASC -> R.string.viewers_low
                             RECENT -> R.string.recent

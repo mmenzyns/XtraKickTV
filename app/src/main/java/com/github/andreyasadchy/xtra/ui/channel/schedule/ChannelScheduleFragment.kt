@@ -66,8 +66,6 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.github.andreyasadchy.xtra.R
-import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
 import com.github.andreyasadchy.xtra.ui.channel.ChannelPagerFragmentArgs
 import com.github.andreyasadchy.xtra.ui.common.BaseNetworkFragment
 import com.github.andreyasadchy.xtra.ui.game.GameMediaFragmentDirections
@@ -78,58 +76,44 @@ import com.github.andreyasadchy.xtra.ui.tv.TvDialogs
 import com.github.andreyasadchy.xtra.ui.view.TvHeader
 import com.github.andreyasadchy.xtra.ui.view.TvUi
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import java.util.Date
 import kotlin.time.Instant
 
-class ChannelScheduleViewModel(
-    private val graphQLRepository: GraphQLRepository,
-) : ViewModel() {
+data class KickScheduleSegment(
+    val id: String,
+    val title: String? = null,
+    val startAt: String? = null,
+    val endAt: String? = null,
+    val categoryId: String? = null,
+    val categorySlug: String? = null,
+    val categoryName: String? = null,
+    val boxArtUrl: String? = null,
+    val isCancelled: Boolean = false,
+)
 
-    val segments = MutableStateFlow<List<GraphQLRepository.ScheduleSegmentItem>?>(null)
-    private var isLoading = false
+class ChannelScheduleViewModel : ViewModel() {
+
+    val segments = MutableStateFlow<List<KickScheduleSegment>?>(null)
 
     fun loadSchedule(
         channelId: String?,
         channelLogin: String?,
-        networkLibrary: String?,
-        gqlHeaders: Map<String, String>,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
         force: Boolean = false,
     ) {
-        if ((segments.value == null || force) && !isLoading) {
-            isLoading = true
-            viewModelScope.launch {
-                val now = System.currentTimeMillis()
-                val loaded = graphQLRepository.loadChannelSchedule(
-                    networkLibrary = networkLibrary,
-                    headers = gqlHeaders,
-                    channelId = channelId,
-                    channelLogin = channelLogin,
-                ).filter { item ->
-                    val startMs = item.startAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() } ?: 0L
-                    val endMs = item.endAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }
-                    if (endMs != null && endMs > 0L) {
-                        endMs >= now - 15 * 60_000L
-                    } else {
-                        startMs >= now - 4 * 3_600_000L
-                    }
-                }.sortedBy { item ->
-                    item.startAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() } ?: Long.MAX_VALUE
-                }.take(24)
-                segments.value = loaded
-                isLoading = false
-            }
+        if (segments.value == null || force) {
+            segments.value = emptyList()
         }
     }
 
     companion object {
         val Factory = viewModelFactory {
             initializer {
-                val app = this[APPLICATION_KEY] as XtraApp
-                ChannelScheduleViewModel(app.xtraModule.graphQLRepository)
+                ChannelScheduleViewModel()
             }
         }
     }
@@ -180,8 +164,6 @@ class ChannelScheduleFragment : BaseNetworkFragment() {
         viewModel.loadSchedule(
             channelId = args.channelId,
             channelLogin = args.channelLogin,
-            networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
         )
     }
 
@@ -189,8 +171,6 @@ class ChannelScheduleFragment : BaseNetworkFragment() {
         viewModel.loadSchedule(
             channelId = args.channelId,
             channelLogin = args.channelLogin,
-            networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
             force = true,
         )
     }
@@ -250,7 +230,7 @@ private fun ChannelScheduleContent(
                     val startMs = seg.startAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }
                     val endMs = seg.endAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }
                     if (startMs != null && startMs > 0L) {
-                        val datePart = TwitchApiHelper.formatDate(context, startMs)
+                        val datePart = KickApiHelper.formatDate(context, startMs)
                         val timeFmt = DateFormat.getTimeFormat(context)
                         val startTime = timeFmt.format(Date(startMs))
                         val endTime = if (endMs != null && endMs > startMs) " – ${timeFmt.format(Date(endMs))}" else ""

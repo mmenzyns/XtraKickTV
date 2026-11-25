@@ -2,97 +2,58 @@ package com.github.andreyasadchy.xtra.repository.datasource
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
+import com.github.andreyasadchy.xtra.model.kick.KickSubcategory
 import com.github.andreyasadchy.xtra.model.ui.Game
+import com.github.andreyasadchy.xtra.model.ui.LocalGameFollow
 import com.github.andreyasadchy.xtra.model.ui.Tag
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.LocalGameFollowsRepository
-import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
+import java.util.Locale
 
 class FollowedGamesDataSource(
-    private val localGameFollowsRepository: LocalGameFollowsRepository,
-    private val gqlHeaders: Map<String, String>,
-    private val graphQLRepository: GraphQLRepository,
-    private val enableIntegrity: Boolean,
-    private val networkLibrary: String?,
+    private val localFollowsGame: LocalGameFollowsRepository,
+    private val kickRepository: KickRepository,
 ) : PagingSource<Int, Game>() {
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Game> {
-        val list = mutableListOf<Game>()
-        localGameFollowsRepository.getAll().forEach {
-            list.add(Game(
-                id = it.gameId,
-                slug = it.gameSlug,
-                name = it.gameName,
-                boxArtURL = it.boxArt,
-                localFollow = true
-            ))
+        val follows = localFollowsGame.loadFollows()
+        if (follows.isEmpty()) {
+            return LoadResult.Page(
+                data = emptyList(),
+                prevKey = null,
+                nextKey = null
+            )
         }
-        if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-            try {
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    gqlQueryLoad()
-                } else {
-                    throw Exception()
-                }
-            } catch (e: Exception) {
-                try {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        gqlLoad()
-                    } else {
-                        throw Exception()
-                    }
-                } catch (e: Exception) {
-                    null
-                }
-            }?.let {
-                if (it is LoadResult.Error && it.throwable.message == C.FAILED_INTEGRITY_CHECK) {
-                    return it
-                }
-                it as? LoadResult.Page
-            }?.data?.forEach { game ->
-                val item = list.find { it.id == game.id }
-                if (item == null) {
-                    game.accountFollow = true
-                    list.add(game)
-                } else {
-                    item.accountFollow = true
-                    item.viewerCount = game.viewerCount
-                    item.broadcasterCount = game.broadcasterCount
-                    item.tags = game.tags
-                }
-            }
-        }
-        list.sortBy { it.name }
-        return LoadResult.Page(
-            data = com.github.andreyasadchy.xtra.ui.tv.TvBlacklist.filterGames(list),
-            prevKey = null,
-            nextKey = null
-        )
-    }
 
-    private suspend fun gqlQueryLoad(): LoadResult<Int, Game> {
-        val response = graphQLRepository.loadQueryUserFollowedGames(networkLibrary, gqlHeaders, 100)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
+        val updatedGames = try {
+            refreshFollowsFromKick(follows)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
-        val list = response.data!!.user!!.followedGames!!.nodes!!.mapNotNull { item ->
-            item?.let {
-                Game(
-                    id = it.id,
-                    slug = it.slug,
-                    name = it.displayName,
-                    boxArtURL = it.boxArtURL,
-                    viewerCount = it.viewersCount,
-                    broadcasterCount = it.broadcastersCount,
-                    tags = it.tags?.map { tag ->
-                        Tag(
-                            id = tag.id,
-                            name = tag.localizedName
-                        )
-                    }
-                )
-            }
-        }
+
+        val list = (updatedGames ?: follows.map { follow ->
+            val boxArt = follow.boxArt?.takeUnless { value -> value.startsWith("/") && !File(value).exists() }
+            Game(
+                gameId = follow.gameId,
+                gameSlug = follow.gameSlug,
+                gameName = follow.gameName,
+                boxArtUrl = boxArt,
+                followLocal = true
+            )
+        }).sortedBy { it.gameName?.lowercase(Locale.ROOT) }
+
         return LoadResult.Page(
             data = list,
             prevKey = null,
@@ -100,32 +61,128 @@ class FollowedGamesDataSource(
         )
     }
 
-    private suspend fun gqlLoad(): LoadResult<Int, Game> {
-        val response = graphQLRepository.loadFollowedGames(networkLibrary, gqlHeaders, 100)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
+    private suspend fun refreshFollowsFromKick(follows: List<LocalGameFollow>): List<Game> {
+        // Fetch top subcategories to batch-resolve most popular games in a single network request
+        val topSubcategories = runCatching {
+            kickRepository.getSubcategories(page = 1, limit = 100).data
+        }.getOrDefault(emptyList())
+        currentCoroutineContext().ensureActive()
+
+        val subcategoriesById = HashMap<String, KickSubcategory>(topSubcategories.size)
+        val subcategoriesBySlug = HashMap<String, KickSubcategory>(topSubcategories.size)
+        val subcategoriesByName = HashMap<String, KickSubcategory>(topSubcategories.size)
+        for (sub in topSubcategories) {
+            sub.id?.toString()?.let { subcategoriesById[it] = sub }
+            sub.slug?.trim()?.lowercase(Locale.ROOT)?.let { subcategoriesBySlug[it] = sub }
+            sub.name?.trim()?.lowercase(Locale.ROOT)?.let { subcategoriesByName[it] = sub }
         }
-        val list = response.data!!.currentUser.followedGames.nodes.map { item ->
-            item.let {
-                Game(
-                    id = it.id,
-                    name = it.displayName,
-                    boxArtURL = it.boxArtURL,
-                    viewerCount = it.viewersCount ?: 0,
-                    tags = it.tags?.map { tag ->
-                        Tag(
-                            id = tag.id,
-                            name = tag.localizedName
-                        )
+
+        val missingFollows = follows.filter { follow ->
+            val slug = follow.gameSlug?.trim()?.lowercase(Locale.ROOT)
+            val name = follow.gameName?.trim()?.lowercase(Locale.ROOT)
+            !subcategoriesById.containsKey(follow.gameId) &&
+                (slug == null || !subcategoriesBySlug.containsKey(slug)) &&
+                (name == null || !subcategoriesByName.containsKey(name))
+        }.distinctBy { it.gameId ?: it.gameSlug?.lowercase(Locale.ROOT) ?: it.gameName?.lowercase(Locale.ROOT) }
+
+        if (missingFollows.isNotEmpty()) {
+            val requests = Semaphore(4)
+            coroutineScope {
+                missingFollows.map { follow ->
+                    async {
+                        requests.withPermit { resolveFollow(follow) }
                     }
+                }.awaitAll()
+            }.filterNotNull().forEach { sub ->
+                sub.id?.toString()?.let { subcategoriesById[it] = sub }
+                sub.slug?.trim()?.lowercase(Locale.ROOT)?.let { subcategoriesBySlug[it] = sub }
+                sub.name?.trim()?.lowercase(Locale.ROOT)?.let { subcategoriesByName[it] = sub }
+            }
+        }
+
+        val toUpdate = mutableListOf<LocalGameFollow>()
+        val games = follows.map { follow ->
+            val slug = follow.gameSlug?.trim()?.lowercase(Locale.ROOT)
+                ?: KickApiHelper.toCategorySlug(follow.gameName)?.lowercase(Locale.ROOT)
+            val name = follow.gameName?.trim()?.lowercase(Locale.ROOT)
+            val sub = subcategoriesById[follow.gameId]
+                ?: (slug?.let { subcategoriesBySlug[it] }) ?: (name?.let { subcategoriesByName[it] })
+
+            if (sub != null) {
+                var changed = false
+                val freshBanner = sub.banner?.imageUrl
+                if (!freshBanner.isNullOrBlank() && follow.boxArt != freshBanner) {
+                    follow.boxArt?.takeIf { it.startsWith("/") }?.let { File(it).delete() }
+                    follow.boxArt = freshBanner
+                    changed = true
+                }
+                if (!sub.name.isNullOrBlank() && follow.gameName != sub.name) {
+                    follow.gameName = sub.name
+                    changed = true
+                }
+                if (!sub.slug.isNullOrBlank() && follow.gameSlug != sub.slug) {
+                    follow.gameSlug = sub.slug
+                    changed = true
+                }
+                val freshId = sub.id?.toString()
+                if (!freshId.isNullOrBlank() && follow.gameId != freshId) {
+                    follow.gameId = freshId
+                    changed = true
+                }
+                if (changed) {
+                    toUpdate.add(follow)
+                }
+
+                Game(
+                    gameId = freshId ?: follow.gameId,
+                    gameSlug = sub.slug ?: follow.gameSlug,
+                    gameName = sub.name ?: follow.gameName,
+                    boxArtUrl = freshBanner ?: follow.boxArt,
+                    viewersCount = sub.viewers,
+                    tags = sub.tags?.filter { it.isNotBlank() }?.map { Tag(id = it, name = it) },
+                    followLocal = true,
+                )
+            } else {
+                val boxArt = follow.boxArt?.takeUnless { value -> value.startsWith("/") && !File(value).exists() }
+                Game(
+                    gameId = follow.gameId,
+                    gameSlug = follow.gameSlug,
+                    gameName = follow.gameName,
+                    boxArtUrl = boxArt,
+                    followLocal = true,
                 )
             }
         }
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = null
-        )
+
+        if (toUpdate.isNotEmpty()) {
+            localFollowsGame.updateFollows(toUpdate, notify = false)
+        }
+
+        return games
+    }
+
+    private suspend fun resolveFollow(follow: LocalGameFollow): KickSubcategory? {
+        val slug = follow.gameSlug?.trim()?.takeIf { it.isNotBlank() }
+            ?: KickApiHelper.toCategorySlug(follow.gameName)
+        val direct = slug?.let { kickRepository.getSubcategory(it) }
+        currentCoroutineContext().ensureActive()
+        if (direct != null) return direct
+        val query = follow.gameName?.trim()?.takeIf { it.isNotBlank() } ?: slug ?: return null
+        val matches = try {
+            kickRepository.searchWebsite(query).categories
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return null
+        }
+        val match = matches.firstOrNull { follow.gameId != null && it.id?.toString() == follow.gameId }
+            ?: matches.firstOrNull { !follow.gameName.isNullOrBlank() && it.name.equals(follow.gameName, ignoreCase = true) }
+            ?: matches.firstOrNull { slug != null && it.slug.equals(slug, ignoreCase = true) }
+            ?: return null
+        val canonicalSlug = match.slug?.trim()?.takeIf { it.isNotBlank() }
+        val resolved = canonicalSlug?.let { kickRepository.getSubcategory(it) } ?: match
+        currentCoroutineContext().ensureActive()
+        return resolved
     }
 
     override fun getRefreshKey(state: PagingState<Int, Game>): Int? {

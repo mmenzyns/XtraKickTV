@@ -47,7 +47,7 @@ import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.tv.home.TvHomeRows
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -229,7 +229,7 @@ object TvAccounts {
     }
 
     private fun clearActiveSessionKeys(context: Context, guestMode: Boolean) {
-        TwitchApiHelper.checkedValidation = false
+        KickApiHelper.checkedValidation = false
         context.tokenPrefs().edit {
             putString(C.TOKEN, null)
             putString(C.GQL_TOKEN, null)
@@ -257,7 +257,7 @@ object TvAccounts {
     fun switchToAccount(context: Context, key: String): SavedAccount? {
         syncCurrentFromPrefs(context)
         val target = listAccounts(context).find { it.key == key } ?: return null
-        TwitchApiHelper.checkedValidation = false
+        KickApiHelper.checkedValidation = false
         context.prefs().edit {
             target.gqlClientId2?.let { putString(C.GQL_CLIENT_ID2, it) }
             target.gqlClientIdWeb?.let { putString(C.GQL_CLIENT_ID_WEB, it) }
@@ -326,28 +326,20 @@ object TvAccounts {
         val removed = all.removeAt(idx)
         saveAccounts(context, all)
 
-        // Revoke removed account's tokens on Twitch
+        // Revoke removed Kick account token if configured
         val app = context.applicationContext as XtraApp
-        val networkLibrary = context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val helixClientId = TwitchApiHelper.getHelixHeaders(context)[C.HEADER_CLIENT_ID]
-        val defaultWebClientId = context.prefs().getString(C.GQL_CLIENT_ID_WEB, "kimne78kx3ncx6brgo4mv6wki5h1ko")
-        bgScope.launch {
-            if (!helixClientId.isNullOrBlank() && !removed.helixToken.isNullOrBlank()) {
+        val accessTok = removed.gqlToken ?: removed.helixToken
+        if (!accessTok.isNullOrBlank()) {
+            bgScope.launch {
                 runCatching {
-                    app.xtraModule.authRepository.revoke(networkLibrary, "client_id=$helixClientId&token=${removed.helixToken}")
-                }
-            }
-            val gqlCid = removed.gqlClientId2 ?: context.prefs().getString(C.GQL_CLIENT_ID2, "ue6666qo983tsx6so1t0vnawi233wa")
-            val gqlTok = removed.gqlToken2 ?: removed.gqlToken
-            if (!gqlCid.isNullOrBlank() && !gqlTok.isNullOrBlank() && gqlTok != removed.gqlTokenWeb) {
-                runCatching {
-                    app.xtraModule.authRepository.revoke(networkLibrary, "client_id=$gqlCid&token=$gqlTok")
-                }
-            }
-            val webCid = removed.gqlClientIdWeb ?: defaultWebClientId
-            if (!webCid.isNullOrBlank() && !removed.gqlTokenWeb.isNullOrBlank()) {
-                runCatching {
-                    app.xtraModule.authRepository.revoke(networkLibrary, "client_id=$webCid&token=${removed.gqlTokenWeb}")
+                    val backend = com.github.andreyasadchy.xtra.util.KickOAuthConfig.getBackendBaseUrl(context)
+                    if (!backend.isNullOrBlank()) {
+                        app.xtraModule.authRepository.revokeKickToken(
+                            context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                            backend,
+                            com.github.andreyasadchy.xtra.model.kick.auth.KickBackendRevokeRequest(token = accessTok, tokenTypeHint = "access_token"),
+                        )
+                    }
                 }
             }
         }

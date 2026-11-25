@@ -14,6 +14,7 @@ import com.github.andreyasadchy.xtra.model.ui.CustomProxy
 import com.github.andreyasadchy.xtra.model.ui.GameSort
 import com.github.andreyasadchy.xtra.model.ui.LocalChannelFollow
 import com.github.andreyasadchy.xtra.model.ui.LocalGameFollow
+import com.github.andreyasadchy.xtra.model.ui.MutedChatUser
 import com.github.andreyasadchy.xtra.model.ui.OfflineVideo
 import com.github.andreyasadchy.xtra.model.ui.RecentSearch
 import com.github.andreyasadchy.xtra.model.ui.SavedFilter
@@ -41,8 +42,9 @@ import com.github.andreyasadchy.xtra.model.ui.VideoSwap
         CustomProxy::class,
         StreamProxy::class,
         VideoSwap::class,
+        MutedChatUser::class,
     ],
-    version = 41,
+    version = 42,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -65,4 +67,5 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun customProxies(): CustomProxiesDao
     abstract fun streamProxies(): StreamProxiesDao
     abstract fun videoSwap(): VideoSwapDao
+    abstract fun mutedChatUsers(): MutedChatUsersDao
 }

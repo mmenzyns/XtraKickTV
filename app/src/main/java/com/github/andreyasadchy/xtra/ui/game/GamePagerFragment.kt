@@ -50,7 +50,7 @@ import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.search.SearchPagerFragmentDirections
 import com.github.andreyasadchy.xtra.ui.settings.SettingsActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.reduceDragSensitivity
@@ -117,8 +117,7 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
             } else {
                 gameImage.visibility = View.GONE
             }
-            val isLoggedIn = !TwitchApiHelper.getGQLHeaders(requireContext(), true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                    !TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()
+            val isLoggedIn = KickApiHelper.isLoggedIn(requireContext())
             val setting = requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0
             val navController = findNavController()
             val appBarConfiguration = AppBarConfiguration(setOf(R.id.rootGamesFragment, R.id.rootTopFragment, R.id.followPagerFragment, R.id.followMediaFragment, R.id.savedPagerFragment, R.id.savedMediaFragment))
@@ -137,8 +136,6 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
                                             args.gameId,
                                             setting,
                                             requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                            TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                                            requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                                         )
                                     }
                                     .show()
@@ -150,9 +147,6 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
                                     setting,
                                     requireContext().filesDir.path,
                                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                                    TwitchApiHelper.getHelixHeaders(requireContext()),
-                                    requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                                 )
                             }
                         }
@@ -322,9 +316,6 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
     override fun initialize() {
         viewModel.loadGame(
             requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            TwitchApiHelper.getGQLHeaders(requireContext()),
-            TwitchApiHelper.getHelixHeaders(requireContext()),
-            requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
         )
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -341,7 +332,6 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
                 args.gameId,
                 setting,
                 requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                TwitchApiHelper.getGQLHeaders(requireContext(), true),
             )
         }
         if (args.updateLocal) {
@@ -350,8 +340,6 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
                 args.gameId,
                 args.gameName,
                 requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                TwitchApiHelper.getGQLHeaders(requireContext()),
-                TwitchApiHelper.getHelixHeaders(requireContext()),
             )
         }
     }
@@ -380,7 +368,7 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
                 viewers.text = resources.getQuantityString(
                     R.plurals.viewers,
                     count,
-                    TwitchApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                    KickApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                 )
             } else {
                 viewers.visibility = View.GONE
@@ -391,18 +379,18 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
                 broadcastersCount.text = resources.getQuantityString(
                     R.plurals.broadcasters,
                     count,
-                    TwitchApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                    KickApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                 )
             } else {
                 broadcastersCount.visibility = View.GONE
             }
-            if (game?.followerCount != null) {
+            val followerCount = game?.followerCount
+            if (followerCount != null) {
                 followers.visibility = View.VISIBLE
-                val count = game.followerCount
                 followers.text = resources.getQuantityString(
                     R.plurals.followers,
-                    count,
-                    TwitchApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                    followerCount,
+                    KickApiHelper.formatCount(followerCount, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                 )
             } else {
                 followers.visibility = View.GONE
@@ -459,31 +447,16 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
     }
 
     override fun onNetworkRestored() {
-        viewModel.loadGame(
-            requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            TwitchApiHelper.getGQLHeaders(requireContext()),
-            TwitchApiHelper.getHelixHeaders(requireContext()),
-            requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-        )
+        viewModel.loadGame(requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP))
     }
 
     override fun onIntegrityTokenLoaded(callback: String?) {
         when (callback) {
             "refresh" -> {
-                viewModel.loadGame(
-                    requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext()),
-                    TwitchApiHelper.getHelixHeaders(requireContext()),
-                    requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-                )
+                viewModel.loadGame(requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP))
                 val setting = requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0
                 if (setting < 2) {
-                    viewModel.isFollowingGame(
-                        args.gameId,
-                        setting,
-                        requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    )
+                    viewModel.isFollowingGame(args.gameId, setting, requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP))
                 }
             }
             "follow" -> {
@@ -494,9 +467,6 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().filesDir.path,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    TwitchApiHelper.getHelixHeaders(requireContext()),
-                    requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                 )
             }
             "unfollow" -> {
@@ -504,8 +474,6 @@ class GamePagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, Integ
                     args.gameId,
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                 )
             }
         }

@@ -12,16 +12,15 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.datasource.ChannelSuggestionsDataSource
 import com.github.andreyasadchy.xtra.ui.channel.ChannelPagerFragmentArgs
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 
 class ChannelSuggestionsViewModel(
     applicationContext: Context,
-    private val graphQLRepository: GraphQLRepository,
+    private val kickRepository: KickRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -32,9 +31,9 @@ class ChannelSuggestionsViewModel(
     ) {
         ChannelSuggestionsDataSource(
             channelLogin = args.channelLogin,
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext, true),
-            graphQLRepository = graphQLRepository,
-            enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+            kickWebHeaders = emptyMap(),
+            kickRepository = kickRepository,
+            enableIntegrity = false,
             networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
         )
     }.flow.cachedIn(viewModelScope)
@@ -44,8 +43,7 @@ class ChannelSuggestionsViewModel(
             initializer {
                 val savedStateHandle = createSavedStateHandle()
                 val application = (this[APPLICATION_KEY] as XtraApp)
-                val xtraModule = application.xtraModule
-                ChannelSuggestionsViewModel(application.applicationContext, xtraModule.graphQLRepository, savedStateHandle)
+                ChannelSuggestionsViewModel(application.applicationContext, application.xtraModule.kickRepository, savedStateHandle)
             }
         }
     }

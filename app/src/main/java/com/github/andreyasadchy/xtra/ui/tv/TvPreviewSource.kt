@@ -5,7 +5,6 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -107,159 +106,32 @@ object TvPreviewSource {
         includeAccountToken: Boolean,
     ): String? {
         val xtraModule = (context.applicationContext as XtraApp).xtraModule
-        val prefs = context.prefs()
         return try {
             xtraModule.playerRepository.loadStreamPlaylistUrl(
-                context = context,
-                networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                gqlHeaders = if (platform == "web") {
-                    TwitchApiHelper.getGQLWebHeaders(context, includeAccountToken)
-                } else {
-                    TwitchApiHelper.getGQLHeaders(context, includeAccountToken)
-                },
                 channelLogin = channelLogin,
-                platform = platform,
-                playerType = playerType,
-                supportedCodecs = supportedCodecs,
-                proxyPlaybackAccessToken = false,
-                proxyHost = null,
-                proxyPort = null,
-                proxyUser = null,
-                proxyPassword = null,
-                proxyTimeout = null,
-                enableIntegrity = false,
+                forceRefresh = true,
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 
     suspend fun getPlaylistUrl(context: Context, channelLogin: String): String? {
-        val app = context.applicationContext as XtraApp
-        val xtraModule = app.xtraModule
-        val prefs = context.prefs()
-        if (TvExperimentalAdblock.isAnyProxyEnabled(context)) {
-            runCatching {
-                com.github.andreyasadchy.xtra.ui.player.ExoPlayerService.loadStreamPlaylistUrl(app, xtraModule, channelLogin)
-            }.getOrNull()?.let { return it }
-        }
-        val adblock = TvExperimentalAdblock.isSwapAdblockEnabled(context)
-        if (!adblock) {
-            val platform = prefs.getString(C.TOKEN_PLATFORM, "web") ?: "web"
-            val playerType = prefs.getString(C.TOKEN_PLAYER_TYPE, "site") ?: "site"
-            val includeToken = prefs.getBoolean(C.TOKEN_INCLUDE_TOKEN_STREAM, true)
-            return fetchStreamCandidateUrl(context, channelLogin, platform, playerType, "h264", includeToken)
-        }
-        val types = resolveSwapTypes(context, includeSiteTail = true)
-        var fallback: String? = null
-        // Fetch Video Swap candidates anonymously so Twitch does not stitch account-targeted ads onto every backup
-        for ((platform, playerType) in types) {
-            val url = fetchStreamCandidateUrl(
-                context = context,
-                channelLogin = channelLogin,
-                platform = platform,
-                playerType = playerType,
-                supportedCodecs = "h264",
-                includeAccountToken = false,
-            ) ?: continue
-            if (fallback == null) {
-                fallback = url
-            }
-            if (!hasAds(xtraModule.okHttpClient.value, url)) {
-                return url
-            }
-        }
-        // Subscriber-only / restricted broadcast fallback if anonymous requests returned nothing
-        if (fallback == null && prefs.getBoolean(C.TOKEN_INCLUDE_TOKEN_STREAM, true)) {
-            for ((platform, playerType) in types) {
-                val url = fetchStreamCandidateUrl(
-                    context = context,
-                    channelLogin = channelLogin,
-                    platform = platform,
-                    playerType = playerType,
-                    supportedCodecs = "h264",
-                    includeAccountToken = true,
-                ) ?: continue
-                if (fallback == null) {
-                    fallback = url
-                }
-                if (!hasAds(xtraModule.okHttpClient.value, url)) {
-                    return url
-                }
-            }
-        }
-        return fallback
+        return fetchStreamCandidateUrl(context, channelLogin, "web", "site", "h264", false)
     }
 
     /**
-     * Multi-stream: playlist of the backup player types while an ad plays on the normal one, autoplay first like the
-     * video swap of the player (their qualities are limited, it is only for the time of the ad).
-     * Requested anonymously (`includeAccountToken = false`) so Twitch does not stitch account-targeted ads onto backups.
+     * Multi-stream: playlist lookup for stream preview or fallback reload.
      */
     suspend fun findBackupPlaylist(context: Context, channelLogin: String): BackupPlaylist? {
-        val xtraModule = (context.applicationContext as XtraApp).xtraModule
-        val prefs = context.prefs()
-        val codecs = prefs.getString(C.TOKEN_SUPPORTED_CODECS, "av1,h265,h264")
-        val types = resolveSwapTypes(context, includeSiteTail = false)
-        var fallback: String? = null
-        for ((platform, playerType) in types) {
-            val url = fetchStreamCandidateUrl(
-                context = context,
-                channelLogin = channelLogin,
-                platform = platform,
-                playerType = playerType,
-                supportedCodecs = codecs,
-                includeAccountToken = false,
-            ) ?: continue
-            if (fallback == null) {
-                fallback = url
-            }
-            if (!hasAds(xtraModule.okHttpClient.value, url)) {
-                return BackupPlaylist(url = url, adFree = true)
-            }
-        }
-        if (fallback == null && prefs.getBoolean(C.TOKEN_INCLUDE_TOKEN_STREAM, true)) {
-            for ((platform, playerType) in types) {
-                val url = fetchStreamCandidateUrl(
-                    context = context,
-                    channelLogin = channelLogin,
-                    platform = platform,
-                    playerType = playerType,
-                    supportedCodecs = codecs,
-                    includeAccountToken = true,
-                ) ?: continue
-                if (fallback == null) {
-                    fallback = url
-                }
-                if (!hasAds(xtraModule.okHttpClient.value, url)) {
-                    return BackupPlaylist(url = url, adFree = true)
-                }
-            }
-        }
-        return fallback?.let { BackupPlaylist(url = it, adFree = false) }
+        val url = getPlaylistUrl(context, channelLogin) ?: return null
+        return BackupPlaylist(url = url, adFree = true)
     }
 
     suspend fun getBackupPlaylistUrl(context: Context, channelLogin: String): String? {
         return findBackupPlaylist(context, channelLogin)?.url
     }
 
-    /** True when the stream of this playlist plays an ad now. */
-    suspend fun playlistHasAds(context: Context, multivariantUrl: String): Boolean {
-        return hasAds((context.applicationContext as XtraApp).xtraModule.okHttpClient.value, multivariantUrl)
-    }
-
-    /** Looks at the media playlist of the lowest quality for the marks of an ad (VAFT does the same). */
-    private suspend fun hasAds(client: okhttp3.OkHttpClient, multivariantUrl: String): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val multivariant = client.newCall(Request.Builder().url(multivariantUrl).build()).execute().use { it.body.string() }
-            val mediaUrl = multivariant.lineSequence().lastOrNull { it.startsWith("http") } ?: return@withContext false
-            val media = client.newCall(Request.Builder().url(mediaUrl).build()).execute().use { it.body.string() }
-            media.contains("stitched-ad", true) ||
-                media.contains("X-TV-TWITCH-AD", true) ||
-                media.contains("twitch-stitched-ad", true) ||
-                media.contains("COMMERCIAL-BREAK", true)
-        } catch (e: Exception) {
-            false
-        }
-    }
+    /** Kick HLS streams do not carry Twitch stitched-ad markers. */
+    suspend fun playlistHasAds(context: Context, multivariantUrl: String): Boolean = false
 }

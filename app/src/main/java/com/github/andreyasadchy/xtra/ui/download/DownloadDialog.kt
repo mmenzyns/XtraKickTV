@@ -36,7 +36,7 @@ import com.github.andreyasadchy.xtra.ui.common.IntegrityDialog
 import com.github.andreyasadchy.xtra.ui.download.DownloadViewModel.Companion.DownloadViewModelFactory
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
@@ -210,7 +210,7 @@ class DownloadDialog : DialogFragment(), IntegrityDialog.Listener {
                 }
                 viewModel.setStream(
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext(), requireContext().prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_STREAM, true)),
+                    gqlHeaders = emptyMap(),
                     channelLogin = requireArguments().getString(KEY_CHANNEL_LOGIN),
                     qualities = requireArguments().getStringArray(KEY_QUALITY_NAMES)?.let { names ->
                         requireArguments().getStringArray(KEY_QUALITY_RESOLUTIONS)?.let { resolutions ->
@@ -261,7 +261,7 @@ class DownloadDialog : DialogFragment(), IntegrityDialog.Listener {
                 }
                 viewModel.setVideo(
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext(), requireContext().prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_VIDEO, true)),
+                    gqlHeaders = emptyMap(),
                     videoId = requireArguments().getString(KEY_VIDEO_ID),
                     animatedPreviewUrl = requireArguments().getString(KEY_VIDEO_ANIMATED_PREVIEW),
                     videoType = requireArguments().getString(KEY_VIDEO_TYPE),
@@ -296,7 +296,7 @@ class DownloadDialog : DialogFragment(), IntegrityDialog.Listener {
                 }
                 viewModel.setClip(
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
+                    gqlHeaders = emptyMap(),
                     clipId = requireArguments().getString(KEY_CLIP_ID),
                     qualities = requireArguments().getStringArray(KEY_QUALITY_NAMES)?.let { names ->
                         requireArguments().getStringArray(KEY_QUALITY_RESOLUTIONS)?.let { resolutions ->
@@ -709,7 +709,7 @@ class DownloadDialog : DialogFragment(), IntegrityDialog.Listener {
             "stream" -> {
                 viewModel.setStream(
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext(), requireContext().prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_STREAM, true)),
+                    gqlHeaders = emptyMap(),
                     channelLogin = requireArguments().getString(KEY_CHANNEL_LOGIN),
                     qualities = requireArguments().getStringArray(KEY_QUALITY_NAMES)?.let { names ->
                         requireArguments().getStringArray(KEY_QUALITY_RESOLUTIONS)?.let { resolutions ->
@@ -735,7 +735,7 @@ class DownloadDialog : DialogFragment(), IntegrityDialog.Listener {
             "video" -> {
                 viewModel.setVideo(
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext(), requireContext().prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_VIDEO, true)),
+                    gqlHeaders = emptyMap(),
                     videoId = requireArguments().getString(KEY_VIDEO_ID),
                     animatedPreviewUrl = requireArguments().getString(KEY_VIDEO_ANIMATED_PREVIEW),
                     videoType = requireArguments().getString(KEY_VIDEO_TYPE),
@@ -761,7 +761,7 @@ class DownloadDialog : DialogFragment(), IntegrityDialog.Listener {
             "clip" -> {
                 viewModel.setClip(
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
+                    gqlHeaders = emptyMap(),
                     clipId = requireArguments().getString(KEY_CLIP_ID),
                     qualities = requireArguments().getStringArray(KEY_QUALITY_NAMES)?.let { names ->
                         requireArguments().getStringArray(KEY_QUALITY_RESOLUTIONS)?.let { resolutions ->

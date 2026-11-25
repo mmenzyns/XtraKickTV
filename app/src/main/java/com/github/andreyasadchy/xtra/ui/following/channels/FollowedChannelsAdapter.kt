@@ -19,7 +19,7 @@ import com.github.andreyasadchy.xtra.databinding.FragmentFollowedChannelsListIte
 import com.github.andreyasadchy.xtra.model.ui.User
 import com.github.andreyasadchy.xtra.ui.channel.ChannelPagerFragmentDirections
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlin.time.Instant
 
@@ -66,7 +66,7 @@ class FollowedChannelsAdapter(
                 if (live) {
                     userStream.visibility = View.VISIBLE
                     userStream.setTextColor(0xFFFF8A88.toInt())
-                    val viewers = TwitchApiHelper.formatCount(item.liveViewers ?: 0, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                    val viewers = KickApiHelper.formatCount(item.liveViewers ?: 0, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                     userStream.text = listOfNotNull(item.liveGame?.takeIf { it.isNotBlank() }, viewers).joinToString(" · ")
                     userFollowed.visibility = View.GONE
                 } else {
@@ -115,7 +115,7 @@ class FollowedChannelsAdapter(
                                     channelId = item.id,
                                     channelLogin = item.login,
                                     channelName = item.name,
-                                    channelImageURL = item.profileImageURL,
+                                    profileImageUrl = item.profileImageURL,
                                     gameName = item.liveGame,
                                 )
                             )
@@ -154,7 +154,7 @@ class FollowedChannelsAdapter(
                     if (item.lastBroadcast != null) {
                         val text = item.lastBroadcast?.let {
                             Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let { time ->
-                                TwitchApiHelper.formatDate(context, time)
+                                KickApiHelper.formatDate(context, time)
                             }
                         }
                         if (text != null) {
@@ -169,7 +169,7 @@ class FollowedChannelsAdapter(
                     if (item.followedAt != null) {
                         val text = item.followedAt?.let {
                             Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let { time ->
-                                TwitchApiHelper.formatDate(context, time)
+                                KickApiHelper.formatDate(context, time)
                             }
                         }
                         if (text != null) {

@@ -14,16 +14,13 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.graphql.type.BroadcastType
-import com.github.andreyasadchy.xtra.graphql.type.VideoSort
 import com.github.andreyasadchy.xtra.model.ui.Bookmark
 import com.github.andreyasadchy.xtra.model.ui.GameSort
 import com.github.andreyasadchy.xtra.model.ui.User
 import com.github.andreyasadchy.xtra.model.ui.Video
 import com.github.andreyasadchy.xtra.repository.BookmarksRepository
 import com.github.andreyasadchy.xtra.repository.GameSortRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.PlayerRepository
 import com.github.andreyasadchy.xtra.repository.datasource.GameVideosDataSource
 import com.github.andreyasadchy.xtra.ui.common.VideosSortDialog
@@ -31,8 +28,6 @@ import com.github.andreyasadchy.xtra.ui.game.GamePagerFragmentArgs
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.NetworkUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,8 +46,7 @@ class GameVideosViewModel(
     private val gameSortRepository: GameSortRepository,
     playerRepository: PlayerRepository,
     private val bookmarksRepository: BookmarksRepository,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
     private val httpEngine: Lazy<HttpEngine?>,
     private val cronetEngine: Lazy<CronetEngine?>,
     private val cronetExecutor: Lazy<ExecutorService>,
@@ -85,57 +79,23 @@ class GameVideosViewModel(
                 gameId = args.gameId,
                 gameSlug = args.gameSlug,
                 gameName = args.gameName,
-                gqlQueryType = when (type) {
-                    VideosSortDialog.VIDEO_TYPE_ALL -> null
-                    VideosSortDialog.VIDEO_TYPE_ARCHIVE -> BroadcastType.ARCHIVE
-                    VideosSortDialog.VIDEO_TYPE_HIGHLIGHT -> BroadcastType.HIGHLIGHT
-                    VideosSortDialog.VIDEO_TYPE_UPLOAD -> BroadcastType.UPLOAD
-                    else -> null
-                },
-                gqlQuerySort = when (sort) {
-                    VideosSortDialog.SORT_TIME -> VideoSort.TIME
-                    VideosSortDialog.SORT_VIEWS -> VideoSort.VIEWS
-                    else -> VideoSort.VIEWS
-                },
-                gqlLanguages = languages.ifEmpty { null }?.toList(),
-                gqlType = when (type) {
-                    VideosSortDialog.VIDEO_TYPE_ALL -> null
-                    VideosSortDialog.VIDEO_TYPE_ARCHIVE -> "ARCHIVE"
-                    VideosSortDialog.VIDEO_TYPE_HIGHLIGHT -> "HIGHLIGHT"
-                    VideosSortDialog.VIDEO_TYPE_UPLOAD -> "UPLOAD"
-                    else -> null
-                },
-                gqlSort = when (sort) {
-                    VideosSortDialog.SORT_TIME -> "TIME"
-                    VideosSortDialog.SORT_VIEWS -> "VIEWS"
-                    else -> "VIEWS"
-                },
-                helixPeriod = when (period) {
-                    VideosSortDialog.PERIOD_DAY -> "day"
-                    VideosSortDialog.PERIOD_WEEK -> "week"
-                    VideosSortDialog.PERIOD_MONTH -> "month"
-                    VideosSortDialog.PERIOD_ALL -> "all"
-                    else -> "week"
-                },
-                helixBroadcastTypes = when (type) {
-                    VideosSortDialog.VIDEO_TYPE_ALL -> "all"
+                videoType = when (type) {
                     VideosSortDialog.VIDEO_TYPE_ARCHIVE -> "archive"
                     VideosSortDialog.VIDEO_TYPE_HIGHLIGHT -> "highlight"
                     VideosSortDialog.VIDEO_TYPE_UPLOAD -> "upload"
                     else -> "all"
                 },
-                helixLanguage = languages.singleOrNull()?.lowercase(),
-                helixSort = when (sort) {
+                videoSort = when (sort) {
                     VideosSortDialog.SORT_TIME -> "time"
-                    VideosSortDialog.SORT_VIEWS -> "views"
                     else -> "views"
                 },
-                gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext),
-                graphQLRepository = graphQLRepository,
-                helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext),
-                helixRepository = helixRepository,
-                enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-                networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                videoPeriod = when (period) {
+                    VideosSortDialog.PERIOD_DAY -> "day"
+                    VideosSortDialog.PERIOD_MONTH -> "month"
+                    VideosSortDialog.PERIOD_ALL -> "all"
+                    else -> "week"
+                },
+                kickRepository = kickRepository,
             )
         }.flow
     }.cachedIn(viewModelScope)
@@ -163,7 +123,7 @@ class GameVideosViewModel(
         val languages: Array<String>?,
     )
 
-    fun saveBookmark(filesDir: String, video: Video, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>) {
+    fun saveBookmark(filesDir: String, video: Video, networkLibrary: String?, gqlHeaders: Map<String, String> = emptyMap(), helixHeaders: Map<String, String> = emptyMap()) {
         viewModelScope.launch {
             val item = video.id?.let { bookmarksRepository.getByVideoId(it) }
             if (item != null) {
@@ -305,46 +265,14 @@ class GameVideosViewModel(
                         path
                     }
                 }
-                val userTypes = video.channelId?.let {
-                    try {
-                        val response = graphQLRepository.loadQueryUsersType(networkLibrary, gqlHeaders, listOf(it))
-                        response.data!!.users?.firstOrNull()?.let {
-                            User(
-                                id = it.id,
-                                broadcasterType = when {
-                                    it.roles?.isPartner == true -> "partner"
-                                    it.roles?.isAffiliate == true -> "affiliate"
-                                    else -> null
-                                },
-                                type = when {
-                                    it.roles?.isStaff == true -> "staff"
-                                    else -> null
-                                },
-                            )
-                        }
-                    } catch (e: Exception) {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            try {
-                                helixRepository.getUsers(
-                                    networkLibrary = networkLibrary,
-                                    headers = helixHeaders,
-                                    ids = listOf(it)
-                                ).data.firstOrNull()?.let {
-                                    User(
-                                        id = it.id,
-                                        login = it.login,
-                                        name = it.displayName,
-                                        profileImageURL = it.profileImageURL,
-                                        type = it.type,
-                                        broadcasterType = it.broadcasterType,
-                                        createdAt = it.createdAt,
-                                    )
-                                }
-                            } catch (e: Exception) {
-                                null
-                            }
-                        } else null
-                    }
+                val channel = video.channelLogin?.takeIf { it.isNotBlank() }?.let { slug ->
+                    runCatching { kickRepository.getChannel(slug, prefetchBadgeCatalog = false) }.getOrNull()
+                }
+                val userTypes = channel?.let {
+                    User(
+                        channelId = it.id?.toString() ?: video.channelId,
+                        broadcasterType = if (it.verified == true) "partner" else null,
+                    )
                 }
                 bookmarksRepository.save(
                     Bookmark(
@@ -376,7 +304,7 @@ class GameVideosViewModel(
                 val savedStateHandle = createSavedStateHandle()
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                GameVideosViewModel(application.applicationContext, xtraModule.gameSortRepository, xtraModule.playerRepository, xtraModule.bookmarksRepository, xtraModule.graphQLRepository, xtraModule.helixRepository, xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient, savedStateHandle)
+                GameVideosViewModel(application.applicationContext, xtraModule.gameSortRepository, xtraModule.playerRepository, xtraModule.bookmarksRepository, xtraModule.kickRepository, xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient, savedStateHandle)
             }
         }
     }

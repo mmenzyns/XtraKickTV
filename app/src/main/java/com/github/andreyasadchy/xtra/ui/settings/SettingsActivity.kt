@@ -71,7 +71,6 @@ import com.github.andreyasadchy.xtra.ui.settings.SettingsViewModel.Companion.Set
 import com.github.andreyasadchy.xtra.ui.view.TvReorder
 import com.github.andreyasadchy.xtra.ui.view.TvUi
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.UpdateInstallHelper
 import com.github.andreyasadchy.xtra.util.applyTheme
 import com.github.andreyasadchy.xtra.util.canInstallUnknownAppsCompat
@@ -708,8 +707,8 @@ class SettingsActivity : AppCompatActivity() {
                     viewModel.restoreSettings(
                         list = list,
                         networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                        helixHeaders = TwitchApiHelper.getHelixHeaders(requireContext())
+                        gqlHeaders = emptyMap(),
+                        helixHeaders = emptyMap(),
                     )
                 }
             }
@@ -780,8 +779,8 @@ class SettingsActivity : AppCompatActivity() {
                 viewModel.toggleNotifications(
                     enabled = newValue as Boolean,
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    helixHeaders = TwitchApiHelper.getHelixHeaders(requireContext())
+                    gqlHeaders = emptyMap(),
+                    helixHeaders = emptyMap(),
                 )
                 true
             }

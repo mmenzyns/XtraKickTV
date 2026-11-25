@@ -62,7 +62,7 @@ import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.search.SearchPagerFragmentDirections
 import com.github.andreyasadchy.xtra.ui.settings.SettingsActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.reduceDragSensitivity
@@ -150,7 +150,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                             channelId = args.channelId,
                             channelLogin = args.channelLogin,
                             channelName = args.channelName,
-                            channelImageURL = args.channelImage,
+                            profileImageUrl = args.channelImage,
                         )
                     )
                 }
@@ -197,8 +197,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                     userImage.visibility = View.GONE
                 }
             }
-            val isLoggedIn = !TwitchApiHelper.getGQLHeaders(requireContext(), true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                    !TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()
+            val isLoggedIn = KickApiHelper.isLoggedIn(requireContext())
             val setting = requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0
             val navController = findNavController()
             val appBarConfiguration = AppBarConfiguration(setOf(R.id.rootGamesFragment, R.id.rootTopFragment, R.id.followPagerFragment, R.id.followMediaFragment, R.id.savedPagerFragment, R.id.savedMediaFragment))
@@ -220,7 +219,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                                     args.channelId,
                                     setting,
                                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
+                                    emptyMap(),
                                     requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false)
                                 )
                             } else {
@@ -231,7 +230,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                                     setting,
                                     notificationsEnabled,
                                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
+                                    emptyMap(),
                                     requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false)
                                 )
                                 if (!args.channelId.isNullOrBlank() && !notificationsEnabled) {
@@ -242,8 +241,8 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                                     }
                                     viewModel.updateNotifications(
                                         requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                        TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                                        TwitchApiHelper.getHelixHeaders(requireContext())
+                                        emptyMap(),
+                                        emptyMap()
                                     )
                                     WorkManager.getInstance(requireContext()).enqueueUniquePeriodicWork(
                                         "live_notifications",
@@ -285,7 +284,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                                             args.channelId,
                                             setting,
                                             requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                            TwitchApiHelper.getGQLHeaders(requireContext(), true),
+                                            emptyMap(),
                                             requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                                         )
                                     }
@@ -300,7 +299,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                                     requireContext().prefs().getBoolean(C.LIVE_NOTIFICATIONS_ENABLED, false),
                                     !requireContext().prefs().getBoolean(C.UI_ACTIVATE_NOTIFICATIONS_WHEN_FOLLOWING, true),
                                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
+                                    emptyMap(),
                                     requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                                 )
                             }
@@ -331,7 +330,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                     R.id.share -> {
                         startActivity(Intent.createChooser(Intent().apply {
                             action = Intent.ACTION_SEND
-                            putExtra(Intent.EXTRA_TEXT, "https://twitch.tv/${args.channelLogin}")
+                            putExtra(Intent.EXTRA_TEXT, "https://kick.com/${args.channelLogin}")
                             args.channelName?.let {
                                 putExtra(Intent.EXTRA_TITLE, it)
                             }
@@ -580,8 +579,8 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
     override fun initialize() {
         viewModel.loadStream(
             requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            TwitchApiHelper.getGQLHeaders(requireContext()),
-            TwitchApiHelper.getHelixHeaders(requireContext()),
+            emptyMap(),
+            emptyMap(),
             requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
         )
         viewLifecycleOwner.lifecycleScope.launch {
@@ -608,8 +607,8 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
             args.channelLogin,
             requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
             requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            TwitchApiHelper.getGQLHeaders(requireContext(), true),
-            TwitchApiHelper.getHelixHeaders(requireContext()),
+            emptyMap(),
+            emptyMap(),
         )
     }
 
@@ -703,7 +702,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                 viewers.text = resources.getQuantityString(
                     R.plurals.viewers,
                     count,
-                    TwitchApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                    KickApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                 )
             } else {
                 viewers.visibility = View.GONE
@@ -735,7 +734,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
             if (viewModel.stream.value?.viewerCount == null && user.lastBroadcast != null) {
                 val text = user.lastBroadcast?.let {
                     Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let { time ->
-                        TwitchApiHelper.formatDate(requireContext(), time)
+                        KickApiHelper.formatDate(requireContext(), time)
                     }
                 }
                 if (text != null)  {
@@ -787,7 +786,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
             }
             if (user.createdAt != null) {
                 val text = Instant.parseOrNull(user.createdAt)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let {
-                    TwitchApiHelper.formatDate(requireContext(), it)
+                    KickApiHelper.formatDate(requireContext(), it)
                 }
                 userCreated.visibility = View.VISIBLE
                 userCreated.text = getString(R.string.created_at, text)
@@ -798,13 +797,13 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
             } else {
                 userCreated.visibility = View.GONE
             }
-            if (user.followerCount != null) {
-                val count = user.followerCount
+            val followerCount = user.followerCount
+            if (followerCount != null) {
                 userFollowers.visibility = View.VISIBLE
                 userFollowers.text = resources.getQuantityString(
                     R.plurals.followers,
-                    count,
-                    TwitchApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                    followerCount,
+                    KickApiHelper.formatCount(followerCount, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                 )
                 if (user.bannerImageURL != null) {
                     userFollowers.setTextColor(Color.LTGRAY)
@@ -842,8 +841,8 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
     override fun onNetworkRestored() {
         viewModel.loadStream(
             requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            TwitchApiHelper.getGQLHeaders(requireContext()),
-            TwitchApiHelper.getHelixHeaders(requireContext()),
+            emptyMap(),
+            emptyMap(),
             requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
         )
     }
@@ -853,8 +852,8 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
             "refresh" -> {
                 viewModel.loadStream(
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext()),
-                    TwitchApiHelper.getHelixHeaders(requireContext()),
+                    emptyMap(),
+                    emptyMap(),
                     requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                 )
                 viewModel.isFollowingChannel(
@@ -863,8 +862,8 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                     args.channelLogin,
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    TwitchApiHelper.getHelixHeaders(requireContext()),
+                    emptyMap(),
+                    emptyMap(),
                 )
             }
             "follow" -> {
@@ -877,7 +876,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                     requireContext().prefs().getBoolean(C.LIVE_NOTIFICATIONS_ENABLED, false),
                     !requireContext().prefs().getBoolean(C.UI_ACTIVATE_NOTIFICATIONS_WHEN_FOLLOWING, true),
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
+                    emptyMap(),
                     requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                 )
             }
@@ -887,7 +886,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                     args.channelId,
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
+                    emptyMap(),
                     requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                 )
             }
@@ -899,7 +898,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                         requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                         requireContext().prefs().getBoolean(C.LIVE_NOTIFICATIONS_ENABLED, false),
                         requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        TwitchApiHelper.getGQLHeaders(requireContext(), true),
+                        emptyMap(),
                         requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                     )
                 }
@@ -911,7 +910,7 @@ class ChannelPagerFragment : BaseNetworkFragment(), Scrollable, FragmentHost, In
                         it,
                         requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                         requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        TwitchApiHelper.getGQLHeaders(requireContext(), true),
+                        emptyMap(),
                         requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                     )
                 }

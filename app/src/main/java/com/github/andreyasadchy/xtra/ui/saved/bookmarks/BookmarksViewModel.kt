@@ -11,17 +11,13 @@ import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.Bookmark
 import com.github.andreyasadchy.xtra.model.ui.BookmarkIgnoredUser
 import com.github.andreyasadchy.xtra.model.ui.ChannelSort
-import com.github.andreyasadchy.xtra.model.ui.User
-import com.github.andreyasadchy.xtra.model.ui.Video
 import com.github.andreyasadchy.xtra.repository.BookmarksRepository
 import com.github.andreyasadchy.xtra.repository.ChannelSortRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.PlayerRepository
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.NetworkUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,8 +33,7 @@ import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 
 class BookmarksViewModel(
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
     private val bookmarksRepository: BookmarksRepository,
     private val channelSortRepository: ChannelSortRepository,
     playerRepository: PlayerRepository,
@@ -84,198 +79,35 @@ class BookmarksViewModel(
         }
     }
 
-    fun updateUsers(networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun updateUsers(
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
         if (!updatedUsers) {
-            viewModelScope.launch {
-                val bookmarks = bookmarksRepository.getAll()
-                val ignored = bookmarksRepository.getIgnoredUsers()
-                bookmarks.mapNotNull { bookmark ->
-                    bookmark.userId?.takeIf { ignored.find { it.userId == bookmark.userId } == null }
-                }.chunked(100).forEach { ids ->
-                    try {
-                        val response = graphQLRepository.loadQueryUsersType(networkLibrary, gqlHeaders, ids)
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("users")
-                                return@launch
-                            }
-                        }
-                        response.data!!.users?.mapNotNull {
-                            if (it != null) {
-                                User(
-                                    id = it.id,
-                                    broadcasterType = when {
-                                        it.roles?.isPartner == true -> "partner"
-                                        it.roles?.isAffiliate == true -> "affiliate"
-                                        else -> null
-                                    },
-                                    type = when {
-                                        it.roles?.isStaff == true -> "staff"
-                                        else -> null
-                                    },
-                                )
-                            } else null
-                        }
-                    } catch (e: Exception) {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            try {
-                                helixRepository.getUsers(
-                                    networkLibrary = networkLibrary,
-                                    headers = helixHeaders,
-                                    ids = ids,
-                                ).data.map {
-                                    User(
-                                        id = it.id,
-                                        login = it.login,
-                                        name = it.displayName,
-                                        profileImageURL = it.profileImageURL,
-                                        type = it.type,
-                                        broadcasterType = it.broadcasterType,
-                                        createdAt = it.createdAt,
-                                    )
-                                }
-                            } catch (e: Exception) {
-                                null
-                            }
-                        } else null
-                    }?.forEach { user ->
-                        user.id?.let { id ->
-                            bookmarks.filter { it.userId == id }
-                        }?.forEach { bookmark ->
-                            if (user.type != bookmark.userType || user.broadcasterType != bookmark.userBroadcasterType) {
-                                bookmarksRepository.update(bookmark.apply {
-                                    userType = user.type
-                                    userBroadcasterType = user.broadcasterType
-                                })
-                            }
-                        }
-                    }
-                }
-                updatedUsers = true
-            }
+            updatedUsers = true
         }
     }
 
-    fun updateVideo(filesDir: String, videoId: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun updateVideo(
+        filesDir: String,
+        videoId: String?,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
         viewModelScope.launch {
             if (!videoId.isNullOrBlank()) {
-                val video = try {
-                    val response = graphQLRepository.loadQueryVideo(networkLibrary, gqlHeaders, videoId)
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("video")
-                            return@launch
-                        }
-                    }
-                    response.data!!.let { item ->
-                        item.video?.let {
-                            Video(
-                                id = videoId,
-                                channelId = it.owner?.id,
-                                channelLogin = it.owner?.login,
-                                channelName = it.owner?.displayName,
-                                channelImageURL = it.owner?.profileImageURL,
-                                title = it.title,
-                                thumbnailURL = it.previewThumbnailURL,
-                                createdAt = it.createdAt?.toString(),
-                                durationSeconds = it.lengthSeconds,
-                                type = it.broadcastType?.toString(),
-                                animatedPreviewURL = it.animatedPreviewURL,
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        try {
-                            helixRepository.getVideos(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                ids = listOf(videoId),
-                            ).data.firstOrNull()?.let {
-                                Video(
-                                    id = it.id,
-                                    channelId = it.channelId,
-                                    channelLogin = it.channelLogin,
-                                    channelName = it.channelName,
-                                    title = it.title,
-                                    thumbnailURL = it.thumbnailURL,
-                                    createdAt = it.createdAt,
-                                    viewCount = it.viewCount,
-                                    durationSeconds = it.duration?.let { duration -> TwitchApiHelper.getDuration(duration) },
-                                )
-                            }
-                        } catch (e: Exception) {
-                            null
-                        }
-                    } else null
-                }
+                val video = runCatching { kickRepository.getVideoById(videoId) }.getOrNull()
                 val bookmark = bookmarksRepository.getByVideoId(videoId)
                 if (video != null && bookmark != null) {
                     val downloadedThumbnail = video.id.takeIf { !it.isNullOrBlank() }?.let { id ->
                         video.thumbnail.takeIf { !it.isNullOrBlank() }?.let { url ->
                             File(filesDir, "thumbnails").mkdir()
                             val path = filesDir + File.separator + "thumbnails" + File.separator + id
-                            viewModelScope.launch(Dispatchers.IO) {
-                                try {
-                                    when {
-                                        networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                                            val response = suspendCancellableCoroutine { continuation ->
-                                                val timeout = NetworkUtils.HttpEngineTimeout()
-                                                val request = httpEngine.value!!.newUrlRequestBuilder(
-                                                    url,
-                                                    cronetExecutor.value,
-                                                    NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                                                ).build()
-                                                timeout.start(request, continuation)
-                                                request.start()
-                                                continuation.invokeOnCancellation {
-                                                    request.cancel()
-                                                    timeout.stop()
-                                                }
-                                            }
-                                            if (response.info.httpStatusCode in 200..299) {
-                                                FileOutputStream(path).use {
-                                                    it.write(response.body)
-                                                }
-                                            }
-                                        }
-                                        networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                                            val response = suspendCancellableCoroutine { continuation ->
-                                                val timeout = NetworkUtils.CronetTimeout()
-                                                val request = cronetEngine.value!!.newUrlRequestBuilder(
-                                                    url,
-                                                    NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                                                    cronetExecutor.value
-                                                ).build()
-                                                timeout.start(request, continuation)
-                                                request.start()
-                                                continuation.invokeOnCancellation {
-                                                    request.cancel()
-                                                    timeout.stop()
-                                                }
-                                            }
-                                            if (response.info.httpStatusCode in 200..299) {
-                                                FileOutputStream(path).use {
-                                                    it.write(response.body)
-                                                }
-                                            }
-                                        }
-                                        else -> {
-                                            okHttpClient.value.newCall(Request.Builder().url(url).build()).executeAsync().use { response ->
-                                                if (response.isSuccessful) {
-                                                    FileOutputStream(path).use { outputStream ->
-                                                        response.body.byteStream().use { inputStream ->
-                                                            inputStream.copyTo(outputStream)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                } catch (e: Exception) {
-
-                                }
-                            }
+                            downloadImage(url, path, networkLibrary)
                             path
                         }
                     }
@@ -288,7 +120,7 @@ class BookmarksViewModel(
                         gameName = video.gameName ?: bookmark.gameName
                         title = video.title ?: bookmark.title
                         createdAt = video.createdAt ?: bookmark.createdAt
-                        thumbnail = downloadedThumbnail
+                        thumbnail = downloadedThumbnail ?: bookmark.thumbnail
                         type = video.type ?: bookmark.type
                         duration = video.durationSeconds?.toString() ?: bookmark.duration
                         animatedPreviewURL = video.animatedPreviewURL ?: bookmark.animatedPreviewURL
@@ -298,125 +130,71 @@ class BookmarksViewModel(
         }
     }
 
-    fun updateVideos(filesDir: String, networkLibrary: String?, helixHeaders: Map<String, String>) {
+    fun updateVideos(
+        filesDir: String,
+        networkLibrary: String? = null,
+        helixHeaders: Map<String, String> = emptyMap(),
+    ) {
         if (!updatedVideos) {
-            viewModelScope.launch {
-                val bookmarks = bookmarksRepository.getAll()
-                bookmarks.mapNotNull { it.videoId }.chunked(100).forEach { ids ->
-                    try {
-                        helixRepository.getVideos(
-                            networkLibrary = networkLibrary,
-                            headers = helixHeaders,
-                            ids = ids,
-                        ).data.map {
-                            Video(
-                                id = it.id,
-                                channelId = it.channelId,
-                                channelLogin = it.channelLogin,
-                                channelName = it.channelName,
-                                title = it.title,
-                                thumbnailURL = it.thumbnailURL,
-                                createdAt = it.createdAt,
-                                viewCount = it.viewCount,
-                                durationSeconds = it.duration?.let { duration -> TwitchApiHelper.getDuration(duration) },
-                            )
-                        }
-                    } catch (e: Exception) {
-                        null
-                    }?.forEach { video ->
-                        video.id.takeIf { !it.isNullOrBlank() }?.let { id ->
-                            bookmarks.find { it.videoId == id }
-                        }?.let { bookmark ->
-                            if (bookmark.userId != video.channelId ||
-                                bookmark.userLogin != video.channelLogin ||
-                                bookmark.userName != video.channelName ||
-                                bookmark.title != video.title ||
-                                bookmark.createdAt != video.createdAt ||
-                                bookmark.type != video.type ||
-                                bookmark.duration != video.durationSeconds?.toString()
-                            ) {
-                                val downloadedThumbnail = video.thumbnail.takeIf { !it.isNullOrBlank() }?.let { url ->
-                                    File(filesDir, "thumbnails").mkdir()
-                                    val path = filesDir + File.separator + "thumbnails" + File.separator + video.id
-                                    viewModelScope.launch(Dispatchers.IO) {
-                                        try {
-                                            when {
-                                                networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
-                                                    val response = suspendCancellableCoroutine { continuation ->
-                                                        val timeout = NetworkUtils.HttpEngineTimeout()
-                                                        val request = httpEngine.value!!.newUrlRequestBuilder(
-                                                            url,
-                                                            cronetExecutor.value,
-                                                            NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                                                        ).build()
-                                                        timeout.start(request, continuation)
-                                                        request.start()
-                                                        continuation.invokeOnCancellation {
-                                                            request.cancel()
-                                                            timeout.stop()
-                                                        }
-                                                    }
-                                                    if (response.info.httpStatusCode in 200..299) {
-                                                        FileOutputStream(path).use {
-                                                            it.write(response.body)
-                                                        }
-                                                    }
-                                                }
-                                                networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                                                    val response = suspendCancellableCoroutine { continuation ->
-                                                        val timeout = NetworkUtils.CronetTimeout()
-                                                        val request = cronetEngine.value!!.newUrlRequestBuilder(
-                                                            url,
-                                                            NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                                                            cronetExecutor.value
-                                                        ).build()
-                                                        timeout.start(request, continuation)
-                                                        request.start()
-                                                        continuation.invokeOnCancellation {
-                                                            request.cancel()
-                                                            timeout.stop()
-                                                        }
-                                                    }
-                                                    if (response.info.httpStatusCode in 200..299) {
-                                                        FileOutputStream(path).use {
-                                                            it.write(response.body)
-                                                        }
-                                                    }
-                                                }
-                                                else -> {
-                                                    okHttpClient.value.newCall(Request.Builder().url(url).build()).executeAsync().use { response ->
-                                                        if (response.isSuccessful) {
-                                                            FileOutputStream(path).use { outputStream ->
-                                                                response.body.byteStream().use { inputStream ->
-                                                                    inputStream.copyTo(outputStream)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        } catch (e: Exception) {
+            updatedVideos = true
+        }
+    }
 
-                                        }
+    private fun downloadImage(url: String, path: String, networkLibrary: String?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                when {
+                    networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> @SuppressLint("NewApi") {
+                        val response = suspendCancellableCoroutine { continuation ->
+                            val timeout = NetworkUtils.HttpEngineTimeout()
+                            val request = httpEngine.value!!.newUrlRequestBuilder(
+                                url,
+                                cronetExecutor.value,
+                                NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
+                            ).build()
+                            timeout.start(request, continuation)
+                            request.start()
+                            continuation.invokeOnCancellation {
+                                request.cancel()
+                                timeout.stop()
+                            }
+                        }
+                        if (response.info.httpStatusCode in 200..299) {
+                            FileOutputStream(path).use { it.write(response.body) }
+                        }
+                    }
+                    networkLibrary == C.CRONET && cronetEngine.value != null -> {
+                        val response = suspendCancellableCoroutine { continuation ->
+                            val timeout = NetworkUtils.CronetTimeout()
+                            val request = cronetEngine.value!!.newUrlRequestBuilder(
+                                url,
+                                NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
+                                cronetExecutor.value
+                            ).build()
+                            timeout.start(request, continuation)
+                            request.start()
+                            continuation.invokeOnCancellation {
+                                request.cancel()
+                                timeout.stop()
+                            }
+                        }
+                        if (response.info.httpStatusCode in 200..299) {
+                            FileOutputStream(path).use { it.write(response.body) }
+                        }
+                    }
+                    else -> {
+                        okHttpClient.value.newCall(Request.Builder().url(url).build()).executeAsync().use { response ->
+                            if (response.isSuccessful) {
+                                FileOutputStream(path).use { outputStream ->
+                                    response.body.byteStream().use { inputStream ->
+                                        inputStream.copyTo(outputStream)
                                     }
-                                    path
                                 }
-                                bookmarksRepository.update(bookmark.apply {
-                                    userId = video.channelId ?: bookmark.userId
-                                    userLogin = video.channelLogin ?: bookmark.userLogin
-                                    userName = video.channelName ?: bookmark.userName
-                                    title = video.title ?: bookmark.title
-                                    createdAt = video.createdAt ?: bookmark.createdAt
-                                    thumbnail = downloadedThumbnail
-                                    type = video.type ?: bookmark.type
-                                    duration = video.durationSeconds?.toString() ?: bookmark.duration
-                                    animatedPreviewURL = video.animatedPreviewURL ?: bookmark.animatedPreviewURL
-                                })
                             }
                         }
                     }
                 }
-                updatedVideos = true
+            } catch (_: Exception) {
             }
         }
     }
@@ -443,7 +221,16 @@ class BookmarksViewModel(
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                BookmarksViewModel(xtraModule.graphQLRepository, xtraModule.helixRepository, xtraModule.bookmarksRepository, xtraModule.channelSortRepository, xtraModule.playerRepository, xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient)
+                BookmarksViewModel(
+                    xtraModule.kickRepository,
+                    xtraModule.bookmarksRepository,
+                    xtraModule.channelSortRepository,
+                    xtraModule.playerRepository,
+                    xtraModule.httpEngine,
+                    xtraModule.cronetEngine,
+                    xtraModule.cronetExecutor,
+                    xtraModule.okHttpClient,
+                )
             }
         }
     }

@@ -5,7 +5,6 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.navigation.safeargs)
-    alias(libs.plugins.apollo)
 }
 
 kotlin {
@@ -24,6 +23,10 @@ android {
     namespace = "com.github.andreyasadchy.xtra"
     compileSdk = 37
 
+    compileOptions {
+        isCoreLibraryDesugaringEnabled = true
+    }
+
     defaultConfig {
         // own package: installs next to the original Xtra / XtraATV / Xtra-Kick
         applicationId = "com.xtrakick.tv"
@@ -31,6 +34,11 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0.0-tv"
+        buildConfigField("String", "KICK_CLIENT_ID", "\"${(project.findProperty("KICK_CLIENT_ID") as String?).orEmpty()}\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${(project.findProperty("GOOGLE_WEB_CLIENT_ID") as String?).orEmpty()}\"")
+        buildConfigField("String", "KICK_OAUTH_BACKEND_BASE_URL", "\"${(project.findProperty("KICK_OAUTH_BACKEND_BASE_URL") as String?) ?: "https://kickauth.example.invalid"}\"")
+        buildConfigField("String", "KICK_OAUTH_BACKEND_HMAC_SECRET", "\"${(project.findProperty("KICK_OAUTH_BACKEND_HMAC_SECRET") as String?).orEmpty()}\"")
+        buildConfigField("String", "KICK_VIEWER_CLIENT_TOKEN", "\"${(project.findProperty("KICK_VIEWER_CLIENT_TOKEN") as String?).orEmpty()}\"")
         val releaseNotesFile = rootProject.file("docs/release-notes.md")
         val escapedReleaseNotes = (if (releaseNotesFile.isFile) releaseNotesFile.readText(Charsets.UTF_8) else "")
             .replace("\\", "\\\\")
@@ -75,6 +83,7 @@ android {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     compileOnly("com.google.j2objc:j2objc-annotations:3.0.0") // OkHttpDataSource SettableFuture
     implementation("com.google.mlkit:language-id:17.0.6")
     implementation("com.google.mlkit:translate:17.0.3")
@@ -116,7 +125,6 @@ dependencies {
     implementation(libs.okhttp.logging)
     implementation(libs.conscrypt)
     implementation(libs.serialization.json)
-    implementation(libs.apollo.api)
 
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.exoplayer.hls)
@@ -127,6 +135,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     implementation(libs.coil.okhttp)
+    implementation(libs.coil.svg)
 
     implementation(libs.glide)
     ksp(libs.glide.ksp)
@@ -134,13 +143,6 @@ dependencies {
     implementation(libs.glide.webpdecoder)
 
     implementation(libs.coroutines)
-}
-
-apollo {
-    @Suppress("ApolloEndpointNotConfigured")
-    service("service") {
-        packageName.set("com.github.andreyasadchy.xtra.graphql")
-    }
 }
 
 // Delete large build log files from ~/.gradle/daemon/X.X/daemon-XXX.out.log

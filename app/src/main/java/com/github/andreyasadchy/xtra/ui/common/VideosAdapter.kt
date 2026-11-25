@@ -28,7 +28,7 @@ import com.github.andreyasadchy.xtra.ui.game.GameMediaFragmentDirections
 import com.github.andreyasadchy.xtra.ui.game.GamePagerFragmentDirections
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlin.time.Instant
 
@@ -85,8 +85,9 @@ class VideosAdapter(
                 if (item != null) {
                     val context = fragment.requireContext()
                     val position = item.id?.toLongOrNull()?.let { id -> positions?.find { it.id == id }?.position }
-                    val startFromBeginning = position != null && item.durationSeconds != null && item.durationSeconds > 0 && position >= (item.durationSeconds * 1000)
-                            && item.thumbnail.let { it != null && !it.startsWith("https://vod-secure.twitch.tv/_404/404_processing") }
+                    val durSec = item.durationSeconds
+                    val startFromBeginning = position != null && durSec != null && durSec > 0 && position >= (durSec * 1000)
+                            && !item.thumbnail.isNullOrBlank()
                     val isTv = com.github.andreyasadchy.xtra.ui.view.TvUi.isTv(context)
                     root.setOnClickListener {
                         (fragment.activity as MainActivity).startVideo(
@@ -160,9 +161,10 @@ class VideosAdapter(
                             target(thumbnail)
                         }.build()
                     )
-                    if (item.createdAt != null) {
-                        val text = Instant.parseOrNull(item.createdAt)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let {
-                            TwitchApiHelper.formatDate(context, it)
+                    val createdStr = item.createdAt
+                    if (createdStr != null) {
+                        val text = Instant.parseOrNull(createdStr)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let {
+                            KickApiHelper.formatDate(context, it)
                         }
                         if (text != null) {
                             date.visibility = View.VISIBLE
@@ -179,19 +181,20 @@ class VideosAdapter(
                         views.text = context.resources.getQuantityString(
                             R.plurals.views,
                             count,
-                            TwitchApiHelper.formatCount(count, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                            KickApiHelper.formatCount(count, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                         )
                     } else {
                         views.visibility = View.GONE
                     }
-                    if (item.durationSeconds != null) {
+                    val durationSec = item.durationSeconds
+                    if (durationSec != null) {
                         duration.visibility = View.VISIBLE
-                        duration.text = DateUtils.formatElapsedTime(item.durationSeconds.toLong())
+                        duration.text = DateUtils.formatElapsedTime(durationSec.toLong())
                     } else {
                         duration.visibility = View.GONE
                     }
                     if (item.type != null) {
-                        val text = TwitchApiHelper.getType(context, item.type)
+                        val text = KickApiHelper.getType(context, item.type)
                         if (text != null) {
                             type.visibility = View.VISIBLE
                             type.text = text
@@ -201,8 +204,8 @@ class VideosAdapter(
                     } else {
                         type.visibility = View.GONE
                     }
-                    if (position != null && item.durationSeconds != null && item.durationSeconds > 0L) {
-                        progressBar.progress = (position / (item.durationSeconds * 10)).toInt()
+                    if (position != null && durationSec != null && durationSec > 0L) {
+                        progressBar.progress = (position / (durationSec * 10)).toInt()
                         progressBar.visibility = View.VISIBLE
                     } else {
                         progressBar.visibility = View.GONE
@@ -306,7 +309,7 @@ class VideosAdapter(
                                     R.id.share -> {
                                         context.startActivity(Intent.createChooser(Intent().apply {
                                             action = Intent.ACTION_SEND
-                                            putExtra(Intent.EXTRA_TEXT, "https://twitch.tv/videos/${item.id}")
+                                            putExtra(Intent.EXTRA_TEXT, "https://kick.com/${item.channelLogin}/videos/${item.id}")
                                             item.title?.let {
                                                 putExtra(Intent.EXTRA_TITLE, it)
                                             }

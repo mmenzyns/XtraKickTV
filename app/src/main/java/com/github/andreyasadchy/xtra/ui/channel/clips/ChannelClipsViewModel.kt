@@ -12,17 +12,13 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.graphql.type.ClipsPeriod
+import com.github.andreyasadchy.xtra.model.kick.ClipsPeriod
 import com.github.andreyasadchy.xtra.model.ui.ChannelSort
 import com.github.andreyasadchy.xtra.repository.ChannelSortRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.datasource.ChannelClipsDataSource
 import com.github.andreyasadchy.xtra.ui.channel.ChannelPagerFragmentArgs
 import com.github.andreyasadchy.xtra.ui.common.VideosSortDialog
-import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -32,8 +28,7 @@ import kotlin.time.Duration.Companion.days
 class ChannelClipsViewModel(
     private val applicationContext: Context,
     private val channelSortRepository: ChannelSortRepository,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -82,16 +77,12 @@ class ChannelClipsViewModel(
             ChannelClipsDataSource(
                 channelId = args.channelId,
                 channelLogin = args.channelLogin,
+                sort = null,
                 gqlQueryPeriod = gqlQueryPeriod,
                 gqlPeriod = gqlPeriod,
                 startedAt = started,
                 endedAt = ended,
-                gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext),
-                graphQLRepository = graphQLRepository,
-                helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext),
-                helixRepository = helixRepository,
-                enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-                networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                kickRepository = kickRepository,
             )
         }.flow
     }.cachedIn(viewModelScope)
@@ -122,7 +113,7 @@ class ChannelClipsViewModel(
                 val savedStateHandle = createSavedStateHandle()
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                ChannelClipsViewModel(application.applicationContext, xtraModule.channelSortRepository, xtraModule.graphQLRepository, xtraModule.helixRepository, savedStateHandle)
+                ChannelClipsViewModel(application.applicationContext, xtraModule.channelSortRepository, xtraModule.kickRepository, savedStateHandle)
             }
         }
     }

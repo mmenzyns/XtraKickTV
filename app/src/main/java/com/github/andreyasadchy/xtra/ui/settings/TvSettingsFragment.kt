@@ -153,7 +153,6 @@ import com.github.andreyasadchy.xtra.ui.tv.TvUpdateDialog
 import com.github.andreyasadchy.xtra.ui.tv.home.TvHomeRows
 import com.github.andreyasadchy.xtra.ui.view.TvVoice
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.UpdateInstallHelper
 import com.github.andreyasadchy.xtra.util.canInstallUnknownAppsCompat
 import com.github.andreyasadchy.xtra.util.chat.ChatBlocklist
@@ -353,8 +352,8 @@ class TvSettingsFragment : Fragment() {
                 settingsViewModel.restoreSettings(
                     list = list,
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    helixHeaders = TwitchApiHelper.getHelixHeaders(requireContext()),
+                    gqlHeaders = emptyMap(),
+                    helixHeaders = emptyMap(),
                 )
             }
         }
@@ -2472,8 +2471,8 @@ class TvSettingsFragment : Fragment() {
                         settingsViewModel.toggleNotifications(
                             enabled = next,
                             networkLibrary = context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                            gqlHeaders = TwitchApiHelper.getGQLHeaders(context, true),
-                            helixHeaders = TwitchApiHelper.getHelixHeaders(context),
+                            gqlHeaders = emptyMap(),
+                            helixHeaders = emptyMap(),
                         )
                     }
                     "sleep_timer_lock" -> {

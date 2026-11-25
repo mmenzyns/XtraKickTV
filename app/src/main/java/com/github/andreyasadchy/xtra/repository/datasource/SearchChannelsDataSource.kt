@@ -3,147 +3,141 @@ package com.github.andreyasadchy.xtra.repository.datasource
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.github.andreyasadchy.xtra.model.ui.User
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
-import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.repository.KickWebsiteSearchMapper
+import kotlinx.coroutines.CancellationException
 
 class SearchChannelsDataSource(
     private val query: String,
-    private val gqlHeaders: Map<String, String>,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixHeaders: Map<String, String>,
-    private val helixRepository: HelixRepository,
-    private val enableIntegrity: Boolean,
-    private val networkLibrary: String?,
+    private val kickRepository: KickRepository,
+    private val useLegacyKickSearch: Boolean,
 ) : PagingSource<Int, User>() {
-    private var api: String? = null
     private var offset: String? = null
+    private val emittedTypesenseSlugs = mutableSetOf<String>()
+
+    companion object {
+        private const val KEY_WEBSITE_SEARCH = 10000
+    }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, User> {
-        return if (query.isBlank()) {
+        val trimmedQuery = query.trim()
+        return if (trimmedQuery.isBlank()) {
             LoadResult.Page(
                 data = emptyList(),
                 prevKey = null,
                 nextKey = null
             )
         } else {
-            if (!offset.isNullOrBlank()) {
-                try {
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    LoadResult.Error(e)
+            try {
+                val key = params.key ?: 1
+                if (key == KEY_WEBSITE_SEARCH) {
+                    loadWebsiteSearchResults()
+                } else if (params.key != null && !offset.isNullOrBlank() && useLegacyKickSearch) {
+                    kickLegacyLoad(params)
+                } else if (useLegacyKickSearch) {
+                    val result = kickLegacyLoad(params)
+                    if (result is LoadResult.Page && KickSearchLoadStrategy.shouldTryNextApi("kick", useLegacyKickSearch, result)) {
+                        kickTypesenseLoad(params)
+                    } else {
+                        result
+                    }
+                } else {
+                    kickTypesenseLoad(params)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LoadResult.Error(e)
+            }
+        }
+    }
+
+    private suspend fun kickTypesenseLoad(params: LoadParams<Int>): LoadResult<Int, User> {
+        val page = params.key ?: 1
+        val pageSize = params.loadSize.coerceIn(10, 50)
+        return try {
+            val result = kickRepository.searchTypesenseChannels(
+                query = query,
+                page = page,
+                perPage = pageSize
+            )
+            val users = result.hits.map { KickWebsiteSearchMapper.toUser(it.document) }
+            if (params.key == null) emittedTypesenseSlugs.clear()
+            result.hits.mapNotNullTo(emittedTypesenseSlugs) { it.document.slug?.lowercase() }
+            val totalFound = result.found ?: 0
+            val hasMore = (page * pageSize) < totalFound && users.isNotEmpty()
+            val nextKey = if (hasMore) {
+                page + 1
             } else {
-                try {
-                    api = C.GQL
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    try {
-                        api = C.GQL_PERSISTED_QUERY
-                        loadFromApi(params)
-                    } catch (e: Exception) {
-                        try {
-                            api = C.HELIX
-                            loadFromApi(params)
-                        } catch (e: Exception) {
-                            LoadResult.Error(e)
-                        }
+                KEY_WEBSITE_SEARCH
+            }
+            val prevKey = if (page > 1) page - 1 else null
+            LoadResult.Page(
+                data = users,
+                prevKey = prevKey,
+                nextKey = nextKey
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (page == 1) {
+                loadWebsiteSearchResults()
+            } else {
+                LoadResult.Error(e)
+            }
+        }
+    }
+
+    private suspend fun loadWebsiteSearchResults(): LoadResult<Int, User> {
+        offset = null
+        val response = runCatching { kickRepository.searchWebsite(query) }.getOrNull()
+        val websiteChannels = response?.channels.orEmpty()
+            .filter { ch ->
+                val slug = ch.slug?.lowercase() ?: return@filter true
+                !emittedTypesenseSlugs.contains(slug)
+            }
+            .map { KickWebsiteSearchMapper.toUser(it) }
+
+        return LoadResult.Page(
+            data = websiteChannels,
+            prevKey = null,
+            nextKey = null
+        )
+    }
+
+    private suspend fun kickLegacyLoad(params: LoadParams<Int>): LoadResult<Int, User> {
+        var page = params.key ?: 1
+        var nextPage: Int? = page
+        val users = linkedMapOf<String, User>()
+        var scannedPages = 0
+        while (users.size < params.loadSize && nextPage != null && scannedPages < 5) {
+            val response = kickRepository.getLivestreams(page = page, limit = params.loadSize, sort = "desc")
+            response.data
+                .filter { kickRepository.matchesQuery(it, query) }
+                .forEach { stream ->
+                    val channelId = stream.channel?.id?.toString() ?: stream.channelId?.toString() ?: return@forEach
+                    if (!users.containsKey(channelId)) {
+                        users[channelId] = User(
+                            channelId = channelId,
+                            channelLogin = stream.channel?.slug,
+                            channelName = stream.channel?.user?.username,
+                            profileImageUrl = stream.channel?.user?.profileImage,
+                            isLive = true
+                        )
                     }
                 }
+            scannedPages += 1
+            nextPage = if (!response.nextPageUrl.isNullOrBlank()) {
+                page + 1
+            } else {
+                null
             }
+            page += 1
         }
-    }
-
-    private suspend fun loadFromApi(params: LoadParams<Int>): LoadResult<Int, User> {
-        return when (api) {
-            C.GQL -> gqlQueryLoad(params)
-            C.GQL_PERSISTED_QUERY -> gqlLoad(params)
-            C.HELIX -> if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) helixLoad(params) else throw Exception()
-            else -> throw Exception()
-        }
-    }
-
-    private suspend fun gqlQueryLoad(params: LoadParams<Int>): LoadResult<Int, User> {
-        val response = graphQLRepository.loadQuerySearchChannels(networkLibrary, gqlHeaders, query, params.loadSize, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.searchUsers!!
-        val list = data.edges!!.mapNotNull { item ->
-            item.node?.let {
-                User(
-                    id = it.id,
-                    login = it.login,
-                    name = it.displayName,
-                    profileImageURL = it.profileImageURL,
-                    followerCount = it.followers?.totalCount,
-                    isLive = it.stream?.viewersCount != null,
-                )
-            }
-        }
-        offset = data.edges.lastOrNull()?.cursor?.toString()
-        val nextPage = data.pageInfo?.hasNextPage != false
         return LoadResult.Page(
-            data = list,
+            data = users.values.take(params.loadSize),
             prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    private suspend fun gqlLoad(params: LoadParams<Int>): LoadResult<Int, User> {
-        val response = graphQLRepository.loadSearchChannels(networkLibrary, gqlHeaders, query, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.searchFor.channels
-        val list = data.edges.map { item ->
-            item.item.let {
-                User(
-                    id = it.id,
-                    login = it.login,
-                    name = it.displayName,
-                    profileImageURL = it.profileImageURL,
-                    followerCount = it.followers?.totalCount,
-                    isLive = it.stream?.viewersCount != null,
-                )
-            }
-        }
-        offset = data.cursor
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank()) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    private suspend fun helixLoad(params: LoadParams<Int>): LoadResult<Int, User> {
-        val response = helixRepository.getSearchChannels(
-            networkLibrary = networkLibrary,
-            headers = helixHeaders,
-            query = query,
-            limit = params.loadSize,
-            offset = offset,
-        )
-        val list = response.data.map {
-            User(
-                id = it.id,
-                login = it.login,
-                name = it.displayName,
-                profileImageURL = it.profileImageURL,
-                isLive = it.isLive,
-            )
-        }
-        offset = response.pagination?.cursor
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank()) {
-                (params.key ?: 1) + 1
-            } else null
+            nextKey = nextPage
         )
     }
 

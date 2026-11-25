@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import com.github.andreyasadchy.xtra.model.ui.Stream
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -38,7 +38,7 @@ object TvRecentChannels {
         val displayName: String get() = liveStream?.channelName?.takeIf { it.isNotBlank() } ?: entry.displayName
         val avatarUrl: String?
             get() = liveStream?.channelImage
-                ?: entry.avatarUrl?.takeIf { it.isNotBlank() }?.let { TwitchApiHelper.getProfileImage(it) }
+                ?: entry.avatarUrl?.takeIf { it.isNotBlank() }?.let { KickApiHelper.getTemplateUrl(it, "profileimage") }
         val isLive: Boolean get() = liveStream != null
     }
 

@@ -54,7 +54,7 @@ import com.github.andreyasadchy.xtra.repository.datasource.GamesDataSource
 import com.github.andreyasadchy.xtra.repository.datasource.SearchGamesDataSource
 import com.github.andreyasadchy.xtra.ui.tv.home.TvHomeRows
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -574,29 +574,17 @@ object TvSwitcherRows {
                 if (query.isNotBlank()) {
                     delay(300L)
                 }
-                val networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP)
-                val enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false)
-                val gqlHeaders = TwitchApiHelper.getGQLHeaders(app)
-                val helixHeaders = TwitchApiHelper.getHelixHeaders(app)
                 val source: PagingSource<Int, Game> = if (query.isBlank()) {
                     GamesDataSource(
                         tags = null,
-                        gqlHeaders = gqlHeaders,
-                        graphQLRepository = xtraModule.graphQLRepository,
-                        helixHeaders = helixHeaders,
-                        helixRepository = xtraModule.helixRepository,
-                        enableIntegrity = enableIntegrity,
-                        networkLibrary = networkLibrary,
+                        kickRepository = xtraModule.kickRepository,
+                        apiPref = listOf(C.KICK),
                     )
                 } else {
                     SearchGamesDataSource(
                         query = query.trim(),
-                        gqlHeaders = gqlHeaders,
-                        graphQLRepository = xtraModule.graphQLRepository,
-                        helixHeaders = helixHeaders,
-                        helixRepository = xtraModule.helixRepository,
-                        enableIntegrity = enableIntegrity,
-                        networkLibrary = networkLibrary,
+                        kickRepository = xtraModule.kickRepository,
+                        useLegacyKickSearch = true,
                     )
                 }
                 val fetched = runCatching {
@@ -686,7 +674,7 @@ object TvSwitcherRows {
                                                 context.resources.getQuantityString(
                                                     R.plurals.viewers,
                                                     viewers,
-                                                    TwitchApiHelper.formatCount(viewers, truncate),
+                                                    KickApiHelper.formatCount(viewers, truncate),
                                                 ),
                                                 fontSize = 13.sp,
                                                 color = subColor,

@@ -49,7 +49,6 @@ import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.MediaButtonReceiver
 import com.github.andreyasadchy.xtra.util.NetworkUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -889,25 +888,10 @@ class MediaPlayerService : BasePlaybackService() {
     private suspend fun getStreamPlaylistUrl(channelLogin: String, streamProxy: StreamProxy?): String? {
         return try {
             xtraModule.playerRepository.loadStreamPlaylistUrl(
-                context = this,
-                networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                gqlHeaders = TwitchApiHelper.getGQLHeaders(this, prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_STREAM, true)),
                 channelLogin = channelLogin,
-                platform = prefs().getString(C.TOKEN_PLATFORM, "web"),
-                playerType = prefs().getString(C.TOKEN_PLAYER_TYPE, "site"),
-                supportedCodecs = prefs().getString(C.TOKEN_SUPPORTED_CODECS, "av1,h265,h264"),
-                proxyPlaybackAccessToken = streamProxy != null,
-                proxyHost = streamProxy?.host,
-                proxyPort = streamProxy?.port,
-                proxyUser = streamProxy?.username,
-                proxyPassword = streamProxy?.password,
-                proxyTimeout = prefs().getString(C.PROXY_TIMEOUT, "3000")?.toIntOrNull() ?: 3000,
-                enableIntegrity = prefs().getBoolean(C.ENABLE_INTEGRITY, false) && streamProxy == null
+                forceRefresh = true,
             )
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                integrity.emit("refreshStream")
-            }
+        } catch (_: Exception) {
             null
         }
     }
@@ -922,16 +906,11 @@ class MediaPlayerService : BasePlaybackService() {
             if (qualities.isNullOrEmpty()) {
                 val result = try {
                     xtraModule.playerRepository.loadVideoPlaylistUrl(
-                        networkLibrary = prefs().getString(C.NETWORK_LIBRARY, "OkHttp"),
-                        gqlHeaders = TwitchApiHelper.getGQLHeaders(this@MediaPlayerService, prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_VIDEO, true)),
                         videoId = videoId,
-                        supportedCodecs = prefs().getString(C.TOKEN_SUPPORTED_CODECS, "av1,h265,h264"),
-                        enableIntegrity = prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                        channelSlugOrId = channelLogin,
+                        channelId = channelId,
                     )
-                } catch (e: Exception) {
-                    if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                        integrity.emit("refreshVideo")
-                    }
+                } catch (_: Exception) {
                     null
                 }
                 if (result != null) {
@@ -1018,7 +997,8 @@ class MediaPlayerService : BasePlaybackService() {
                                     skipAccessToken = true
                                     videoAnimatedPreviewURL?.let { preview ->
                                         val backupQualities = backupQualities
-                                        val list = (backupQualities ?: TwitchApiHelper.defaultQualityList).map { quality ->
+                                        val defaultKickQualities = listOf("chunked", "1080p60", "720p60", "480p30", "360p30", "160p30", "audio_only")
+                                        val list = (backupQualities ?: defaultKickQualities).map { quality ->
                                             val split = quality.split("p")
                                             val resolution = split.getOrNull(0)?.takeWhile { it.isDigit() }?.toIntOrNull()
                                             val frameRate = split.getOrNull(1)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 30
@@ -1215,64 +1195,9 @@ class MediaPlayerService : BasePlaybackService() {
     }
 
     private suspend fun updateVideoInfo() {
-        val video = try {
-            val response = xtraModule.graphQLRepository.loadQueryVideo(
-                networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                headers = TwitchApiHelper.getGQLHeaders(this),
-                id = videoId
-            )
-            if (prefs().getBoolean(C.ENABLE_INTEGRITY, false)) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                    integrity.emit("refresh")
-                    return
-                }
-            }
-            response.data!!.let { item ->
-                item.video?.let {
-                    Video(
-                        id = videoId,
-                        channelId = it.owner?.id,
-                        channelLogin = it.owner?.login,
-                        channelName = it.owner?.displayName,
-                        channelImageURL = it.owner?.profileImageURL,
-                        gameId = it.game?.id,
-                        gameSlug = it.game?.slug,
-                        gameName = it.game?.displayName,
-                        title = it.title,
-                        thumbnailURL = it.previewThumbnailURL,
-                        createdAt = it.createdAt?.toString(),
-                        durationSeconds = it.lengthSeconds,
-                        type = it.broadcastType?.toString(),
-                        animatedPreviewURL = it.animatedPreviewURL,
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            val helixHeaders = TwitchApiHelper.getHelixHeaders(this)
-            if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                try {
-                    xtraModule.helixRepository.getVideos(
-                        networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        headers = helixHeaders,
-                        ids = videoId?.let { listOf(it) }
-                    ).data.firstOrNull()?.let {
-                        Video(
-                            id = it.id,
-                            channelId = it.channelId,
-                            channelLogin = it.channelLogin,
-                            channelName = it.channelName,
-                            title = it.title,
-                            thumbnailURL = it.thumbnailURL,
-                            createdAt = it.createdAt,
-                            viewCount = it.viewCount,
-                            durationSeconds = it.duration?.let { duration -> TwitchApiHelper.getDuration(duration) },
-                        )
-                    }
-                } catch (e: Exception) {
-                    null
-                }
-            } else null
-        }
+        val video = runCatching {
+            xtraModule.playerRepository.loadVideoDetails(videoId, channelLogin, channelId)
+        }.getOrNull()
         if (video != null) {
             channelId = video.channelId
             channelLogin = video.channelLogin
@@ -1300,15 +1225,12 @@ class MediaPlayerService : BasePlaybackService() {
                 val list = try {
                     xtraModule.playerRepository.loadClipQualities(
                         networkLibrary = networkLibrary,
-                        gqlHeaders = TwitchApiHelper.getGQLHeaders(this@MediaPlayerService),
+                        gqlHeaders = emptyMap(),
                         clipId = clipId,
                         supportedCodecs = prefs().getString(C.TOKEN_SUPPORTED_CODECS, "av1,h265,h264"),
-                        enableIntegrity = prefs().getBoolean(C.ENABLE_INTEGRITY, false)
+                        enableIntegrity = false,
                     )
-                } catch (e: Exception) {
-                    if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                        integrity.emit("refreshClip")
-                    }
+                } catch (_: Exception) {
                     null
                 }
                 if (list != null) {

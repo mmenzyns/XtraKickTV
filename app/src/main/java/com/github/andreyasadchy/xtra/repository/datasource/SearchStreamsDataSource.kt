@@ -3,138 +3,100 @@ package com.github.andreyasadchy.xtra.repository.datasource
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.github.andreyasadchy.xtra.model.ui.Stream
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.model.kick.KickEvent
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.repository.KickWebsiteSearchMapper
+import kotlinx.coroutines.CancellationException
 import com.github.andreyasadchy.xtra.util.C
 
 class SearchStreamsDataSource(
     private val query: String,
-    private val gqlHeaders: Map<String, String>,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixHeaders: Map<String, String>,
-    private val helixRepository: HelixRepository,
-    private val enableIntegrity: Boolean,
-    private val networkLibrary: String?,
-) : PagingSource<Int, Stream>() {
-    private var api: String? = null
-    private var offset: String? = null
+    private val kickRepository: KickRepository,
+    private val useLegacyKickSearch: Boolean,
+) : PagingSource<String, Stream>() {
+    private var matchingEvents: List<KickEvent>? = null
+    private val emittedEventChannels = mutableSetOf<String>()
+    private val languageCodes = StreamsDataSource.requestedLanguageCodes(null, listOf(query))
+    private val languageSource = if (!useLegacyKickSearch && languageCodes.isNotEmpty()) {
+        StreamsDataSource("VIEWER_COUNT", languages = languageCodes.toTypedArray(), kickRepository = kickRepository,
+            apiPref = listOf(C.KICK))
+    } else null
 
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Stream> {
-        return if (query.isBlank()) {
-            LoadResult.Page(
-                data = emptyList(),
-                prevKey = null,
-                nextKey = null
-            )
-        } else {
-            if (!offset.isNullOrBlank()) {
-                try {
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    LoadResult.Error(e)
+    override suspend fun load(params: LoadParams<String>): LoadResult<String, Stream> {
+        if (query.isBlank()) return LoadResult.Page(emptyList(), null, null)
+        return try {
+            languageSource?.let { source ->
+                val key = params.key?.toIntOrNull()
+                val request = when (params) {
+                    is LoadParams.Refresh -> LoadParams.Refresh(key, params.loadSize, params.placeholdersEnabled)
+                    is LoadParams.Append -> LoadParams.Append(requireNotNull(key), params.loadSize, params.placeholdersEnabled)
+                    is LoadParams.Prepend -> LoadParams.Prepend(requireNotNull(key), params.loadSize, params.placeholdersEnabled)
                 }
+                return when (val result = source.load(request)) {
+                    is LoadResult.Page -> LoadResult.Page(result.data, result.prevKey?.toString(), result.nextKey?.toString())
+                    is LoadResult.Error -> LoadResult.Error(result.throwable)
+                    is LoadResult.Invalid -> LoadResult.Invalid()
+                }
+            }
+            if (useLegacyKickSearch) {
+                loadDirectory(params)
             } else {
-                try {
-                    api = C.GQL
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    try {
-                        api = C.HELIX
-                        loadFromApi(params)
-                    } catch (e: Exception) {
-                        LoadResult.Error(e)
-                    }
+                val events = matchingEvents ?: try {
+                    kickRepository.getSearchEvents().filter { KickWebsiteSearchMapper.matchesEvent(it, query) }
+                        .also { matchingEvents = it }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
                 }
+                if (events.isNotEmpty()) return loadEvent(params, events)
+                val streams = kickRepository.searchWebsite(query).livestreams.tags
+                    .filter { StreamsDataSource.matchesSearchTag(it, query) }
+                    .distinctBy { it.channel?.id ?: it.channelId ?: it.id }
+                    .map { KickWebsiteSearchMapper.toStream(it) }
+                LoadResult.Page(data = streams, prevKey = null, nextKey = null)
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LoadResult.Error(e)
         }
     }
 
-    private suspend fun loadFromApi(params: LoadParams<Int>): LoadResult<Int, Stream> {
-        return when (api) {
-            C.GQL -> gqlQueryLoad(params)
-            C.HELIX -> if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) helixLoad(params) else throw Exception()
-            else -> throw Exception()
-        }
-    }
-
-    private suspend fun gqlQueryLoad(params: LoadParams<Int>): LoadResult<Int, Stream> {
-        val response = graphQLRepository.loadQuerySearchStreams(networkLibrary, gqlHeaders, query, params.loadSize, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.searchStreams!!
-        val list = data.edges!!.mapNotNull { item ->
-            item.node?.let {
-                Stream(
-                    id = it.id,
-                    channelId = it.broadcaster?.id,
-                    channelLogin = it.broadcaster?.login,
-                    channelName = it.broadcaster?.displayName,
-                    channelImageURL = it.broadcaster?.profileImageURL,
-                    gameId = it.game?.id,
-                    gameSlug = it.game?.slug,
-                    gameName = it.game?.displayName,
-                    title = it.broadcaster?.broadcastSettings?.title,
-                    thumbnailURL = it.previewImageURL,
-                    createdAt = it.createdAt?.toString(),
-                    viewerCount = it.viewersCount,
-                    tags = it.freeformTags?.mapNotNull { tag -> tag.name },
-                ).takeIf { stream ->
-                    stream.channelId != null || stream.channelLogin != null
-                }
+    private suspend fun loadEvent(params: LoadParams<String>, events: List<KickEvent>): LoadResult<String, Stream> {
+        val eventIndex = params.key?.substringBefore(':')?.toIntOrNull() ?: 0
+        val cursor = params.key?.substringAfter(':', "")?.takeIf { it.isNotBlank() }
+        val event = events[eventIndex]
+        val response = kickRepository.getEventStreams(event.id, cursor)
+        val streams = kickRepository.toEventStreams(event, response.streams)
+            .filter { stream ->
+                val key = stream.channelId ?: stream.channelLogin ?: return@filter false
+                emittedEventChannels.add(key)
             }
+        val nextKey = when {
+            !response.nextCursor.isNullOrBlank() && response.nextCursor != cursor -> "$eventIndex:${response.nextCursor}"
+            eventIndex + 1 < events.size -> "${eventIndex + 1}:"
+            else -> null
         }
-        offset = data.edges.lastOrNull()?.cursor?.toString()
-        val nextPage = data.pageInfo?.hasNextPage != false
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
-        )
+        return LoadResult.Page(data = streams, prevKey = null, nextKey = nextKey)
     }
 
-    private suspend fun helixLoad(params: LoadParams<Int>): LoadResult<Int, Stream> {
-        val response = helixRepository.getSearchChannels(
-            networkLibrary = networkLibrary,
-            headers = helixHeaders,
-            query = query,
-            limit = params.loadSize,
-            offset = offset,
-            live = true,
-        )
-        val list = response.data.mapNotNull {
-            if (it.isLive == true) {
-                Stream(
-                    channelId = it.id,
-                    channelLogin = it.login,
-                    channelName = it.displayName,
-                    channelImageURL = it.profileImageURL,
-                    gameId = it.gameId,
-                    gameName = it.gameName,
-                    title = it.title,
-                    createdAt = it.startedAt,
-                    tags = it.tags,
-                ).takeIf { stream ->
-                    stream.channelId != null || stream.channelLogin != null
-                }
-            } else null
+    private suspend fun loadDirectory(params: LoadParams<String>): LoadResult<String, Stream> {
+        var page = params.key?.toIntOrNull() ?: 1
+        var nextPage: Int? = page
+        val streams = mutableListOf<Stream>()
+        var scannedPages = 0
+        while (streams.size < minOf(params.loadSize, 8) && nextPage != null && scannedPages < 8) {
+            val response = kickRepository.getLivestreams(page = page, limit = params.loadSize, sort = "desc")
+            streams += response.data
+                .filter { StreamsDataSource.matchesSearchTag(it, query) }
+                .map { kickRepository.toStream(it) }
+            scannedPages++
+            nextPage = if (!response.nextPageUrl.isNullOrBlank()) page + 1 else null
+            page++
         }
-        offset = response.pagination?.cursor
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank()) {
-                (params.key ?: 1) + 1
-            } else null
-        )
+        return LoadResult.Page(data = streams, prevKey = null, nextKey = nextPage?.toString())
     }
 
-    override fun getRefreshKey(state: PagingState<Int, Stream>): Int? {
-        return state.anchorPosition?.let { anchorPosition ->
-            val anchorPage = state.closestPageToPosition(anchorPosition)
-            anchorPage?.prevKey?.plus(1) ?: anchorPage?.nextKey?.minus(1)
-        }
-    }
+    override fun getRefreshKey(state: PagingState<String, Stream>): String? = null
 }

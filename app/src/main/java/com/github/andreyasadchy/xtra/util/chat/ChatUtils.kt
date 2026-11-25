@@ -7,8 +7,8 @@ import com.github.andreyasadchy.xtra.model.chat.Badge
 import com.github.andreyasadchy.xtra.model.chat.ChannelPointReward
 import com.github.andreyasadchy.xtra.model.chat.ChatMessage
 import com.github.andreyasadchy.xtra.model.chat.Reply
-import com.github.andreyasadchy.xtra.model.chat.TwitchEmote
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.model.chat.ChatEmote
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 
 object ChatUtils {
 
@@ -106,7 +106,7 @@ object ChatUtils {
                             val start = split.getOrNull(0)?.toIntOrNull()
                             val end = split.getOrNull(1)?.toIntOrNull()
                             if (start != null && end != null) {
-                                add(TwitchEmote(id = id, begin = start, end = end))
+                                add(ChatEmote(id = id, begin = start, end = end))
                             }
                         }
                     }
@@ -186,7 +186,7 @@ object ChatUtils {
         } else null
         val text = if (login != null) {
             if (duration != null) {
-                ContextCompat.getString(context, R.string.chat_timeout).format(login, TwitchApiHelper.getDurationFromSeconds(context, duration))
+                ContextCompat.getString(context, R.string.chat_timeout).format(login, KickApiHelper.getDurationFromSeconds(context, duration))
             } else {
                 ContextCompat.getString(context, R.string.chat_ban).format(login)
             }

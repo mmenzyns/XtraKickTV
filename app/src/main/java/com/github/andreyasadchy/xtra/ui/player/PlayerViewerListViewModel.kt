@@ -7,15 +7,14 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.ChannelViewerList
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 class PlayerViewerListViewModel(
-    private val graphQLRepository: GraphQLRepository,
+    private val kickRepository: KickRepository,
 ) : ViewModel() {
 
     val integrity = MutableSharedFlow<String?>()
@@ -24,50 +23,17 @@ class PlayerViewerListViewModel(
     val viewerList: StateFlow<ChannelViewerList?> = _viewerList
     private var isLoading = false
 
-    fun loadViewerList(channelLogin: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    @Suppress("UNUSED_PARAMETER")
+    fun loadViewerList(channelLogin: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean, channelId: String? = null) {
         if (_viewerList.value == null && !isLoading) {
             isLoading = true
             viewModelScope.launch {
                 try {
-                    val response = graphQLRepository.loadQueryUserChatters(networkLibrary, gqlHeaders, login = channelLogin)
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            isLoading = false
-                            return@launch
-                        }
-                    }
-                    _viewerList.value = response.data?.user?.channel?.chatters?.let { response ->
-                        ChannelViewerList(
-                            broadcasters = response.broadcasters?.mapNotNull { it.login } ?: emptyList(),
-                            moderators = response.moderators?.mapNotNull { it.login } ?: emptyList(),
-                            vips = response.vips?.mapNotNull { it.login } ?: emptyList(),
-                            viewers = response.viewers?.mapNotNull { it.login } ?: emptyList(),
-                            count = response.count
-                        )
-                    }
-                } catch (e: Exception) {
-                    try {
-                        val response = graphQLRepository.loadChannelViewerList(networkLibrary, gqlHeaders, channelLogin)
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                isLoading = false
-                                return@launch
-                            }
-                        }
-                        _viewerList.value = response.data?.user?.channel?.chatters?.let { response ->
-                            ChannelViewerList(
-                                broadcasters = response.broadcasters?.mapNotNull { it.login } ?: emptyList(),
-                                moderators = response.moderators?.mapNotNull { it.login } ?: emptyList(),
-                                vips = response.vips?.mapNotNull { it.login } ?: emptyList(),
-                                viewers = response.viewers?.mapNotNull { it.login } ?: emptyList(),
-                                count = response.count
-                            )
-                        }
-                    } catch (e: Exception) {
-
-                    }
+                    _viewerList.value = kickRepository.getChannelViewerList(
+                        channelId = channelId,
+                        channelLogin = channelLogin,
+                    )
+                } catch (_: Exception) {
                 }
                 isLoading = false
             }
@@ -79,7 +45,7 @@ class PlayerViewerListViewModel(
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                PlayerViewerListViewModel(xtraModule.graphQLRepository)
+                PlayerViewerListViewModel(xtraModule.kickRepository)
             }
         }
     }

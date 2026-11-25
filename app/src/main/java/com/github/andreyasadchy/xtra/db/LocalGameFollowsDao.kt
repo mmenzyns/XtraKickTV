@@ -16,6 +16,9 @@ interface LocalGameFollowsDao {
     @Query("SELECT * FROM local_follows_games WHERE gameId = :id")
     fun getById(id: String): LocalGameFollow?
 
+    @Query("SELECT * FROM local_follows_games WHERE gameId = :id OR (:slug IS NOT NULL AND gameSlug = :slug) LIMIT 1")
+    fun getByIdOrSlug(id: String?, slug: String?): LocalGameFollow?
+
     @Insert
     fun insert(item: LocalGameFollow)
 
@@ -24,4 +27,7 @@ interface LocalGameFollowsDao {
 
     @Update
     fun update(item: LocalGameFollow)
+
+    @Update
+    fun updateAll(items: List<LocalGameFollow>)
 }

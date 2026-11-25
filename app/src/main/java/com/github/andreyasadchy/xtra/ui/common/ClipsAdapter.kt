@@ -26,7 +26,7 @@ import com.github.andreyasadchy.xtra.ui.game.GameMediaFragmentDirections
 import com.github.andreyasadchy.xtra.ui.game.GamePagerFragmentDirections
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlin.time.Instant
 
@@ -94,12 +94,12 @@ class ClipsAdapter(
                                                     channelId = item.channelId,
                                                     channelLogin = item.channelLogin,
                                                     channelName = item.channelName,
-                                                    channelImageURL = item.channelImageURL,
+                                                    profileImageUrl = item.channelImageURL,
                                                     gameId = item.gameId,
                                                     gameSlug = item.gameSlug,
                                                     gameName = item.gameName,
                                                     title = item.title,
-                                                    createdAt = item.videoCreatedAt ?: item.createdAt,
+                                                    uploadDate = item.videoCreatedAt ?: item.createdAt,
                                                     animatedPreviewURL = item.videoAnimatedPreviewURL,
                                                 ),
                                                 offset = offsetMs,
@@ -119,7 +119,7 @@ class ClipsAdapter(
                                                     channelId = item.channelId,
                                                     channelLogin = item.channelLogin,
                                                     channelName = item.channelName,
-                                                    channelImageURL = item.channelImageURL,
+                                                    profileImageUrl = item.channelImageURL,
                                                 ),
                                                 null,
                                             )
@@ -163,9 +163,10 @@ class ClipsAdapter(
                             target(thumbnail)
                         }.build()
                     )
-                    if (item.createdAt != null) {
-                        val text = Instant.parseOrNull(item.createdAt)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let {
-                            TwitchApiHelper.formatDate(context, it)
+                    val createdStr = item.createdAt
+                    if (createdStr != null) {
+                        val text = Instant.parseOrNull(createdStr)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let {
+                            KickApiHelper.formatDate(context, it)
                         }
                         if (text != null) {
                             date.visibility = View.VISIBLE
@@ -182,14 +183,15 @@ class ClipsAdapter(
                         views.text = context.resources.getQuantityString(
                             R.plurals.views,
                             count,
-                            TwitchApiHelper.formatCount(count, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                            KickApiHelper.formatCount(count, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                         )
                     } else {
                         views.visibility = View.GONE
                     }
-                    if (item.durationSeconds != null) {
+                    val clipDurationSec = item.durationSeconds
+                    if (clipDurationSec != null) {
                         duration.visibility = View.VISIBLE
-                        duration.text = DateUtils.formatElapsedTime(item.durationSeconds.toLong())
+                        duration.text = DateUtils.formatElapsedTime(clipDurationSec.toLong())
                     } else {
                         duration.visibility = View.GONE
                     }
@@ -283,7 +285,7 @@ class ClipsAdapter(
                                     R.id.share -> {
                                         context.startActivity(Intent.createChooser(Intent().apply {
                                             action = Intent.ACTION_SEND
-                                            putExtra(Intent.EXTRA_TEXT, "https://twitch.tv/${item.channelLogin}/clip/${item.id}")
+                                            putExtra(Intent.EXTRA_TEXT, "https://kick.com/${item.channelLogin}/clips/${item.id}")
                                             item.title?.let {
                                                 putExtra(Intent.EXTRA_TITLE, it)
                                             }

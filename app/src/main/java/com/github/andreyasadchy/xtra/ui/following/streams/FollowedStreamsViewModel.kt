@@ -11,23 +11,17 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
-import com.github.andreyasadchy.xtra.repository.LocalChannelFollowsRepository
+import com.github.andreyasadchy.xtra.repository.FollowedLiveStreamsRepository
 import com.github.andreyasadchy.xtra.repository.datasource.FollowedStreamsDataSource
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
-import com.github.andreyasadchy.xtra.util.tokenPrefs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 
 class FollowedStreamsViewModel(
     private val applicationContext: Context,
-    private val localChannelFollowsRepository: LocalChannelFollowsRepository,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val followedLiveStreamsRepository: FollowedLiveStreamsRepository,
 ) : ViewModel() {
 
     val sortState = MutableStateFlow(applicationContext.prefs().getString(C.TV_FOLLOWED_LIVE_SORT, "viewers") ?: "viewers")
@@ -55,14 +49,7 @@ class FollowedStreamsViewModel(
 
     /** Source of the list, also used by the player to load the list again (the other streams, left / right). */
     fun createSource() = FollowedStreamsDataSource(
-        userId = applicationContext.tokenPrefs().getString(C.USER_ID, null),
-        localChannelFollowsRepository = localChannelFollowsRepository,
-        gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext, true),
-        graphQLRepository = graphQLRepository,
-        helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext),
-        helixRepository = helixRepository,
-        enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-        networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
+        followedLiveStreamsRepository = followedLiveStreamsRepository,
         sort = sortState.value,
     )
 
@@ -70,8 +57,7 @@ class FollowedStreamsViewModel(
         val FollowedStreamsViewModelFactory = viewModelFactory {
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
-                val xtraModule = application.xtraModule
-                FollowedStreamsViewModel(application.applicationContext, xtraModule.localChannelFollowsRepository, xtraModule.graphQLRepository, xtraModule.helixRepository)
+                FollowedStreamsViewModel(application.applicationContext, application.xtraModule.followedLiveStreamsRepository)
             }
         }
     }

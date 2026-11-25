@@ -11,20 +11,16 @@ import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.Tag
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.datasource.GamesDataSource
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 
 class GamesViewModel(
     applicationContext: Context,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
 ) : ViewModel() {
 
     val filter = MutableStateFlow<Filter?>(null)
@@ -40,23 +36,15 @@ class GamesViewModel(
         ) {
             GamesDataSource(
                 tags = tags.ifEmpty { null }?.mapNotNull { it.id },
-                ascending = ascending,
-                relevance = relevance,
-                gqlHeaders = if (relevance) TwitchApiHelper.getGQLRecommendationHeaders(applicationContext) else TwitchApiHelper.getGQLHeaders(applicationContext),
-                graphQLRepository = graphQLRepository,
-                helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext),
-                helixRepository = helixRepository,
-                enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-                networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                kickRepository = kickRepository,
+                apiPref = listOf(C.KICK),
             )
         }.flow
     }.cachedIn(viewModelScope)
 
-    /** Fewest viewers first: Twitch only sorts by most viewers, the first categories are sorted in the app. */
     val ascending: Boolean
         get() = filter.value?.ascending == true
 
-    /** "Recommended for you": the order Twitch chooses for the logged in user. */
     val relevance: Boolean
         get() = filter.value?.relevance == true
 
@@ -75,7 +63,7 @@ class GamesViewModel(
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                GamesViewModel(application.applicationContext, xtraModule.graphQLRepository, xtraModule.helixRepository)
+                GamesViewModel(application.applicationContext, xtraModule.kickRepository)
             }
         }
     }

@@ -18,7 +18,7 @@ import com.github.andreyasadchy.xtra.ui.common.IntegrityDialog
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.player.PlayerViewerListViewModel.Companion.PlayerViewerListViewModelFactory
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -72,8 +72,8 @@ class PlayerViewerListDialog : BottomSheetDialogFragment(), IntegrityDialog.List
             viewModel.loadViewerList(
                 requireArguments().getString(LOGIN),
                 requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                TwitchApiHelper.getGQLHeaders(requireContext()),
-                requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                emptyMap(),
+                false,
             )
             viewLifecycleOwner.lifecycleScope.launch {
                 repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -126,7 +126,7 @@ class PlayerViewerListDialog : BottomSheetDialogFragment(), IntegrityDialog.List
                             }
                             if (fullList.count != null) {
                                 userCount.visibility = View.VISIBLE
-                                userCount.text = getString(R.string.user_count, TwitchApiHelper.formatCount(fullList.count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true)))
+                                userCount.text = getString(R.string.user_count, KickApiHelper.formatCount(fullList.count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true)))
                             } else {
                                 userCount.visibility = View.GONE
                             }
@@ -181,8 +181,8 @@ class PlayerViewerListDialog : BottomSheetDialogFragment(), IntegrityDialog.List
                 viewModel.loadViewerList(
                     requireArguments().getString(LOGIN),
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext()),
-                    requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                    emptyMap(),
+                    false,
                 )
             }
         }

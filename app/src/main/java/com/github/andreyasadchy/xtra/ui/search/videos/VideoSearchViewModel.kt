@@ -11,22 +11,20 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
+import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.Bookmark
 import com.github.andreyasadchy.xtra.model.ui.RecentSearch
 import com.github.andreyasadchy.xtra.model.ui.User
 import com.github.andreyasadchy.xtra.model.ui.Video
 import com.github.andreyasadchy.xtra.repository.BookmarksRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.PlayerRepository
 import com.github.andreyasadchy.xtra.repository.RecentSearchesRepository
 import com.github.andreyasadchy.xtra.repository.datasource.SearchVideosDataSource
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.NetworkUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,8 +44,7 @@ class VideoSearchViewModel(
     private val recentSearchesRepository: RecentSearchesRepository,
     playerRepository: PlayerRepository,
     private val bookmarksRepository: BookmarksRepository,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
     private val httpEngine: Lazy<HttpEngine?>,
     private val cronetEngine: Lazy<CronetEngine?>,
     private val cronetExecutor: Lazy<ExecutorService>,
@@ -59,6 +56,7 @@ class VideoSearchViewModel(
     val recentSearches = recentSearchesRepository.getAll(RecentSearch.TYPE_VIDEO)
     val positions = playerRepository.loadVideoPositions()
     val bookmarks = bookmarksRepository.getAllFlow()
+    private val loadFailureMessage = applicationContext.getString(R.string.search_failed)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val flow = _query.flatMapLatest { query ->
@@ -67,10 +65,8 @@ class VideoSearchViewModel(
         ) {
             SearchVideosDataSource(
                 query = query,
-                gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext),
-                graphQLRepository = graphQLRepository,
-                enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-                networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                kickRepository = kickRepository,
+                loadFailureMessage = loadFailureMessage,
             )
         }.flow
     }.cachedIn(viewModelScope)
@@ -94,12 +90,17 @@ class VideoSearchViewModel(
 
     fun deleteRecentSearch(item: RecentSearch) {
         viewModelScope.launch {
-            // in every tab of the search at once
             recentSearchesRepository.deleteQuery(item.query)
         }
     }
 
-    fun saveBookmark(filesDir: String, video: Video, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>) {
+    fun saveBookmark(
+        filesDir: String,
+        video: Video,
+        networkLibrary: String?,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+    ) {
         viewModelScope.launch {
             val item = video.id?.let { bookmarksRepository.getByVideoId(it) }
             if (item != null) {
@@ -166,8 +167,7 @@ class VideoSearchViewModel(
                                         }
                                     }
                                 }
-                            } catch (e: Exception) {
-
+                            } catch (_: Exception) {
                             }
                         }
                         path
@@ -234,53 +234,20 @@ class VideoSearchViewModel(
                                         }
                                     }
                                 }
-                            } catch (e: Exception) {
-
+                            } catch (_: Exception) {
                             }
                         }
                         path
                     }
                 }
-                val userTypes = video.channelId?.let {
-                    try {
-                        val response = graphQLRepository.loadQueryUsersType(networkLibrary, gqlHeaders, listOf(it))
-                        response.data!!.users?.firstOrNull()?.let {
-                            User(
-                                id = it.id,
-                                broadcasterType = when {
-                                    it.roles?.isPartner == true -> "partner"
-                                    it.roles?.isAffiliate == true -> "affiliate"
-                                    else -> null
-                                },
-                                type = when {
-                                    it.roles?.isStaff == true -> "staff"
-                                    else -> null
-                                },
-                            )
-                        }
-                    } catch (e: Exception) {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            try {
-                                helixRepository.getUsers(
-                                    networkLibrary = networkLibrary,
-                                    headers = helixHeaders,
-                                    ids = listOf(it)
-                                ).data.firstOrNull()?.let {
-                                    User(
-                                        id = it.id,
-                                        login = it.login,
-                                        name = it.displayName,
-                                        profileImageURL = it.profileImageURL,
-                                        type = it.type,
-                                        broadcasterType = it.broadcasterType,
-                                        createdAt = it.createdAt,
-                                    )
-                                }
-                            } catch (e: Exception) {
-                                null
-                            }
-                        } else null
-                    }
+                val channel = video.channelLogin?.takeIf { it.isNotBlank() }?.let { slug ->
+                    runCatching { kickRepository.getChannel(slug, prefetchBadgeCatalog = false) }.getOrNull()
+                }
+                val userTypes = channel?.let {
+                    User(
+                        channelId = it.id?.toString() ?: video.channelId,
+                        broadcasterType = if (it.verified == true) "partner" else null,
+                    )
                 }
                 bookmarksRepository.save(
                     Bookmark(
@@ -311,7 +278,17 @@ class VideoSearchViewModel(
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                VideoSearchViewModel(application.applicationContext, xtraModule.recentSearchesRepository, xtraModule.playerRepository, xtraModule.bookmarksRepository, xtraModule.graphQLRepository, xtraModule.helixRepository, xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient)
+                VideoSearchViewModel(
+                    application.applicationContext,
+                    xtraModule.recentSearchesRepository,
+                    xtraModule.playerRepository,
+                    xtraModule.bookmarksRepository,
+                    xtraModule.kickRepository,
+                    xtraModule.httpEngine,
+                    xtraModule.cronetEngine,
+                    xtraModule.cronetExecutor,
+                    xtraModule.okHttpClient,
+                )
             }
         }
     }

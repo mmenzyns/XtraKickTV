@@ -33,8 +33,9 @@ import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.XtraModule
 import com.github.andreyasadchy.xtra.databinding.ActivityLoginBinding
+import com.github.andreyasadchy.xtra.util.AuthStateHelper
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.applyTheme
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
@@ -242,23 +243,17 @@ class LoginActivity : AppCompatActivity() {
         }
         with(binding) {
             val networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-            val helixHeaders = TwitchApiHelper.getHelixHeaders(this@LoginActivity)
-            val helixClientId = helixHeaders[C.HEADER_CLIENT_ID]
-            val oldHelixToken = helixHeaders[C.HEADER_TOKEN]?.removePrefix("Bearer ")
-            val gqlHeaders = TwitchApiHelper.getGQLHeaders(this@LoginActivity, true)
-            val oldGQLToken = gqlHeaders[C.HEADER_TOKEN]?.removePrefix("OAuth ")
+            val helixHeaders = emptyMap<String, String>()
+            val helixClientId: String? = null
+            val oldHelixToken = tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+            val gqlHeaders = emptyMap<String, String>()
+            val oldGQLToken = tokenPrefs().getString(C.TOKEN, null)
             val oldGQLWebToken = tokenPrefs().getString(C.GQL_TOKEN_WEB, null)
             // TV: the page of the account shows what is saved, each way of logging in is added or done again without
-            // losing the other one, everything is removed only with its log out button (or when Twitch refused the tokens)
+            // losing the other one, everything is removed only with its log out button
             val clearOld = !isTv || intent.getBooleanExtra(EXTRA_EXPIRED, false)
             if (clearOld && (!oldGQLToken.isNullOrBlank() || !oldHelixToken.isNullOrBlank() || !oldGQLWebToken.isNullOrBlank())) {
                 logoutAll(networkLibrary)
-            }
-            if (prefs().getString(C.GQL_CLIENT_ID2, "kd1unb4b3q4t58fwlpcbzcbnm76a8fp") == "kd1unb4b3q4t58fwlpcbzcbnm76a8fp") {
-                prefs().edit {
-                    putString(C.GQL_CLIENT_ID2, "ue6666qo983tsx6so1t0vnawi233wa")
-                    putString(C.GQL_REDIRECT2, "https://www.twitch.tv/settings/connections")
-                }
             }
             val apiSetting = prefs().getString(C.API_LOGIN, "0")?.toInt() ?: 0
             val helixRedirect = prefs().getString(C.HELIX_REDIRECT, null)?.takeIf { it.isNotBlank() } ?: "https://localhost"
@@ -334,7 +329,7 @@ class LoginActivity : AppCompatActivity() {
                                 val valid = validateGQLToken(networkLibrary, clientId, token)
                                 if (prefs().getBoolean(C.ENABLE_INTEGRITY, false)) {
                                     if (valid) {
-                                        TwitchApiHelper.checkedValidation = true
+                                        KickApiHelper.checkedValidation = true
                                         tokenPrefs().edit {
                                             putLong(C.INTEGRITY_EXPIRATION, 0)
                                             putString(C.GQL_HEADERS, JSONObject(mapOf(
@@ -594,15 +589,11 @@ class LoginActivity : AppCompatActivity() {
         userLogin = null
     }
 
-    /** Removes every token of the account and revokes them at Twitch. */
+    /** Removes every token of the account. */
     private fun logoutAll(networkLibrary: String?) {
-        val helixHeaders = TwitchApiHelper.getHelixHeaders(this)
-        val helixClientId = helixHeaders[C.HEADER_CLIENT_ID]
-        val oldHelixToken = helixHeaders[C.HEADER_TOKEN]?.removePrefix("Bearer ")
-        val gqlHeaders = TwitchApiHelper.getGQLHeaders(this, true)
-        val oldGQLToken = gqlHeaders[C.HEADER_TOKEN]?.removePrefix("OAuth ")
-        val oldGQLWebToken = tokenPrefs().getString(C.GQL_TOKEN_WEB, null)
-        TwitchApiHelper.checkedValidation = false
+        KickApiHelper.checkedValidation = false
+        AuthStateHelper.clearKickAuth(this)
+        AuthStateHelper.clearLegacyWebAuth(this)
         tokenPrefs().edit {
             putString(C.TOKEN, null)
             putString(C.GQL_HEADERS, null)
@@ -613,31 +604,6 @@ class LoginActivity : AppCompatActivity() {
             putString(C.USERNAME, null)
         }
         CookieManager.getInstance().removeAllCookies(null)
-        lifecycleScope.launch {
-            if (!helixClientId.isNullOrBlank() && !oldHelixToken.isNullOrBlank()) {
-                try {
-                    xtraModule.authRepository.revoke(networkLibrary, "client_id=${helixClientId}&token=${oldHelixToken}")
-                } catch (e: Exception) {
-
-                }
-            }
-            val gqlClientId = gqlHeaders[C.HEADER_CLIENT_ID]
-            if (!gqlClientId.isNullOrBlank() && !oldGQLToken.isNullOrBlank() && oldGQLToken != oldGQLWebToken) {
-                try {
-                    xtraModule.authRepository.revoke(networkLibrary, "client_id=${gqlClientId}&token=${oldGQLToken}")
-                } catch (e: Exception) {
-
-                }
-            }
-            val gqlWebClientId = prefs().getString(C.GQL_CLIENT_ID_WEB, "kimne78kx3ncx6brgo4mv6wki5h1ko")
-            if (!gqlWebClientId.isNullOrBlank() && !oldGQLWebToken.isNullOrBlank()) {
-                try {
-                    xtraModule.authRepository.revoke(networkLibrary, "client_id=${gqlWebClientId}&token=${oldGQLWebToken}")
-                } catch (e: Exception) {
-
-                }
-            }
-        }
     }
 
     private fun setupButtons(networkLibrary: String?, helixClientId: String?, helixAuthUrl: String) {
@@ -872,136 +838,16 @@ class LoginActivity : AppCompatActivity() {
         with(binding) {
             webView.visibility = View.INVISIBLE
             havingTrouble.visibility = View.INVISIBLE
-            val gqlClientId = prefs().getString(C.GQL_CLIENT_ID2, "kd1unb4b3q4t58fwlpcbzcbnm76a8fp")
-            var deviceCode: String? = null
-            var userCode: String? = null
-            lifecycleScope.launch {
-                try {
-                    val response = xtraModule.authRepository.getDeviceCode(networkLibrary, "client_id=${gqlClientId}&scopes=channel_read+chat%3Aread+user_blocks_edit+user_blocks_read+user_follows_edit+user_read")
-                    if (isTv && tvStep != 1) {
-                        return@launch
-                    }
-                    deviceCode = response.deviceCode
-                    userCode = response.userCode
-                    codeText.text = userCode
-                } catch (e: Exception) {
-
-                }
-            }
-            codeText.visibility = View.VISIBLE
-            copyCode.visibility = View.VISIBLE
-            copyCode.setOnClickListener {
-                if (userCode != null) {
-                    val clipboardManager = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboardManager.setPrimaryClip(ClipData.newPlainText("code", userCode))
-                }
-            }
-            openUrl.visibility = View.VISIBLE
-            openUrl.setOnClickListener {
-                try {
-                    val intent = Intent(Intent.ACTION_VIEW, "https://www.twitch.tv/activate".toUri()).apply {
-                        addCategory(Intent.CATEGORY_BROWSABLE)
-                    }
-                    startActivity(intent)
-                    webView.reload()
-                } catch (e: ActivityNotFoundException) {
-                    com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(this@LoginActivity, R.string.no_browser_found, Toast.LENGTH_LONG).show()
-                }
-            }
-            next.visibility = View.VISIBLE
-            var checking = false
-            // manual: the "next" button, a message is shown; the automatic checks of the TV stay silent while the code waits
-            val check = { manual: Boolean ->
-                if (deviceCode != null && !checking) {
-                    checking = true
-                    lifecycleScope.launch {
-                        try {
-                            val response = xtraModule.authRepository.getToken(networkLibrary, "client_id=${gqlClientId}&device_code=${deviceCode}&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code")
-                            val token = response.token
-                            if (!token.isNullOrBlank()) {
-                                val valid = validateGQLToken(networkLibrary, gqlClientId, token)
-                                if (valid) {
-                                    this@LoginActivity.gqlClientId = gqlClientId
-                                    gqlToken = token
-                                    done()
-                                } else {
-                                    if (!helixToken.isNullOrBlank()) {
-                                        done()
-                                    } else if (isTv) {
-                                        com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(this@LoginActivity, R.string.connection_error, Toast.LENGTH_LONG).show()
-                                        showTvScreen()
-                                    } else {
-                                        deviceCode = null
-                                        error()
-                                        codeText.visibility = View.GONE
-                                        codeText.text = getString(R.string.loading)
-                                        copyCode.visibility = View.GONE
-                                        openUrl.visibility = View.GONE
-                                        next.visibility = View.GONE
-                                        setupButtons(networkLibrary, helixClientId, helixAuthUrl)
-                                        readHeaders = true
-                                        webView.loadUrl("https://www.twitch.tv/login")
-                                    }
-                                }
-                            } else if (manual) {
-                                response.message?.let {
-                                    com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(this@LoginActivity, it, Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                        checking = false
-                    }
-                }
-            }
-            next.setOnClickListener { check(true) }
-            if (resources.getBoolean(R.bool.isTv)) {
-                // TV: the code is typed on twitch.tv/activate from a phone or a computer, the login goes on by itself
-                codeText.textSize = 44f
-                copyCode.visibility = View.GONE
-                openUrl.visibility = View.GONE
-                havingTrouble.visibility = View.VISIBLE
-                havingTrouble.isClickable = false
-                havingTrouble.isFocusable = false
-                havingTrouble.text = getString(R.string.tv_login_code_help)
-                next.requestFocus()
-                codeJob?.cancel()
-                codeJob = lifecycleScope.launch {
-                    while (true) {
-                        kotlinx.coroutines.delay(5000L)
-                        check(false)
-                    }
-                }
-            }
+            codeText.visibility = View.GONE
+            copyCode.visibility = View.GONE
+            openUrl.visibility = View.GONE
+            next.visibility = View.GONE
         }
     }
 
-    private suspend fun validateGQLToken(networkLibrary: String?, gqlClientId: String?, token: String): Boolean {
-        return try {
-            val response = xtraModule.authRepository.validate(networkLibrary, TwitchApiHelper.addTokenPrefixGQL(token))
-            if (response.clientId.isNotBlank() && response.clientId == gqlClientId) {
-                response.userId?.let { userId = it }
-                response.login?.let { userLogin = it }
-                true
-            } else false
-        } catch (e: Exception) {
-            false
-        }
-    }
+    private suspend fun validateGQLToken(networkLibrary: String?, gqlClientId: String?, token: String): Boolean = false
 
-    private suspend fun validateHelixToken(networkLibrary: String?, helixClientId: String?, token: String): Boolean {
-        return try {
-            val response = xtraModule.authRepository.validate(networkLibrary, TwitchApiHelper.addTokenPrefixHelix(token))
-            if (response.clientId.isNotBlank() && response.clientId == helixClientId) {
-                response.userId?.let { userId = it }
-                response.login?.let { userLogin = it }
-                true
-            } else false
-        } catch (e: Exception) {
-            false
-        }
-    }
+    private suspend fun validateHelixToken(networkLibrary: String?, helixClientId: String?, token: String): Boolean = false
 
     private fun error() {
         with(binding) {
@@ -1027,7 +873,7 @@ class LoginActivity : AppCompatActivity() {
             return
         }
         if (!gqlToken.isNullOrBlank() || !helixToken.isNullOrBlank()) {
-            TwitchApiHelper.checkedValidation = true
+            KickApiHelper.checkedValidation = true
             prefs().edit {
                 if (!gqlClientId.isNullOrBlank()) {
                     putString(C.GQL_CLIENT_ID2, gqlClientId)
@@ -1063,7 +909,7 @@ class LoginActivity : AppCompatActivity() {
         val code = step == 1 && !gqlToken.isNullOrBlank()
         val page = step == 2 && (!helixToken.isNullOrBlank() || !gqlWebToken.isNullOrBlank())
         if (code || page) {
-            TwitchApiHelper.checkedValidation = true
+            KickApiHelper.checkedValidation = true
             val tokens = tokenPrefs()
             val savedUserId = tokens.getString(C.USER_ID, null)?.takeIf { it.isNotBlank() }
             // the other way of logging in was done with another account: it is removed, the two would mix accounts

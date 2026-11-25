@@ -3,16 +3,14 @@ package com.github.andreyasadchy.xtra.ui.tv
 import android.content.Context
 import androidx.paging.PagingSource
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.graphql.type.Language
-import com.github.andreyasadchy.xtra.graphql.type.StreamSort
+import com.github.andreyasadchy.xtra.model.kick.Language
 import com.github.andreyasadchy.xtra.model.ui.Stream
 import com.github.andreyasadchy.xtra.repository.datasource.FollowedStreamsDataSource
 import com.github.andreyasadchy.xtra.repository.datasource.GameStreamsDataSource
 import com.github.andreyasadchy.xtra.repository.datasource.StreamsDataSource
+import com.github.andreyasadchy.xtra.util.AuthStateHelper
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
-import com.github.andreyasadchy.xtra.util.tokenPrefs
 
 /**
  * TV: lists of live streams the row of the other streams of the player can switch to (followed, popular, a language,
@@ -40,10 +38,10 @@ object TvStreamSources {
         val kind = when (origin) {
             is FollowedStreamsDataSource -> "followed"
             is StreamsDataSource -> {
-                if (!origin.tags.isNullOrEmpty()) {
+                if (origin.tags.isNotEmpty()) {
                     return -1
                 }
-                val languages = origin.gqlLanguages?.filter { it.isNotBlank() }?.sorted().orEmpty()
+                val languages = origin.languages.filter { it.isNotBlank() }.sorted()
                 val popularLanguages = context.prefs().getStringSet(C.TV_HOME_LANGUAGES, null)?.filter { it.isNotBlank() }?.sorted().orEmpty()
                 when {
                     origin.gqlSort == "RELEVANCE" && languages == popularLanguages -> "recommended"
@@ -61,16 +59,8 @@ object TvStreamSources {
 
     fun followed(context: Context): PagingSource<Int, Stream> {
         val app = context.applicationContext as XtraApp
-        val prefs = context.prefs()
         return FollowedStreamsDataSource(
-            userId = context.tokenPrefs().getString(C.USER_ID, null),
-            localChannelFollowsRepository = app.xtraModule.localChannelFollowsRepository,
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(context, true),
-            graphQLRepository = app.xtraModule.graphQLRepository,
-            helixHeaders = TwitchApiHelper.getHelixHeaders(context),
-            helixRepository = app.xtraModule.helixRepository,
-            enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-            networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+            followedLiveStreamsRepository = app.xtraModule.followedLiveStreamsRepository,
         )
     }
 
@@ -103,23 +93,17 @@ object TvStreamSources {
         }
     }
 
-    /** "Recommended for you" streams (Twitch RELEVANCE sort with account token and persistent X-Device-Id). */
+    /** "Recommended for you" streams on Kick. */
     fun recommended(context: Context, languages: List<String>? = null): PagingSource<Int, Stream> {
         val app = context.applicationContext as XtraApp
         val prefs = context.prefs()
         val list = languages ?: prefs.getStringSet(C.TV_HOME_LANGUAGES, null)?.filter { it.isNotBlank() }?.ifEmpty { null }
         return StreamsDataSource(
-            gqlQueryLanguages = list?.mapNotNull { language -> Language.entries.find { it.rawValue == language } },
-            gqlQuerySort = StreamSort.RELEVANCE,
-            gqlLanguages = list,
             gqlSort = "RELEVANCE",
-            tags = null,
-            gqlHeaders = TwitchApiHelper.getGQLRecommendationHeaders(context),
-            graphQLRepository = app.xtraModule.graphQLRepository,
-            helixHeaders = TwitchApiHelper.getHelixHeaders(context),
-            helixRepository = app.xtraModule.helixRepository,
-            enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-            networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+            tags = emptyArray(),
+            languages = list?.toTypedArray() ?: emptyArray(),
+            kickRepository = app.xtraModule.kickRepository,
+            apiPref = listOf(C.KICK),
         )
     }
 
@@ -129,17 +113,11 @@ object TvStreamSources {
         val prefs = context.prefs()
         val list = languages ?: prefs.getStringSet(C.TV_HOME_LANGUAGES, null)?.filter { it.isNotBlank() }?.ifEmpty { null }
         return StreamsDataSource(
-            gqlQueryLanguages = list?.mapNotNull { language -> Language.entries.find { it.rawValue == language } },
-            gqlQuerySort = StreamSort.VIEWER_COUNT,
-            gqlLanguages = list,
             gqlSort = "VIEWER_COUNT",
-            tags = null,
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(context),
-            graphQLRepository = app.xtraModule.graphQLRepository,
-            helixHeaders = TwitchApiHelper.getHelixHeaders(context),
-            helixRepository = app.xtraModule.helixRepository,
-            enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-            networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+            tags = emptyArray(),
+            languages = list?.toTypedArray() ?: emptyArray(),
+            kickRepository = app.xtraModule.kickRepository,
+            apiPref = listOf(C.KICK),
         )
     }
 
@@ -172,16 +150,11 @@ object TvStreamSources {
                 gameSlug = gameSlug,
                 gameName = gameName,
                 gqlQueryLanguages = languages?.mapNotNull { language -> Language.entries.find { it.rawValue == language } },
-                gqlQuerySort = StreamSort.VIEWER_COUNT,
                 gqlLanguages = languages,
                 gqlSort = "VIEWER_COUNT",
                 tags = null,
-                gqlHeaders = TwitchApiHelper.getGQLHeaders(context),
-                graphQLRepository = app.xtraModule.graphQLRepository,
-                helixHeaders = TwitchApiHelper.getHelixHeaders(context),
-                helixRepository = app.xtraModule.helixRepository,
-                enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                kickRepository = app.xtraModule.kickRepository,
+                apiPref = listOf(C.KICK),
             )
         }
     }
@@ -189,16 +162,38 @@ object TvStreamSources {
     /** Live streams matching [query]. */
     fun search(context: Context, query: String): PagingSource<Int, Stream> {
         val app = context.applicationContext as XtraApp
-        val prefs = context.prefs()
-        return com.github.andreyasadchy.xtra.repository.datasource.SearchStreamsDataSource(
-            query = query.trim(),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(context),
-            graphQLRepository = app.xtraModule.graphQLRepository,
-            helixHeaders = TwitchApiHelper.getHelixHeaders(context),
-            helixRepository = app.xtraModule.helixRepository,
-            enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-            networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+        return StringKeySource(
+            com.github.andreyasadchy.xtra.repository.datasource.SearchStreamsDataSource(
+                query = query.trim(),
+                kickRepository = app.xtraModule.kickRepository,
+                useLegacyKickSearch = true,
+            )
         )
+    }
+
+    /** Lets a source paged by a String key be used with the Int page keys of the TV lists (pages are loaded in order). */
+    private class StringKeySource(private val inner: PagingSource<String, Stream>) : PagingSource<Int, Stream>() {
+        private val keys = mutableMapOf<Int, String?>(1 to null)
+
+        override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Stream> {
+            val page = params.key ?: 1
+            val innerKey = keys[page]
+            val innerParams: LoadParams<String> = if (page == 1) {
+                LoadParams.Refresh(null, params.loadSize, false)
+            } else {
+                LoadParams.Append(innerKey ?: return LoadResult.Page(emptyList(), null, null), params.loadSize, false)
+            }
+            return when (val result = inner.load(innerParams)) {
+                is LoadResult.Page -> {
+                    val next = result.nextKey?.let { key -> (page + 1).also { keys[it] = key } }
+                    LoadResult.Page(result.data, null, next)
+                }
+                is LoadResult.Error -> LoadResult.Error(result.throwable)
+                is LoadResult.Invalid -> LoadResult.Invalid()
+            }
+        }
+
+        override fun getRefreshKey(state: androidx.paging.PagingState<Int, Stream>): Int? = null
     }
 
     /** A source made at its first load (it needs to read the database first), then used for the next pages. */
@@ -331,8 +326,8 @@ object TvStreamSources {
                 preloaded = coStreams,
             )
         }
-        val gqlLoggedIn = TwitchApiHelper.isLoggedIn(context)
-        val loggedIn = gqlLoggedIn || !TwitchApiHelper.getHelixHeaders(context)[C.HEADER_TOKEN].isNullOrBlank()
+        val gqlLoggedIn = AuthStateHelper.isKickLoggedIn(context)
+        val loggedIn = gqlLoggedIn
         val hasFollows = loggedIn || runCatching {
             (context.applicationContext as XtraApp).xtraModule.localChannelFollowsRepository.getAll().isNotEmpty()
         }.getOrDefault(false)

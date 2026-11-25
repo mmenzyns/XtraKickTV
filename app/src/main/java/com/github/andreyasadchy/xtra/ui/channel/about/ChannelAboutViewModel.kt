@@ -7,14 +7,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.ChannelPanel
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class ChannelAboutViewModel(
-    private val graphQLRepository: GraphQLRepository,
+    private val kickRepository: KickRepository,
 ) : ViewModel() {
 
     val integrity = MutableSharedFlow<String?>()
@@ -27,39 +26,39 @@ class ChannelAboutViewModel(
 
     private var isLoading = false
 
-    fun loadAbout(channelId: String?, channelLogin: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
-        if ((description.value == null || team.value == null || socialMedias.value == null || panels.value == null) && !isLoading) {
+    fun loadAbout(
+        channelId: String?,
+        channelLogin: String?,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
+        val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() } ?: return
+        if ((description.value == null || socialMedias.value == null || panels.value == null) && !isLoading) {
             isLoading = true
             viewModelScope.launch {
                 try {
-                    val response = graphQLRepository.loadQueryUserAbout(networkLibrary, gqlHeaders, channelId, channelLogin.takeIf { channelId.isNullOrBlank() })
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            isLoading = false
-                            return@launch
-                        }
+                    val channel = kickRepository.getChannel(slug, prefetchBadgeCatalog = false)
+                    description.value = channel.user?.bio.orEmpty()
+                    socialMedias.value = buildList {
+                        channel.user?.twitter?.takeIf { it.isNotBlank() }?.let { add("Twitter" to it) }
+                        channel.user?.youtube?.takeIf { it.isNotBlank() }?.let { add("YouTube" to it) }
+                        channel.user?.instagram?.takeIf { it.isNotBlank() }?.let { add("Instagram" to it) }
+                        channel.user?.discord?.takeIf { it.isNotBlank() }?.let { add("Discord" to it) }
+                        channel.user?.tiktok?.takeIf { it.isNotBlank() }?.let { add("TikTok" to it) }
+                        channel.user?.facebook?.takeIf { it.isNotBlank() }?.let { add("Facebook" to it) }
                     }
-                    response.data!!.user?.let { user ->
-                        description.value = user.description
-                        socialMedias.value = user.channel?.socialMedias?.map {
-                            it.title to it.url
-                        }
-                        team.value = user.primaryTeam?.name to user.primaryTeam?.displayName
-                        originalName.value = user.subscriptionProducts?.find { it?.tier == "1000" }?.name?.takeIf { it != channelLogin }
-                        panels.value = user.panels?.mapNotNull { item ->
-                            item?.onDefaultPanel?.let {
-                                ChannelPanel(
-                                    title = it.title,
-                                    imageUrl = it.imageURL,
-                                    linkUrl = it.linkURL,
-                                    description = it.description,
-                                )
-                            }
-                        }
+                    team.value = null to null
+                    val links = runCatching { kickRepository.getChannelLinks(slug) }.getOrDefault(emptyList())
+                    panels.value = links.map { link ->
+                        ChannelPanel(
+                            title = link.title,
+                            imageUrl = link.image?.url ?: link.thumbnail?.url,
+                            linkUrl = link.link,
+                            description = link.description,
+                        )
                     }
-                } catch (e: Exception) {
-
+                } catch (_: Exception) {
                 }
                 isLoading = false
             }
@@ -70,8 +69,7 @@ class ChannelAboutViewModel(
         val ChannelAboutViewModelFactory = viewModelFactory {
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
-                val xtraModule = application.xtraModule
-                ChannelAboutViewModel(xtraModule.graphQLRepository)
+                ChannelAboutViewModel(application.xtraModule.kickRepository)
             }
         }
     }

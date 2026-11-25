@@ -9,7 +9,6 @@ import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.Stream
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -52,7 +51,7 @@ object TvMultiStreamGroups {
                         channelId = s.optString("channelId").ifBlank { null },
                         channelLogin = login,
                         channelName = s.optString("name").ifBlank { login },
-                        channelImageURL = s.optString("image").ifBlank { null },
+                        profileImageUrl = s.optString("image").ifBlank { null },
                     )
                 }.distinctBy { it.channelLogin?.lowercase() }
                 val id = idOf(streams).takeIf { it.isNotEmpty() } ?: return@mapNotNull null
@@ -135,31 +134,14 @@ object TvMultiStreamGroups {
         if (logins.isEmpty()) return
         activity.lifecycleScope.launch {
             val liveMap: Map<String, Stream>? = try {
-                val repo = (activity.applicationContext as XtraApp).xtraModule.graphQLRepository
-                val response = repo.loadQueryUsersStream(
-                    activity.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(activity),
-                    logins = logins,
-                )
+                val repo = (activity.applicationContext as XtraApp).xtraModule.kickRepository
                 val map = mutableMapOf<String, Stream>()
-                response.data?.users?.forEach { user ->
-                    val login = user?.login ?: return@forEach
-                    val st = user.stream ?: return@forEach
-                    map[login.lowercase()] = Stream(
-                        id = st.id,
-                        channelId = user.id,
-                        channelLogin = login,
-                        channelName = user.displayName ?: login,
-                        channelImageURL = user.profileImageURL?.toString(),
-                        gameId = st.game?.id,
-                        gameSlug = st.game?.slug,
-                        gameName = st.game?.displayName,
-                        title = st.broadcaster?.broadcastSettings?.title,
-                        thumbnailURL = st.previewImageURL?.toString(),
-                        createdAt = st.createdAt?.toString(),
-                        viewerCount = st.viewersCount,
-                        tags = st.freeformTags?.mapNotNull { it?.name },
-                    )
+                logins.forEach { login ->
+                    runCatching { repo.getChannel(login, prefetchBadgeCatalog = false) }.getOrNull()?.let { ch ->
+                        if (ch.livestream != null) {
+                            map[login.lowercase()] = repo.toStream(ch)
+                        }
+                    }
                 }
                 map
             } catch (_: Exception) {

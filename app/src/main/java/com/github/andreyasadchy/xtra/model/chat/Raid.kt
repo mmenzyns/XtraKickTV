@@ -1,6 +1,6 @@
 package com.github.andreyasadchy.xtra.model.chat
 
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 
 class Raid(
     val raidId: String? = null,
@@ -8,10 +8,15 @@ class Raid(
     val targetLogin: String? = null,
     val targetName: String? = null,
     val targetImageURL: String? = null,
+    val targetProfileImage: String? = targetImageURL,
     val viewerCount: Int? = null,
-    val openStream: Boolean,
+    val countdownSeconds: Int? = null,
+    val openStream: Boolean = true,
 ) {
+    val targetLogo: String?
+        get() = KickApiHelper.getTemplateUrl(targetProfileImage ?: targetImageURL, "profileimage")
+            ?: KickApiHelper.getDefaultProfilePicture(targetId, targetLogin ?: targetName)
 
     val targetImage: String?
-        get() = TwitchApiHelper.getProfileImage(targetImageURL)
+        get() = targetLogo
 }

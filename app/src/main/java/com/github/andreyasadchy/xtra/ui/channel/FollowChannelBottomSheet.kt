@@ -1,0 +1,204 @@
+package com.github.andreyasadchy.xtra.ui.channel
+
+import android.app.Dialog
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Bundle
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.core.content.edit
+import androidx.core.view.isVisible
+import androidx.fragment.app.setFragmentResult
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import com.github.andreyasadchy.xtra.R
+import com.github.andreyasadchy.xtra.databinding.DialogFollowChannelSheetBinding
+import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
+import com.github.andreyasadchy.xtra.util.prefs
+import kotlin.math.roundToInt
+
+class FollowChannelBottomSheet : BottomSheetDialogFragment() {
+
+    interface Callback {
+        fun onFollowModeSelected(kickFollow: Boolean)
+    }
+
+    companion object {
+        const val REQUEST_KEY = "follow_channel_choice"
+        const val RESULT_KICK_FOLLOW = "result_kick_follow"
+        private const val ARG_CHANNEL_NAME = "arg_channel_name"
+        private const val ARG_IS_OWN_CHANNEL = "arg_is_own_channel"
+        private const val KEY_SELECTED_KICK_FOLLOW = "selected_kick_follow"
+
+        fun newInstance(channelName: String? = null, isOwnChannel: Boolean = false): FollowChannelBottomSheet {
+            return FollowChannelBottomSheet().apply {
+                arguments = Bundle().apply {
+                    putString(ARG_CHANNEL_NAME, channelName ?: "")
+                    putBoolean(ARG_IS_OWN_CHANNEL, isOwnChannel)
+                }
+            }
+        }
+    }
+
+    private var _binding: DialogFollowChannelSheetBinding? = null
+    private val binding get() = _binding!!
+    private var callback: Callback? = null
+    private var selectedKickFollow: Boolean = true
+    private var isLandscapeDialog: Boolean = false
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        callback = (parentFragment as? Callback) ?: (context as? Callback)
+    }
+
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (isLandscape) {
+            isLandscapeDialog = true
+            _binding = DialogFollowChannelSheetBinding.inflate(layoutInflater)
+            setupViews(savedInstanceState, isLandscape = true)
+            val dialog = requireContext().getAlertDialogBuilder()
+                .setView(binding.root)
+                .create()
+            dialog.setOnShowListener {
+                val metrics = resources.displayMetrics
+                val maxPx = (400 * metrics.density).roundToInt()
+                val targetWidth = maxPx.coerceAtMost((metrics.widthPixels * 0.85f).roundToInt())
+                dialog.window?.setLayout(targetWidth, WindowManager.LayoutParams.WRAP_CONTENT)
+                dialog.window?.setGravity(Gravity.CENTER)
+            }
+            return dialog
+        }
+        isLandscapeDialog = false
+        return super.onCreateDialog(savedInstanceState)
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View? {
+        if (isLandscapeDialog) {
+            return null
+        }
+        _binding = DialogFollowChannelSheetBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (!isLandscapeDialog) {
+            setupViews(savedInstanceState, isLandscape = false)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!isLandscapeDialog) {
+            val sheet = dialog?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) ?: return
+            val behavior = BottomSheetBehavior.from(sheet)
+            behavior.skipCollapsed = true
+            behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+    }
+
+    private fun setupViews(savedInstanceState: Bundle?, isLandscape: Boolean) {
+        binding.dragHandle.isVisible = !isLandscape
+
+        val channelName = arguments?.getString(ARG_CHANNEL_NAME).orEmpty()
+        val isOwnChannel = arguments?.getBoolean(ARG_IS_OWN_CHANNEL, false) ?: false
+        val prefs = requireContext().prefs()
+        val defaultSetting = prefs.getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0
+        val isRemembered = prefs.getBoolean(C.FOLLOW_MODE_REMEMBERED, false)
+
+        binding.followSheetTitle.text = if (channelName.isNotBlank()) {
+            getString(R.string.follow_channel_title, channelName)
+        } else {
+            getString(R.string.follow)
+        }
+
+        if (defaultSetting == 0) {
+            binding.kickFollowTitle.text = getString(R.string.follow_default_option, getString(R.string.follow_on_kick))
+            binding.localFollowTitle.text = getString(R.string.follow_local_only)
+        } else {
+            binding.kickFollowTitle.text = getString(R.string.follow_on_kick)
+            binding.localFollowTitle.text = getString(R.string.follow_default_option, getString(R.string.follow_local_only))
+        }
+
+        selectedKickFollow = if (isOwnChannel) {
+            false
+        } else {
+            savedInstanceState?.getBoolean(KEY_SELECTED_KICK_FOLLOW) ?: (defaultSetting == 0)
+        }
+        updateRadioSelection(selectedKickFollow)
+        binding.rememberChoiceCheckbox.isChecked = isRemembered
+
+        if (isOwnChannel) {
+            binding.optionKickFollow.isEnabled = false
+            binding.optionKickFollow.alpha = 0.4f
+            binding.radioKickFollow.isEnabled = false
+            binding.kickFollowDesc.setText(R.string.follow_on_kick_own_account_unsupported)
+            binding.rememberChoiceCheckbox.visibility = View.GONE
+        } else {
+            binding.optionKickFollow.setOnClickListener {
+                selectedKickFollow = true
+                updateRadioSelection(true)
+            }
+            binding.radioKickFollow.setOnClickListener {
+                selectedKickFollow = true
+                updateRadioSelection(true)
+            }
+        }
+
+        binding.optionLocalFollow.setOnClickListener {
+            selectedKickFollow = false
+            updateRadioSelection(false)
+        }
+        binding.radioLocalFollow.setOnClickListener {
+            selectedKickFollow = false
+            updateRadioSelection(false)
+        }
+
+        binding.btnFollow.setOnClickListener {
+            confirmSelection()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_SELECTED_KICK_FOLLOW, selectedKickFollow)
+    }
+
+    private fun updateRadioSelection(kickFollow: Boolean) {
+        binding.radioKickFollow.isChecked = kickFollow
+        binding.radioLocalFollow.isChecked = !kickFollow
+    }
+
+    private fun confirmSelection() {
+        val remember = binding.rememberChoiceCheckbox.isChecked
+        val isOwnChannel = arguments?.getBoolean(ARG_IS_OWN_CHANNEL, false) ?: false
+        if (!isOwnChannel) {
+            requireContext().prefs().edit {
+                putBoolean(C.FOLLOW_MODE_REMEMBERED, remember)
+                if (remember) {
+                    putString(C.UI_FOLLOW_BUTTON, if (selectedKickFollow) "0" else "1")
+                }
+            }
+        }
+        setFragmentResult(
+            REQUEST_KEY,
+            Bundle().apply { putBoolean(RESULT_KICK_FOLLOW, selectedKickFollow) },
+        )
+        callback?.onFollowModeSelected(selectedKickFollow)
+        dismiss()
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+}

@@ -6,11 +6,27 @@ import android.net.http.UploadDataSink
 import android.net.http.UrlRequest
 import android.net.http.UrlResponseInfo
 import android.os.Build
+import android.os.ext.SdkExtensions
+import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresExtension
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.internal.closeQuietly
@@ -18,17 +34,24 @@ import okio.Buffer
 import okio.BufferedSource
 import okio.ForwardingSource
 import okio.buffer
+import org.chromium.net.CronetEngine
 import org.chromium.net.CronetException
+import org.chromium.net.UrlRequest as CronetUrlRequest
+import org.chromium.net.UrlResponseInfo as CronetUrlResponseInfo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.Channels
 import java.nio.channels.WritableByteChannel
 import java.util.PriorityQueue
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -343,4 +366,153 @@ object NetworkUtils {
                 },
             )
         }
+
+    suspend fun <T> Call.useCancellable(cancelCallOnCancellation: Boolean = true, block: suspend (Response) -> T): T = coroutineScope {
+        val call = this@useCancellable
+        val cancellationWatcher = if (cancelCallOnCancellation) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    call.cancel()
+                }
+            }
+        } else null
+        try {
+            withContext(Dispatchers.IO) { call.execute().use { block(it) } }
+        } catch (error: Exception) {
+            ensureActive()
+            throw error
+        } finally {
+            cancellationWatcher?.cancel()
+        }
+    }
+
+    fun resolveHttpEngine(networkLibrary: String?, httpEngine: Lazy<android.net.http.HttpEngine?>?): Any? {
+        if (networkLibrary != C.HTTP_ENGINE || !HttpEngineAvailability.isAvailable) return null
+        return runCatching { httpEngine?.value }.getOrNull()
+    }
+
+    fun resolveCronetEngine(networkLibrary: String?, cronetEngine: Lazy<CronetEngine?>?): CronetEngine? {
+        if (networkLibrary != C.CRONET) return null
+        return runCatching { cronetEngine?.value }.getOrNull()
+    }
+
+    internal suspend fun <T> awaitDownloadRequest(
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        start: (Continuation<T>, () -> Unit) -> (() -> Unit),
+    ): T = coroutineScope {
+        val deferred = CompletableDeferred<T>()
+        val deadline = AtomicLong(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs))
+        val callback = object : Continuation<T> {
+            override val context = EmptyCoroutineContext
+            override fun resumeWith(result: Result<T>) {
+                result.fold(deferred::complete, deferred::completeExceptionally)
+            }
+        }
+        ensureActive()
+        val cancel = start(callback) {
+            deadline.set(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs))
+        }
+        val timeout = launch {
+            while (isActive && !deferred.isCompleted) {
+                val remaining = TimeUnit.NANOSECONDS.toMillis(deadline.get() - System.nanoTime())
+                if (remaining <= 0L) {
+                    cancel()
+                    break
+                }
+                delay(remaining.coerceAtLeast(1L))
+            }
+        }
+        try {
+            deferred.await()
+        } finally {
+            timeout.cancel()
+            withContext(NonCancellable) {
+                if (!deferred.isCompleted) {
+                    delay(2_000L)
+                    if (!deferred.isCompleted) cancel()
+                    deferred.join()
+                }
+            }
+        }
+    }
+
+    class ByteArrayCronetUrlCallback(
+        private val continuation: Continuation<Pair<CronetUrlResponseInfo, ByteArray>>,
+        private val progressListener: ProgressListener? = null,
+        private val output: OutputStream? = null,
+        private val onContentLength: ((Long) -> Unit)? = null,
+    ) : CronetUrlRequest.Callback() {
+        private lateinit var mResponseBodyStream: ByteArrayOutputStream
+        private lateinit var mResponseBodyChannel: WritableByteChannel
+        private var bytesRead = 0
+
+        override fun onRedirectReceived(request: CronetUrlRequest, info: CronetUrlResponseInfo, newLocationUrl: String) {
+            request.followRedirect()
+        }
+
+        override fun onResponseStarted(request: CronetUrlRequest, info: CronetUrlResponseInfo) {
+            onContentLength?.invoke(info.allHeaders.entries.firstOrNull { it.key.equals("Content-Length", true) }
+                ?.value?.firstOrNull()?.toLongOrNull() ?: -1L)
+            mResponseBodyStream = ByteArrayOutputStream()
+            mResponseBodyChannel = Channels.newChannel(output ?: mResponseBodyStream)
+            request.read(ByteBuffer.allocateDirect(BYTE_BUFFER_CAPACITY))
+        }
+
+        override fun onReadCompleted(request: CronetUrlRequest, info: CronetUrlResponseInfo, byteBuffer: ByteBuffer) {
+            byteBuffer.flip()
+            val count = byteBuffer.remaining()
+            try {
+                mResponseBodyChannel.write(byteBuffer)
+            } catch (_: IOException) {
+                request.cancel()
+                return
+            }
+            bytesRead += count
+            byteBuffer.clear()
+            progressListener?.update(bytesRead)
+            request.read(byteBuffer)
+        }
+
+        override fun onSucceeded(request: CronetUrlRequest, info: CronetUrlResponseInfo) {
+            continuation.resume(Pair(info, mResponseBodyStream.toByteArray()))
+        }
+
+        override fun onFailed(request: CronetUrlRequest, info: CronetUrlResponseInfo?, error: CronetException) {
+            continuation.resumeWithException(error)
+        }
+
+        override fun onCanceled(request: CronetUrlRequest, info: CronetUrlResponseInfo?) {
+            continuation.resumeWithException(IOException("The request was canceled!"))
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    @RequiresExtension(extension = Build.VERSION_CODES.S, version = 7)
+    suspend fun downloadHttpEngine(
+        engine: android.net.http.HttpEngine, url: String, executor: ExecutorService,
+        range: String? = null, output: OutputStream? = null,
+        onContentLength: ((Long) -> Unit)? = null,
+    ): Pair<UrlResponseInfo, ByteArray> = awaitDownloadRequest { continuation, touch ->
+        val request = engine.newUrlRequestBuilder(url, executor,
+            HttpEngineUtils.byteArrayUrlCallback(continuation, ProgressListener { touch() }, output, onContentLength))
+            .apply { if (range != null) addHeader("Range", range) }.build()
+        val cancel: () -> Unit = { request.cancel() }
+        request.start()
+        cancel
+    }
+
+    suspend fun downloadCronet(
+        engine: CronetEngine, url: String, executor: ExecutorService,
+        range: String? = null, output: OutputStream? = null,
+        onContentLength: ((Long) -> Unit)? = null,
+    ): Pair<CronetUrlResponseInfo, ByteArray> = awaitDownloadRequest { continuation, touch ->
+        val request = engine.newUrlRequestBuilder(url,
+            ByteArrayCronetUrlCallback(continuation, ProgressListener { touch() }, output, onContentLength), executor)
+            .apply { if (range != null) addHeader("Range", range) }.build()
+        val cancel: () -> Unit = { request.cancel() }
+        request.start()
+        cancel
+    }
 }

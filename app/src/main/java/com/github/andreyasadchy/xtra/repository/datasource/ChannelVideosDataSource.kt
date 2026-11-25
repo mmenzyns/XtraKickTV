@@ -2,185 +2,101 @@ package com.github.andreyasadchy.xtra.repository.datasource
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
-import com.github.andreyasadchy.xtra.graphql.type.BroadcastType
-import com.github.andreyasadchy.xtra.graphql.type.VideoSort
 import com.github.andreyasadchy.xtra.model.ui.Video
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
-import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
 
 class ChannelVideosDataSource(
     private val channelId: String?,
     private val channelLogin: String?,
-    private val gqlQueryType: BroadcastType?,
-    private val gqlQuerySort: VideoSort?,
-    private val gqlType: String?,
-    private val gqlSort: String?,
-    private val helixPeriod: String,
-    private val helixBroadcastTypes: String,
-    private val helixSort: String,
-    private val gqlHeaders: Map<String, String>,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixHeaders: Map<String, String>,
-    private val helixRepository: HelixRepository,
-    private val enableIntegrity: Boolean,
-    private val networkLibrary: String?,
-) : PagingSource<Int, Video>() {
-    private var api: String? = null
-    private var offset: String? = null
+    private val clipPeriod: String,
+    private val clipBroadcastTypes: String,
+    private val clipSort: String,
+    private val kickRepository: KickRepository,
+) : PagingSource<String, Video>() {
 
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Video> {
-        return if (!offset.isNullOrBlank()) {
-            try {
-                loadFromApi(params)
-            } catch (e: Exception) {
-                LoadResult.Error(e)
-            }
-        } else {
-            try {
-                api = C.GQL
-                loadFromApi(params)
-            } catch (e: Exception) {
-                try {
-                    api = C.GQL_PERSISTED_QUERY
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    try {
-                        api = C.HELIX
-                        loadFromApi(params)
-                    } catch (e: Exception) {
-                        LoadResult.Error(e)
-                    }
+    override suspend fun load(params: LoadParams<String>): LoadResult<String, Video> {
+        return if (channelLogin.isNullOrBlank()) {
+            LoadResult.Page(
+                data = emptyList(),
+                prevKey = null,
+                nextKey = null
+            )
+        } else try {
+            kickLoad(params)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            LoadResult.Error(error)
+        }
+    }
+
+    private suspend fun kickLoad(params: LoadParams<String>): LoadResult<String, Video> {
+        val login = channelLogin?.takeIf { it.isNotBlank() } ?: throw Exception()
+        val now = System.currentTimeMillis()
+        val periodStart = when (clipPeriod) {
+            "day" -> now - 24L * 60L * 60L * 1000L
+            "week" -> now - 7L * 24L * 60L * 60L * 1000L
+            "month" -> now - 30L * 24L * 60L * 60L * 1000L
+            else -> null
+        }
+        val desiredCount = params.loadSize
+        val aggregated = mutableListOf<Video>()
+        val seenIds = mutableSetOf<String>()
+        var nextCursor = params.key
+        val visitedCursors = mutableSetOf<String?>()
+        var pagesFetched = 0
+        do {
+            visitedCursors.add(nextCursor)
+            val page = kickRepository.getChannelVideosPage(
+                channelSlug = login,
+                channelId = channelId,
+                limit = maxOf(desiredCount, 30),
+                cursor = nextCursor,
+            ) ?: throw IOException("Channel video request failed")
+            page.videos.forEach { video ->
+                val id = video.id ?: return@forEach
+                if (seenIds.add(id)) {
+                    aggregated += video
                 }
             }
-        }
-    }
-
-    private suspend fun loadFromApi(params: LoadParams<Int>): LoadResult<Int, Video> {
-        return when (api) {
-            C.GQL -> if (helixPeriod == "all") gqlQueryLoad(params) else throw Exception()
-            C.GQL_PERSISTED_QUERY -> if (helixPeriod == "all") gqlLoad(params) else throw Exception()
-            C.HELIX -> if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) helixLoad(params) else throw Exception()
-            else -> throw Exception()
-        }
-    }
-
-    private suspend fun gqlQueryLoad(params: LoadParams<Int>): LoadResult<Int, Video> {
-        val response = graphQLRepository.loadQueryUserVideos(networkLibrary, gqlHeaders, channelId, channelLogin.takeIf { channelId.isNullOrBlank() }, gqlQuerySort, gqlQueryType?.let { listOf(it) }, params.loadSize, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.user!!
-        val items = data.videos!!.edges!!
-        val list = items.mapNotNull { item ->
-            item?.node?.let {
-                Video(
-                    id = it.id,
-                    channelId = channelId,
-                    channelLogin = data.login,
-                    channelName = data.displayName,
-                    channelImageURL = data.profileImageURL,
-                    gameId = it.game?.id,
-                    gameSlug = it.game?.slug,
-                    gameName = it.game?.displayName,
-                    title = it.title,
-                    thumbnailURL = it.previewThumbnailURL,
-                    createdAt = it.createdAt?.toString(),
-                    viewCount = it.viewCount,
-                    durationSeconds = it.lengthSeconds,
-                    type = it.broadcastType?.toString(),
-                    animatedPreviewURL = it.animatedPreviewURL,
-                )
+            nextCursor = page.nextCursor?.takeIf { it.isNotBlank() && it !in visitedCursors }
+            pagesFetched++
+        } while (aggregated.size < desiredCount && !nextCursor.isNullOrBlank() && pagesFetched < 5)
+        val filtered = aggregated
+            .asSequence()
+            .filter { video ->
+                when (clipBroadcastTypes) {
+                    "all" -> true
+                    "archive" -> video.type.equals("ARCHIVE", true) || video.type.isNullOrBlank()
+                    "highlight" -> video.type.equals("HIGHLIGHT", true)
+                    "upload" -> video.type.equals("UPLOAD", true)
+                    else -> true
+                }
             }
-        }
-        offset = items.lastOrNull()?.cursor?.toString()
-        val nextPage = data.videos.pageInfo?.hasNextPage != false
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    private suspend fun gqlLoad(params: LoadParams<Int>): LoadResult<Int, Video> {
-        val response = graphQLRepository.loadChannelVideos(networkLibrary, gqlHeaders, channelLogin, gqlType, gqlSort, params.loadSize, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.user
-        val items = data.videos!!.edges
-        val list = items.map { item ->
-            item.node.let {
-                Video(
-                    id = it.id,
-                    channelId = it.owner?.id,
-                    channelLogin = it.owner?.login,
-                    channelName = it.owner?.displayName,
-                    channelImageURL = it.owner?.profileImageURL,
-                    gameId = it.game?.id,
-                    gameSlug = it.game?.slug,
-                    gameName = it.game?.displayName,
-                    title = it.title,
-                    thumbnailURL = it.previewThumbnailURL,
-                    createdAt = it.publishedAt,
-                    viewCount = it.viewCount,
-                    durationSeconds = it.lengthSeconds,
-                    animatedPreviewURL = it.animatedPreviewURL,
-                )
+            .filter { video ->
+                val start = periodStart ?: return@filter true
+                val ts = video.uploadDate?.let { KickApiHelper.parseIso8601DateUTC(it) } ?: return@filter false
+                ts >= start
             }
-        }
-        offset = items.lastOrNull()?.cursor
-        val nextPage = data.videos.pageInfo?.hasNextPage != false
+            .let { sequence ->
+                when (clipSort) {
+                    "views" -> sequence.sortedWith(
+                        compareByDescending<Video> { it.viewCount ?: -1 }
+                            .thenByDescending { it.uploadDate?.let(KickApiHelper::parseIso8601DateUTC) ?: Long.MIN_VALUE }
+                    )
+                    else -> sequence.sortedByDescending { it.uploadDate?.let(KickApiHelper::parseIso8601DateUTC) ?: Long.MIN_VALUE }
+                }
+            }
+            .toList()
         return LoadResult.Page(
-            data = list,
+            data = filtered,
             prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
+            nextKey = nextCursor.takeIf { aggregated.isNotEmpty() }
         )
     }
 
-    private suspend fun helixLoad(params: LoadParams<Int>): LoadResult<Int, Video> {
-        val response = helixRepository.getVideos(
-            networkLibrary = networkLibrary,
-            headers = helixHeaders,
-            channelId = channelId,
-            period = helixPeriod,
-            broadcastType = helixBroadcastTypes,
-            sort = helixSort,
-            limit = params.loadSize,
-            offset = offset,
-        )
-        val list = response.data.map {
-            Video(
-                id = it.id,
-                channelId = channelId,
-                channelLogin = it.channelLogin,
-                channelName = it.channelName,
-                title = it.title,
-                thumbnailURL = it.thumbnailURL,
-                createdAt = it.createdAt,
-                viewCount = it.viewCount,
-                durationSeconds = it.duration?.let { duration -> TwitchApiHelper.getDuration(duration) },
-            )
-        }
-        offset = response.pagination?.cursor
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank()) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    override fun getRefreshKey(state: PagingState<Int, Video>): Int? {
-        return state.anchorPosition?.let { anchorPosition ->
-            val anchorPage = state.closestPageToPosition(anchorPosition)
-            anchorPage?.prevKey?.plus(1) ?: anchorPage?.nextKey?.minus(1)
-        }
-    }
+    override fun getRefreshKey(state: PagingState<String, Video>): String? = null
 }

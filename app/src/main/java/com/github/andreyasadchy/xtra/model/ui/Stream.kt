@@ -1,28 +1,55 @@
 package com.github.andreyasadchy.xtra.model.ui
 
 import android.os.Parcelable
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import kotlinx.parcelize.Parcelize
 
 @Parcelize
 class Stream(
     var id: String? = null,
+    val source: String? = C.KICK,
     val channelId: String? = null,
     val channelLogin: String? = null,
     val channelName: String? = null,
-    var channelImageURL: String? = null,
+    val playbackUrl: String? = null,
     var gameId: String? = null,
     var gameSlug: String? = null,
     var gameName: String? = null,
     var title: String? = null,
-    val thumbnailURL: String? = null,
-    var createdAt: String? = null,
     var viewerCount: Int? = null,
-    val tags: List<String>? = null,
+    var startedAt: String? = null,
+    val thumbnailUrl: String? = null,
+    var profileImageUrl: String? = null,
+    var tags: List<String>? = null,
+    val user: User? = null,
+    var eventTitle: String? = null,
 ) : Parcelable {
 
+    // Compatibility aliases for XtraATV TV UI
+    var channelImageURL: String?
+        get() = profileImageUrl
+        set(value) { profileImageUrl = value }
+
+    val thumbnailURL: String?
+        get() = thumbnailUrl
+
+    var createdAt: String?
+        get() = startedAt
+        set(value) { startedAt = value }
+
     val channelImage: String?
-        get() = TwitchApiHelper.getProfileImage(channelImageURL)
+        get() = channelLogo
+
     val thumbnail: String?
-        get() = TwitchApiHelper.getStreamThumbnail(thumbnailURL)
+        get() {
+            val raw = thumbnailUrl?.takeIf { it.isNotBlank() } ?: return null
+            return KickApiHelper.getTemplateUrl(raw, "video")
+                ?.takeUnless { it.contains("://stream.kick.com/", ignoreCase = true) }
+                ?.takeUnless { it.startsWith("https://files.kick.com/images/default-thumbnail", ignoreCase = true) }
+        }
+
+    val channelLogo: String?
+        get() = KickApiHelper.getTemplateUrl(profileImageUrl, "profileimage")
+            ?: KickApiHelper.getDefaultProfilePicture(channelId, channelLogin ?: channelName)
 }

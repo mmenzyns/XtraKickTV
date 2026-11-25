@@ -11,12 +11,10 @@ import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.RecentSearch
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.RecentSearchesRepository
 import com.github.andreyasadchy.xtra.repository.datasource.SearchStreamsDataSource
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,8 +25,7 @@ import kotlinx.coroutines.launch
 class StreamSearchViewModel(
     applicationContext: Context,
     private val recentSearchesRepository: RecentSearchesRepository,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -46,12 +43,8 @@ class StreamSearchViewModel(
         ) {
             SearchStreamsDataSource(
                 query = query,
-                helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext),
-                helixRepository = helixRepository,
-                gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext),
-                graphQLRepository = graphQLRepository,
-                enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-                networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                kickRepository = kickRepository,
+                useLegacyKickSearch = true,
             )
         }.flow
     }.cachedIn(viewModelScope)
@@ -75,7 +68,6 @@ class StreamSearchViewModel(
 
     fun deleteRecentSearch(item: RecentSearch) {
         viewModelScope.launch {
-            // in every tab of the search at once
             recentSearchesRepository.deleteQuery(item.query)
         }
     }
@@ -85,7 +77,7 @@ class StreamSearchViewModel(
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                StreamSearchViewModel(application.applicationContext, xtraModule.recentSearchesRepository, xtraModule.graphQLRepository, xtraModule.helixRepository)
+                StreamSearchViewModel(application.applicationContext, xtraModule.recentSearchesRepository, xtraModule.kickRepository)
             }
         }
     }

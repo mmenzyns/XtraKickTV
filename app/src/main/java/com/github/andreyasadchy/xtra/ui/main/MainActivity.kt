@@ -102,7 +102,7 @@ import com.github.andreyasadchy.xtra.ui.team.TeamFragmentDirections
 import com.github.andreyasadchy.xtra.ui.top.TopStreamsFragmentDirections
 import com.github.andreyasadchy.xtra.ui.view.TvUi
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.UpdateInstallHelper
 import com.github.andreyasadchy.xtra.util.applyTheme
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
@@ -503,19 +503,13 @@ class MainActivity : AppCompatActivity() {
                                 initialized = true
                             }
                             if (isNetworkAvailable) {
-                                if (!TwitchApiHelper.checkedValidation && prefs.getBoolean(C.VALIDATE_TOKENS, true)) {
+                                if (!KickApiHelper.checkedValidation && prefs.getBoolean(C.VALIDATE_TOKENS, true)) {
                                     viewModel.validate(
-                                        prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                        TwitchApiHelper.getGQLHeaders(this@MainActivity, true),
-                                        prefs.getString(C.GQL_CLIENT_ID_WEB, "kimne78kx3ncx6brgo4mv6wki5h1ko"),
-                                        tokenPrefs().getString(C.GQL_TOKEN_WEB, null)?.takeIf { it.isNotBlank() }?.let { TwitchApiHelper.addTokenPrefixGQL(it) },
-                                        TwitchApiHelper.getHelixHeaders(this@MainActivity),
-                                        this@MainActivity.tokenPrefs().getString(C.USER_ID, null),
-                                        this@MainActivity.tokenPrefs().getString(C.USERNAME, null),
-                                        this@MainActivity
+                                        networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                                        activity = this@MainActivity,
                                     )
                                 }
-                                if (!TwitchApiHelper.checkedUpdates &&
+                                if (!KickApiHelper.checkedUpdates &&
                                     prefs.getBoolean(C.UPDATE_CHECK_ENABLED, true) &&
                                     (prefs.getString(C.UPDATE_CHECK_FREQUENCY, "1")?.toIntOrNull() ?: 1) * 86400000 + tokenPrefs().getLong(C.UPDATE_LAST_CHECKED, 0) < System.currentTimeMillis()
                                 ) {
@@ -868,9 +862,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        if (prefs.getBoolean(C.ENABLE_INTEGRITY, false) && TwitchApiHelper.isIntegrityTokenExpired(this)) {
-            getNewIntegrityToken(null, supportFragmentManager)
-        }
+        // Integrity tokens are Twitch-only; no startup integrity prompt needed on Kick.
         if (prefs.getBoolean(C.LIVE_NOTIFICATIONS_ENABLED, false)) {
             WorkManager.getInstance(this).enqueueUniquePeriodicWork(
                 "live_notifications",
@@ -1011,17 +1003,11 @@ class MainActivity : AppCompatActivity() {
             "multistream" -> lifecycleScope.launch {
                 val streams = try {
                     (com.github.andreyasadchy.xtra.repository.datasource.StreamsDataSource(
-                        gqlQueryLanguages = null,
-                        gqlQuerySort = com.github.andreyasadchy.xtra.graphql.type.StreamSort.VIEWER_COUNT,
-                        gqlLanguages = null,
                         gqlSort = "VIEWER_COUNT",
-                        tags = null,
-                        gqlHeaders = TwitchApiHelper.getGQLHeaders(this@MainActivity),
-                        graphQLRepository = (application as XtraApp).xtraModule.graphQLRepository,
-                        helixHeaders = TwitchApiHelper.getHelixHeaders(this@MainActivity),
-                        helixRepository = (application as XtraApp).xtraModule.helixRepository,
-                        enableIntegrity = false,
-                        networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                        tags = emptyArray(),
+                        languages = emptyArray(),
+                        kickRepository = (application as XtraApp).xtraModule.kickRepository,
+                        apiPref = listOf(C.KICK),
                     ).load(androidx.paging.PagingSource.LoadParams.Refresh(null, 10, false)) as? androidx.paging.PagingSource.LoadResult.Page)?.data
                 } catch (e: Exception) {
                     null
@@ -1101,13 +1087,13 @@ class MainActivity : AppCompatActivity() {
                 channelId = live.channelId ?: cached.channelId,
                 channelLogin = live.channelLogin ?: cached.channelLogin,
                 channelName = live.channelName ?: cached.channelName,
-                channelImageURL = cached.channelImageURL,
+                profileImageUrl = cached.channelImageURL,
                 gameId = live.gameId ?: cached.gameId,
                 gameSlug = live.gameSlug ?: cached.gameSlug,
                 gameName = live.gameName ?: cached.gameName,
                 title = live.title ?: cached.title,
-                thumbnailURL = cached.thumbnailURL,
-                createdAt = live.createdAt ?: cached.createdAt,
+                thumbnailUrl = cached.thumbnailURL,
+                startedAt = live.createdAt ?: cached.createdAt,
                 viewerCount = live.viewerCount ?: cached.viewerCount,
                 tags = cached.tags,
             )
@@ -2110,14 +2096,6 @@ class MainActivity : AppCompatActivity() {
 
     /** TV side menu: a tab of the followed channels (videos, channels, categories), switched in place when already open. */
     private fun openFollowedTab(key: String, entry: Int, fromAutoHover: Boolean = tvMenuAutoHovering) {
-        val loggedInWithCode = !TwitchApiHelper.getGQLHeaders(this, true)[C.HEADER_TOKEN].isNullOrBlank()
-        if (key == "2" && !loggedInWithCode) {
-            if (!fromAutoHover) {
-                // the videos of the followed channels need the login with the code (the token of the app)
-                com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(this, R.string.tv_followed_videos_need_code, Toast.LENGTH_LONG).show()
-            }
-            return
-        }
         tvMenuExtraSelected = entry
         tvMenuState.selected = entry
         val current = currentVisibleNavFragment()
@@ -2578,8 +2556,7 @@ class MainActivity : AppCompatActivity() {
             }
             return
         }
-        val isLoggedIn = !TwitchApiHelper.getGQLHeaders(this, true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                !TwitchApiHelper.getHelixHeaders(this)[C.HEADER_TOKEN].isNullOrBlank()
+        val isLoggedIn = KickApiHelper.isLoggedIn(this)
         if (isLoggedIn) {
             getAlertDialogBuilder().apply {
                 setTitle(getString(R.string.logout_title))
@@ -2734,121 +2711,35 @@ class MainActivity : AppCompatActivity() {
             Intent.ACTION_VIEW -> {
                 val url = intent.data?.toString()
                 if (url != null) {
+                    val uri = intent.data
+                    val pathSegments = uri?.pathSegments.orEmpty()
                     when {
-                        url.contains("twitch.tv/videos/") -> {
-                            val id = url.substringAfter("twitch.tv/videos/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
-                            val offset = url.substringAfter("?t=", "").takeIf { it.isNotBlank() }?.let { TwitchApiHelper.getDuration(it).toLong() * 1000 }
-                            if (!id.isNullOrBlank()) {
-                                viewModel.loadVideo(
-                                    id,
-                                    offset,
-                                    prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    TwitchApiHelper.getGQLHeaders(this),
-                                    TwitchApiHelper.getHelixHeaders(this),
-                                    prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                                )
-                            }
+                        url.contains("kick.com/") && pathSegments.getOrNull(0) == "videos" && pathSegments.size >= 2 -> {
+                            val id = pathSegments[1]
+                            val offset = uri?.getQueryParameter("t")?.let { KickApiHelper.getDuration(it)?.times(1000L) }
+                            viewModel.loadVideo(id, offset)
                         }
-                        url.contains("/clip/") -> {
-                            val id = url.substringAfter("/clip/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
-                            if (!id.isNullOrBlank()) {
-                                viewModel.loadClip(
-                                    id,
-                                    prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    TwitchApiHelper.getGQLHeaders(this),
-                                    TwitchApiHelper.getHelixHeaders(this),
-                                    prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                                )
-                            }
+                        url.contains("kick.com/") && (pathSegments.getOrNull(0) == "video" || pathSegments.contains("videos")) -> {
+                            val id = pathSegments.lastOrNull()
+                            if (!id.isNullOrBlank()) viewModel.loadVideo(id, null)
                         }
-                        url.contains("clips.twitch.tv/") -> {
-                            val id = url.substringAfter("clips.twitch.tv/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
-                            if (!id.isNullOrBlank()) {
-                                viewModel.loadClip(
-                                    id,
-                                    prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    TwitchApiHelper.getHelixHeaders(this),
-                                    TwitchApiHelper.getGQLHeaders(this),
-                                    prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                                )
-                            }
+                        url.contains("kick.com/") && pathSegments.contains("clips") -> {
+                            val clipId = uri?.getQueryParameter("clip") ?: pathSegments.lastOrNull()
+                            if (!clipId.isNullOrBlank()) viewModel.loadClip(clipId)
                         }
-                        url.contains("twitch.tv/directory/category/") -> {
-                            val slug = url.substringAfter("twitch.tv/directory/category/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
-                            val tag = url.substringAfter("?tl=", "").takeIf { it.isNotBlank() }?.substringBefore("&")
+                        url.contains("kick.com/category/") || url.contains("kick.com/categories/") -> {
+                            val slug = pathSegments.getOrNull(1)
                             if (!slug.isNullOrBlank()) {
-                                viewModel.loadGame(
-                                    gameSlug = slug,
-                                    tag = tag?.let { Uri.decode(it) },
-                                    networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    gqlHeaders = TwitchApiHelper.getGQLHeaders(this),
-                                    helixHeaders = TwitchApiHelper.getHelixHeaders(this),
-                                    enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                                )
+                                viewModel.loadGame(gameSlug = slug, tag = null)
                             }
                         }
-                        url.contains("twitch.tv/directory/game/") -> {
-                            val name = url.substringAfter("twitch.tv/directory/game/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
-                            val tag = url.substringAfter("?tl=", "").takeIf { it.isNotBlank() }?.substringBefore("&")
-                            if (!name.isNullOrBlank()) {
-                                viewModel.loadGame(
-                                    gameName = Uri.decode(name),
-                                    tag = tag?.let { Uri.decode(it) },
-                                    networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    gqlHeaders = TwitchApiHelper.getGQLHeaders(this),
-                                    helixHeaders = TwitchApiHelper.getHelixHeaders(this),
-                                    enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                                )
-                            }
-                        }
-                        url.contains("twitch.tv/directory/all/tags/") -> {
-                            val tag = url.substringAfter("twitch.tv/directory/all/tags/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
-                            if (!tag.isNullOrBlank()) {
-                                leavePlayerForBrowsing()
-                                navController.navigate(
-                                    TopStreamsFragmentDirections.actionGlobalTopFragment(
-                                        tags = arrayOf(Uri.decode(tag))
-                                    )
-                                )
-                            }
-                        }
-                        url.contains("twitch.tv/directory/all") -> {
+                        url.contains("kick.com/browse") -> {
                             leavePlayerForBrowsing()
-                            navController.navigate(
-                                TopStreamsFragmentDirections.actionGlobalTopFragment()
-                            )
-                        }
-                        url.contains("twitch.tv/directory/tags/") -> {
-                            val tagId = url.substringAfter("twitch.tv/directory/tags/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
-                            if (!tagId.isNullOrBlank()) {
-                                viewModel.loadTag(
-                                    tagId,
-                                    prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                    TwitchApiHelper.getGQLHeaders(this),
-                                    prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                                )
-                            }
-                        }
-                        url.contains("twitch.tv/directory") -> {
-                            leavePlayerForBrowsing()
-                            navController.navigate(
-                                GamesFragmentDirections.actionGlobalGamesFragment()
-                            )
-                        }
-                        url.contains("twitch.tv/team/") -> {
-                            val teamName = url.substringAfter("twitch.tv/team/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
-                            if (!teamName.isNullOrBlank()) {
-                                leavePlayerForBrowsing()
-                                navController.navigate(
-                                    TeamFragmentDirections.actionGlobalTeamFragment(
-                                        teamName = Uri.decode(teamName)
-                                    )
-                                )
-                            }
+                            navController.navigate(TopStreamsFragmentDirections.actionGlobalTopFragment())
                         }
                         else -> {
-                            val uri = intent.data
-                            val login = url.substringAfter("twitch.tv/").takeIf { it.isNotBlank() }?.let { it.substringBefore("?", it.substringBefore("/")) }
+                            val login = uri?.pathSegments?.firstOrNull()?.takeIf { it.isNotBlank() }
+                                ?: url.substringAfter("kick.com/").takeIf { it.isNotBlank() }?.substringBefore("?")?.substringBefore("/")
                             if (!login.isNullOrBlank()) {
                                 if (uri?.getQueryParameter("xtratv_play") == "1") {
                                     startStream(
@@ -2857,19 +2748,13 @@ class MainActivity : AppCompatActivity() {
                                             channelId = uri.getQueryParameter("cid"),
                                             channelLogin = login,
                                             channelName = uri.getQueryParameter("name") ?: login,
-                                            channelImageURL = uri.getQueryParameter("img"),
+                                            profileImageUrl = uri.getQueryParameter("img"),
                                             title = uri.getQueryParameter("title"),
                                             gameName = uri.getQueryParameter("game"),
                                         )
                                     )
                                 } else {
-                                    viewModel.loadUser(
-                                        login,
-                                        prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                        TwitchApiHelper.getGQLHeaders(this),
-                                        TwitchApiHelper.getHelixHeaders(this),
-                                        prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                                    )
+                                    viewModel.loadUser(login)
                                 }
                             }
                         }
@@ -3061,24 +2946,39 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Live streams of these channels, null when the request fails. */
-    private suspend fun loadLiveStreams(ids: List<String>): Map<String, com.github.andreyasadchy.xtra.graphql.UsersStreamQuery.Stream>? {
+    private suspend fun loadLiveStreams(ids: List<String>): Map<String, Stream>? {
         return try {
-            val result = mutableMapOf<String, com.github.andreyasadchy.xtra.graphql.UsersStreamQuery.Stream>()
-            ids.chunked(100).forEach { chunk ->
-                (application as XtraApp).xtraModule.graphQLRepository.loadQueryUsersStream(
-                    prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(this),
-                    ids = chunk
-                ).data!!.users?.forEach { user ->
-                    val id = user?.id
-                    val stream = user?.stream
-                    if (id != null && stream != null) {
-                        result[id] = stream
+            val module = (application as XtraApp).xtraModule
+            val networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP)
+                val headers = module.kickRepository.getKickPublicApiHeadersWithRefresh(networkLibrary ?: C.OKHTTP)
+                val result = mutableMapOf<String, Stream>()
+                ids.filter { it.all(Char::isDigit) }.chunked(50).forEach { chunk ->
+                    module.kickPublicApiRepository.getLivestreams(
+                        networkLibrary = networkLibrary,
+                        headers = headers,
+                        broadcasterUserIds = chunk,
+                    ).data.forEach { live ->
+                        val s = Stream(
+                            source = C.KICK,
+                            channelId = live.broadcasterUserId?.toString() ?: live.channelId?.toString(),
+                            channelLogin = live.slug,
+                            channelName = live.slug,
+                            gameId = live.category?.id?.toString(),
+                            gameName = live.category?.name,
+                            title = live.streamTitle,
+                            viewerCount = live.viewerCount,
+                            startedAt = live.startedAt,
+                            thumbnailUrl = live.thumbnail,
+                            profileImageUrl = live.profilePicture,
+                        )
+                        val key = s.channelId ?: live.broadcasterUserId?.toString()
+                        if (!key.isNullOrBlank()) {
+                            result[key] = s
+                        }
                     }
                 }
-            }
             result
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -3215,9 +3115,9 @@ class MainActivity : AppCompatActivity() {
                 stream.channelLogin == currentStreamLogin && update == null -> stream
                 update == null -> null
                 else -> stream.apply {
-                    viewerCount = update.viewersCount ?: viewerCount
-                    title = update.broadcaster?.broadcastSettings?.title ?: title
-                    gameName = update.game?.displayName ?: gameName
+                    viewerCount = update.viewerCount ?: viewerCount
+                    title = update.title ?: title
+                    gameName = update.gameName ?: gameName
                 }
             }
         }
@@ -3465,12 +3365,8 @@ class MainActivity : AppCompatActivity() {
                         val app = application as XtraApp
                         val ds = com.github.andreyasadchy.xtra.repository.datasource.SearchStreamsDataSource(
                             query = clean,
-                            gqlHeaders = TwitchApiHelper.getGQLHeaders(this@MainActivity),
-                            graphQLRepository = app.xtraModule.graphQLRepository,
-                            helixHeaders = TwitchApiHelper.getHelixHeaders(this@MainActivity),
-                            helixRepository = app.xtraModule.helixRepository,
-                            enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                            networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                            kickRepository = app.xtraModule.kickRepository,
+                            useLegacyKickSearch = true,
                         )
                         val res = ds.load(androidx.paging.PagingSource.LoadParams.Refresh(null, 8, false))
                         val list = (res as? androidx.paging.PagingSource.LoadResult.Page)?.data.orEmpty()
@@ -4366,8 +4262,7 @@ class MainActivity : AppCompatActivity() {
         val tabList = parseNavigationTabList()
         navController.setGraph(navController.navInflater.inflate(R.navigation.nav_graph).also {
             val startOnFollowed = prefs.getString(C.UI_START_ON_FOLLOWED, "1")?.toIntOrNull() ?: 1
-            val isLoggedIn = !TwitchApiHelper.getGQLHeaders(this, true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                    !TwitchApiHelper.getHelixHeaders(this)[C.HEADER_TOKEN].isNullOrBlank()
+            val isLoggedIn = KickApiHelper.isLoggedIn(this)
             val defaultItem = tabList.find { it.split(':')[1] != "0" }?.split(':')[0] ?: "1"
             when {
                 isTv -> {
@@ -4543,10 +4438,6 @@ class MainActivity : AppCompatActivity() {
         }
         if (version < 4) {
             prefs.edit {
-                if (prefs().getString(C.GQL_CLIENT_ID2, "kd1unb4b3q4t58fwlpcbzcbnm76a8fp") == "kd1unb4b3q4t58fwlpcbzcbnm76a8fp" && prefs().getString(C.GQL_TOKEN2, null).isNullOrBlank()) {
-                    putString(C.GQL_CLIENT_ID2, "ue6666qo983tsx6so1t0vnawi233wa")
-                    putString(C.GQL_REDIRECT2, "https://www.twitch.tv/settings/connections")
-                }
                 putInt(C.SETTINGS_VERSION, 4)
             }
         }

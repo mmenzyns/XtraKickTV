@@ -1,0 +1,7510 @@
+package com.github.andreyasadchy.xtra.repository
+
+import android.content.Context
+import android.net.Uri
+import android.util.Base64
+import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import androidx.core.content.ContextCompat
+import androidx.core.content.edit
+import com.github.andreyasadchy.xtra.R
+import com.github.andreyasadchy.xtra.BuildConfig
+import com.github.andreyasadchy.xtra.model.chat.Badge
+import com.github.andreyasadchy.xtra.model.chat.ChannelPointReward
+import com.github.andreyasadchy.xtra.model.chat.ChatEmote
+import com.github.andreyasadchy.xtra.model.chat.ChatMessage
+import com.github.andreyasadchy.xtra.model.chat.Emote
+import com.github.andreyasadchy.xtra.model.chat.GiftedSubInfo
+import com.github.andreyasadchy.xtra.model.chat.KickGiftTrainSnapshot
+import com.github.andreyasadchy.xtra.model.chat.KicksDonation
+import com.github.andreyasadchy.xtra.model.chat.PinnedGift
+import com.github.andreyasadchy.xtra.model.chat.Poll
+import com.github.andreyasadchy.xtra.model.chat.Prediction
+import com.github.andreyasadchy.xtra.model.chat.Reply
+import com.github.andreyasadchy.xtra.model.chat.RoomState
+import com.github.andreyasadchy.xtra.model.kick.KickCategory
+import com.github.andreyasadchy.xtra.model.kick.KickBrowseResponse
+import com.github.andreyasadchy.xtra.model.kick.KickBrowsePage
+import com.github.andreyasadchy.xtra.model.kick.KickBrowseLivestream
+import com.github.andreyasadchy.xtra.model.kick.KickBrowseLanguageCodes
+import com.github.andreyasadchy.xtra.model.kick.KickChannelResponse
+import com.github.andreyasadchy.xtra.model.kick.KickChannelLink
+import com.github.andreyasadchy.xtra.model.kick.KickChannelLivestream
+import com.github.andreyasadchy.xtra.model.kick.KickLiveNotificationEvent
+import com.github.andreyasadchy.xtra.model.kick.KickLivestream
+import com.github.andreyasadchy.xtra.model.kick.KickLivestreamsResponse
+import com.github.andreyasadchy.xtra.model.kick.KickChannelMoveEvent
+import com.github.andreyasadchy.xtra.model.kick.KickRealtimeChannelPointsUpdate
+import com.github.andreyasadchy.xtra.model.kick.KickMessage
+import com.github.andreyasadchy.xtra.model.kick.KickMessageBadge
+import com.github.andreyasadchy.xtra.model.kick.KickMessageIdentity
+import com.github.andreyasadchy.xtra.model.kick.KickMessageSender
+import com.github.andreyasadchy.xtra.model.kick.KickMessagesData
+import com.github.andreyasadchy.xtra.model.kick.KickMessagesEnvelope
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialChannel
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialChannelFollowedEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialChannelSubscriptionEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialChannelSubscriptionGiftsEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialChatMessageSentEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialEventBadge
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialEventUser
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialKicksGiftedEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialLivestreamMetadataUpdatedEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialLivestreamStatusUpdatedEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialModerationBannedEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialPostChatMessageRequest
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialReward
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialRewardCreateRequest
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialRewardRedemptionUpdatedEvent
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialRewardUpdateRequest
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialModerationBanRequest
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialModerationDeleteBanRequest
+import com.github.andreyasadchy.xtra.model.kick.KickRewardRedemptionActionFailure
+import com.github.andreyasadchy.xtra.model.kick.KickRewardRedemptionsPage
+import com.github.andreyasadchy.xtra.model.kick.KickEventSubscription
+import com.github.andreyasadchy.xtra.model.kick.KickEvent
+import com.github.andreyasadchy.xtra.model.kick.KickEventStream
+import com.github.andreyasadchy.xtra.model.kick.KickEventsResponse
+import com.github.andreyasadchy.xtra.model.kick.KickEventStreamsResponse
+import com.github.andreyasadchy.xtra.model.kick.KickEventStreamsData
+import com.github.andreyasadchy.xtra.model.kick.KickEventSubscriptionCreateResult
+import com.github.andreyasadchy.xtra.model.kick.KickEventSubscriptionRequestItem
+import com.github.andreyasadchy.xtra.model.kick.KickSearchChannel
+import com.github.andreyasadchy.xtra.model.kick.KickSubcategoriesResponse
+import com.github.andreyasadchy.xtra.model.kick.KickSubcategory
+import com.github.andreyasadchy.xtra.model.kick.KickThumbnail
+import com.github.andreyasadchy.xtra.model.kick.KickWebsiteSearchResponse
+import com.github.andreyasadchy.xtra.model.kick.KickMultiSearchRequest
+import com.github.andreyasadchy.xtra.model.kick.KickMultiSearchResponse
+import com.github.andreyasadchy.xtra.model.kick.KickTypesenseQuery
+import com.github.andreyasadchy.xtra.model.kick.KickTypesenseResult
+import com.github.andreyasadchy.xtra.model.kick.auth.KickChatSendResponse
+import com.github.andreyasadchy.xtra.model.kick.auth.KickChatSendData
+import com.github.andreyasadchy.xtra.model.kick.auth.KickBackendRefreshRequest
+import com.github.andreyasadchy.xtra.model.ui.ChannelViewerList
+import com.github.andreyasadchy.xtra.model.ui.Clip
+import com.github.andreyasadchy.xtra.model.ui.Game
+import com.github.andreyasadchy.xtra.model.ui.KickMutedUser
+import com.github.andreyasadchy.xtra.model.ui.Stream
+import com.github.andreyasadchy.xtra.model.ui.User
+import com.github.andreyasadchy.xtra.model.ui.Video
+import com.github.andreyasadchy.xtra.util.AuthStateHelper
+import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.util.DiagnosticLogger
+import com.github.andreyasadchy.xtra.util.KickOAuthConfig
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import com.github.andreyasadchy.xtra.util.KickClipApi
+import com.github.andreyasadchy.xtra.util.RouletteAnimationAssets
+import com.github.andreyasadchy.xtra.util.getByteArrayCronetCallback
+import com.github.andreyasadchy.xtra.util.prefs
+import com.github.andreyasadchy.xtra.util.tokenPrefs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import com.github.andreyasadchy.xtra.util.NetworkUtils.useCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.chromium.net.CronetEngine
+import org.chromium.net.apihelpers.UploadDataProviders
+import org.json.JSONObject
+import java.util.Collections
+import java.io.IOException
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ExecutorService
+
+class KickRepository constructor(
+    private val context: Context,
+    private val okHttpClient: OkHttpClient,
+    private val cronetEngine: Lazy<CronetEngine?>,
+    private val cronetExecutor: ExecutorService,
+    private val json: Json,
+    private val authRepository: AuthRepository,
+    private val kickOfficialApiClient: KickOfficialApiClient,
+) {
+    data class KickEmoteGroup(
+        val id: String,
+        val title: String,
+        val emotes: List<Emote>,
+    )
+
+    private data class KickClipPageResult(
+        val clips: List<Clip>,
+        val nextCursor: String? = null,
+        val nextPageUrl: String? = null,
+    )
+
+    data class KickClipPage(
+        val clips: List<Clip>,
+        val nextCursor: String? = null,
+    )
+
+    data class KickVideoPage(
+        val videos: List<Video>,
+        val nextCursor: String? = null,
+    )
+
+    data class KickFollowedChannel(
+        val login: String,
+        val name: String? = null,
+        val profilePicture: String? = null,
+    )
+
+    data class KickFollowedChannelsPage(
+        val channels: List<KickFollowedChannel>,
+        val nextCursor: String? = null,
+    )
+
+    data class KickUserCardDetails(
+        val createdAt: String? = null,
+        val followingSince: String? = null,
+    )
+
+    data class KickChannelUserRelationship(
+        val followingSince: String? = null,
+        val subscribedFor: Int = 0,
+        val isModerator: Boolean = false,
+        val isChannelOwner: Boolean = false,
+        val isBanned: Boolean = false,
+        val banReason: String? = null,
+    )
+
+    private enum class KickModerationType {
+        NONE,
+        DELETE_MESSAGE,
+        CLEAR_CHAT,
+        TIMEOUT,
+        BAN,
+        UNBAN,
+        UNTIMEOUT,
+    }
+
+    private enum class KickBadgeSource(val priority: Int) {
+        MESSAGE_DIRECT(4),
+        CATALOG_CACHE(3),
+    }
+
+    private data class KickResolvedUser(
+        val id: String? = null,
+        val login: String? = null,
+        val name: String? = null,
+    )
+
+    private val tag = "KickRepository"
+    private val badgeDebugTag = "KickBadgeDebug"
+    private val featureDebugTag = "KickFeatureDebug"
+    private val pointsDebugTag = "KickPointsDebug"
+    private val pinnedDebugTag = "KickPinnedDebug"
+    internal val kickWebUserAgent: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val rawUa = runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()
+            ?: System.getProperty("http.agent")
+        rawUa
+            ?.replace(Regex(";\\s*wv"), "")
+            ?.replace(Regex("Version/[0-9.]+\\s*"), "")
+            ?.replace(Regex(";\\s*\\)"), ")")
+            ?.takeIf { it.isNotBlank() }
+            ?: "Mozilla/5.0 (Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36"
+    }
+    private val kickWebChromiumMajor by lazy {
+        Regex("Chrome/(\\d+)").find(kickWebUserAgent)?.groupValues?.getOrNull(1) ?: "145"
+    }
+    private val realtimeEventParsers = KickRealtimeEventParsers(json)
+    private val emoteRegex = Regex("\\[emote:(\\d+):([^\\]]+)]")
+    private val BADGE_SUFFIX_BADGES_REGEX = Regex("_badges?$")
+    private val BADGE_SUFFIX_BADGE_DIGITS_REGEX = Regex("_badge_?\\d*$")
+    private val BADGE_SUFFIX_V_DIGITS_REGEX = Regex("_v\\d+$")
+    private val BADGE_SUFFIX_DIGITS_REGEX = Regex("_\\d+$")
+    private val kickLegacyBadgeFallbackBaseUrl = "https://www.kickdatabase.com/kickBadges/"
+    private val kickBadgeCacheKey = "kick_badge_url_cache_v1"
+    private val kickBadgeCacheTtlMs = 24L * 60L * 60L * 1000L
+    private val kickBadgeCachePersistDebounceMs = 500L
+    private val channelCacheTtlMs = 180_000L
+    private val livestreamCacheTtlMs = 30_000L
+    private val searchCacheTtlMs = 60_000L
+    private val kickSubscriberAccessCacheTtlMs = 60_000L
+    private val kickEmoteCatalogCacheTtlMs = 60_000L
+    private val kickBadgeUrls = ConcurrentHashMap<String, String>()
+    private val channelCache = boundedCache<Pair<Long, KickChannelResponse>>()
+    private val channelLivestreamCache = boundedCache<Pair<Long, KickChannelLivestream?>>()
+    private val websiteSearchCache = boundedCache<Pair<Long, KickWebsiteSearchResponse>>()
+    private val typesenseSearchCache = boundedCache<Pair<Long, KickTypesenseResult>>()
+    private val videoPagesCache = boundedCache<Pair<Long, KickVideoPage>>()
+    private val categorySlugById = ConcurrentHashMap<String, String>()
+    private val categorySlugByName = ConcurrentHashMap<String, String>()
+    private val categoryIdBySlug = ConcurrentHashMap<String, String>()
+    private val categoryIdByName = ConcurrentHashMap<String, String>()
+    private val categoryTagsById = ConcurrentHashMap<String, List<String>>()
+    private val categoryTagsBySlug = ConcurrentHashMap<String, List<String>>()
+    private val categoryTagsByName = ConcurrentHashMap<String, List<String>>()
+    private val channelEventCache = boundedCache<Pair<Long, String?>>()
+    private val _channelEventTitles = MutableStateFlow<Map<String, String?>>(emptyMap())
+    val channelEventTitles = _channelEventTitles.asStateFlow()
+    private val channelEventCacheTtlMs = TimeUnit.MINUTES.toMillis(5)
+    @Volatile
+    private var searchEventsCache: Pair<Long, List<KickEvent>>? = null
+    private val directoryEventMutex = Mutex()
+    @Volatile
+    private var browseLanguageCodes: List<String>? = null
+    private val eventStreamsCache = boundedCache<Pair<Long, List<KickEventStream>>>()
+    private val kickSubscriberAccessCache = boundedCache<Pair<Long, Boolean>>()
+    private val kickEmoteCatalogCache = boundedCache<Pair<Long, JsonArray>>()
+    private val kickInlineBadgeSanitizedCache = ConcurrentHashMap<String, String>()
+    private val kickBadgeCatalogRefreshAt = ConcurrentHashMap<String, Long>()
+    private val kickBadgeCatalogRefreshInProgress = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+    private val channelPointRewardsCache = boundedCache<Pair<Long, ChannelPointRewardsResult>>()
+    private val playbackUrlCache = boundedCache<Pair<Long, String>>()
+    private val kickBadgeSourceStats = ConcurrentHashMap<KickBadgeSource, Int>()
+    private val kickChunkBodyCache = ConcurrentHashMap<String, String>()
+    private val clipDownloadUrlCache = ConcurrentHashMap<String, String>()
+    private val kickCanonicalBadgeTypes = listOf(
+        "moderator",
+        "vip",
+        "verified",
+        "founder",
+        "subscriber",
+        "sub_gifter",
+        "staff",
+        "broadcaster",
+        "og",
+    )
+    private val kickChannelSpecificBadgeTypes = setOf("subscriber", "founder", "sub_gifter")
+    private val moderationTargetIdKeys = listOf(
+        "target_message_id",
+        "message_id",
+        "target_id",
+        "messageId",
+        "targetId",
+        "deleted_message_id",
+        "deletedMessageId",
+        "deleted_id"
+    )
+    private val moderationNestedObjectKeys = listOf(
+        "message", "target_message", "deleted_message", "target", "data", "payload", "metadata"
+    )
+    private val kickUlidRandom = SecureRandom()
+    private val inFlightChannelRequests = mutableMapOf<String, CompletableDeferred<KickChannelResponse>>()
+    private val inFlightChannelLivestreamRequests = mutableMapOf<String, CompletableDeferred<KickChannelLivestream?>>()
+    private val badgeCacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val livestreamPrefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Kick's daily-reward stage videos (idle/unbox/background) are shipped on static.kick.com
+    // as immutable files; prefetching them at cold start keeps the claim animation instant.
+    private val stageAssetPrefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val channelPointRewardsCacheTtlMs = 60_000L
+    // Web badge scrape costs the kick.com HTML plus up to 18 Next.js chunks; badge
+    // image URLs barely ever change, so the disk cache is trusted for a full day
+    private val kickWebBadgeScrapeTtlMs = 24L * 60L * 60L * 1000L
+    @Volatile
+    private var badgePersistScheduled = false
+
+    private fun isKickBadgeDebugEnabled(): Boolean {
+        return BuildConfig.DEBUG && context.prefs().getBoolean(C.DEBUG_KICK_BADGE_LOGS, false)
+    }
+
+    private fun isKickFeatureDebugEnabled(): Boolean {
+        return BuildConfig.DEBUG && context.prefs().getBoolean(C.DEBUG_KICK_FEATURE_LOGS, false)
+    }
+
+    private fun isKickRecentChatDebugEnabled(): Boolean {
+        if (!BuildConfig.DEBUG) {
+            return false
+        }
+        val prefs = context.prefs()
+        return prefs.getBoolean(C.DEBUG_KICK_REALTIME_CHAT, false) || prefs.getBoolean(C.DEBUG_KICK_CLIP_CHAT, false)
+    }
+
+    private fun isKickAuthDebugEnabled(): Boolean {
+        return context.prefs().getBoolean(C.DEBUG_NETWORK_LOGS, false)
+    }
+
+    // Auth responses carry tokens, and kotlinx serialization errors embed the raw JSON
+    // ("JSON input: {...}") — strip that before the message reaches the diagnostic export.
+    private fun sanitizeAuthError(error: Exception): String {
+        return error.message?.substringBefore("JSON input:")?.take(200) ?: error.javaClass.simpleName
+    }
+
+    // Completed once the persisted badge cache (URLs + refresh gates) is restored; the
+    // per-channel prefetch waits for it so an early channel open cannot bypass the
+    // persisted TTL gates while the restore is still in flight.
+    private val badgeCacheRestoreBarrier = CompletableDeferred<Unit>()
+
+    init {
+        badgeCacheScope.launch {
+            runCatching { restoreKickBadgeCacheFromDisk() }
+            badgeCacheRestoreBarrier.complete(Unit)
+            // must run after the restore: the scrape's TTL check reads the persisted
+            // refresh timestamps, and racing the restore made every cold start rescrape
+            runCatching { maybeRefreshKickBadgeCatalogOnAppOpenInBackground() }
+        }
+        stageAssetPrefetchScope.launch {
+            runCatching { RouletteAnimationAssets.ensureDailyAnimationAssetsCached(context, okHttpClient) }
+        }
+    }
+
+    private data class KickCurrentUser(
+        val id: String?,
+        val login: String?,
+    )
+
+    data class KickIdentity(
+        val id: String? = null,
+        val login: String? = null,
+    )
+
+    data class ChannelPointRewardsResult(
+        val rewards: List<ChannelPointReward> = emptyList(),
+        val available: Boolean = false,
+        val balance: Int? = null,
+    )
+
+    data class PinnedGiftUpdate(
+        val pinnedGift: PinnedGift? = null,
+        val cleared: Boolean = false,
+    )
+
+    data class KickRealtimeParsedEvent(
+        val chatMessage: ChatMessage,
+        val chatMessages: List<ChatMessage> = emptyList(),
+        val clearTargetUserId: String? = null,
+        val clearTargetUserLogin: String? = null,
+        val clearTargetUserName: String? = null,
+        val giftTrain: KickGiftTrainSnapshot? = null,
+    ) {
+        val allChatMessages: List<ChatMessage>
+            get() = if (chatMessages.isNotEmpty()) chatMessages else listOf(chatMessage)
+    }
+
+    private fun ChannelPointRewardsResult.merge(other: ChannelPointRewardsResult): ChannelPointRewardsResult {
+        val mergedRewards = LinkedHashMap<String, ChannelPointReward>()
+        rewards.forEach { reward ->
+            val key = reward.id ?: "${reward.title.orEmpty()}|${reward.cost ?: -1}"
+            mergedRewards[key] = reward
+        }
+        other.rewards.forEach { reward ->
+            val key = reward.id ?: "${reward.title.orEmpty()}|${reward.cost ?: -1}"
+            mergedRewards[key] = reward
+        }
+        return ChannelPointRewardsResult(
+            rewards = mergedRewards.values.sortedWith(compareBy<ChannelPointReward> { it.cost ?: Int.MAX_VALUE }.thenBy { it.title.orEmpty() }),
+            available = available || other.available,
+            balance = balance ?: other.balance,
+        )
+    }
+
+    private suspend fun resolveKickCurrentUser(accessToken: String): KickCurrentUser? {
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val mobileUser = runCatching {
+                getKickMobileUser(accessToken)
+            }.getOrNull()
+            if (mobileUser != null) {
+                val userId = mobileUser.optString("id").takeIf { it.isNotBlank() && it != "null" }
+                val login = mobileUser.optString("username").takeIf { it.isNotBlank() && it != "null" } ?: userId
+                return KickCurrentUser(
+                    id = userId,
+                    login = login,
+                )
+            }
+        }
+        val user = runCatching {
+            kickOfficialApiClient.getUsers(accessToken).firstOrNull()
+        }.getOrNull() ?: return null
+        return KickCurrentUser(
+            id = user.userId?.toString(),
+            login = user.channelSlug ?: user.name,
+        )
+    }
+
+    suspend fun ensureKickCurrentUserIdentity(): KickIdentity? {
+        val prefs = context.tokenPrefs()
+        val cachedId = prefs.getString(C.KICK_USER_ID, null)?.takeIf { it.isNotBlank() }
+        val cachedLogin = prefs.getString(C.KICK_USER_LOGIN, null)?.takeIf { it.isNotBlank() }
+        if (!cachedId.isNullOrBlank() || !cachedLogin.isNullOrBlank()) {
+            return KickIdentity(
+                id = cachedId,
+                login = cachedLogin,
+            )
+        }
+        val accessToken = prefs.getString(C.KICK_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() } ?: return null
+        val resolved = resolveKickCurrentUser(accessToken) ?: return null
+        if (!resolved.id.isNullOrBlank() || !resolved.login.isNullOrBlank()) {
+            prefs.edit {
+                resolved.id?.takeIf { it.isNotBlank() }?.let { putString(C.KICK_USER_ID, it) }
+                resolved.login?.takeIf { it.isNotBlank() }?.let { putString(C.KICK_USER_LOGIN, it) }
+            }
+        }
+        return KickIdentity(
+            id = resolved.id?.takeIf { it.isNotBlank() },
+            login = resolved.login?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private val kickRefreshMutex = Mutex()
+
+    private fun <V> boundedCache(): MutableMap<String, V> = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, V>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean = size > 256
+        }
+    )
+
+    private fun accountCacheKey(): String = context.tokenPrefs().let {
+        it.getString(C.KICK_USER_ID, null)
+            ?: it.getString(C.KICK_USER_LOGIN, null).orEmpty()
+    }
+
+    suspend fun getKickPublicApiHeadersWithRefresh(
+        networkLibrary: String?,
+        forceRefresh: Boolean = false,
+        expectedAccessToken: String? = null,
+        propagateFailure: Boolean = false,
+    ): Map<String, String> {
+        val observedToken = expectedAccessToken ?: context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+        val headers = KickApiHelper.getKickPublicApiHeaders(context)
+        if (!forceRefresh && !headers[C.HEADER_TOKEN].isNullOrBlank()) {
+            return headers
+        }
+
+        return kickRefreshMutex.withLock {
+            val tokenPrefs = context.tokenPrefs()
+            if (tokenPrefs.getString(C.KICK_ACCESS_TOKEN, null) != observedToken) {
+                return@withLock KickApiHelper.getKickPublicApiHeaders(context)
+            }
+            if (AuthStateHelper.isKickGoogleSession(context)) {
+                return@withLock headers
+            }
+            val refreshToken = tokenPrefs.getString(C.KICK_REFRESH_TOKEN, null)?.takeIf { it.isNotBlank() }
+            if (refreshToken.isNullOrBlank()) {
+                if (isKickAuthDebugEnabled()) {
+                    DiagnosticLogger.w(tag, "Kick public API headers missing token and no refresh token available")
+                }
+                if (propagateFailure) {
+                    // Nothing to refresh with: the OAuth session is unusable. Marked
+                    // synthetic so callers force a re-login instead of treating this
+                    // like a retryable backend failure.
+                    throw KickAuthRequestException.HttpFailure(401, synthetic = true)
+                }
+                return headers
+            }
+
+            val backendBaseUrl = KickOAuthConfig.getBackendBaseUrl(context)
+            if (backendBaseUrl.isNullOrBlank()) {
+                if (isKickAuthDebugEnabled()) {
+                    DiagnosticLogger.w(tag, "Kick public API headers missing token and backend base URL is unavailable")
+                }
+                return headers
+            }
+
+            try {
+                if (isKickAuthDebugEnabled()) {
+                    val reason = if (forceRefresh) "forced" else "missing_token"
+                    Log.i(tag, "Kick public API headers attempting refresh reason=$reason")
+                }
+                val now = System.currentTimeMillis() / 1000L
+                val refresh = authRepository.refreshKickToken(
+                    networkLibrary = networkLibrary,
+                    backendBaseUrl = backendBaseUrl,
+                    request = KickBackendRefreshRequest(
+                        refreshToken = refreshToken,
+                    ),
+                )
+                val newAccessToken = refresh.accessToken?.takeIf { it.isNotBlank() }
+                if (tokenPrefs.getString(C.KICK_REFRESH_TOKEN, null) != refreshToken ||
+                    tokenPrefs.getString(C.KICK_ACCESS_TOKEN, null) != observedToken
+                ) {
+                    return@withLock KickApiHelper.getKickPublicApiHeaders(context)
+                }
+                if (newAccessToken.isNullOrBlank()) {
+                    DiagnosticLogger.w(tag, "Kick token refresh returned blank access token")
+                    headers
+                } else {
+                    tokenPrefs.edit {
+                        putString(C.KICK_ACCESS_TOKEN, newAccessToken)
+                        putString(C.KICK_REFRESH_TOKEN, refresh.refreshToken ?: refreshToken)
+                        // 0 means "no expiry" (mirrors the login path): a blank/absent
+                        // expires_in must not stamp an already-past expiry that makes
+                        // the fresh token instantly look stale.
+                        val expiresIn = refresh.expiresIn ?: 0L
+                        putLong(C.KICK_ACCESS_TOKEN_EXPIRES_AT, if (expiresIn > 0L) now + expiresIn else 0L)
+                        putString(C.KICK_TOKEN_TYPE, refresh.tokenType)
+                    }
+                    val refreshedHeaders = KickApiHelper.getKickPublicApiHeaders(context)
+                    if (refreshedHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
+                        DiagnosticLogger.w(tag, "Kick token refresh completed but headers missing token")
+                    } else if (isKickAuthDebugEnabled()) {
+                        Log.i(tag, "Kick token refresh completed for public API headers outcome=ok")
+                    }
+                    refreshedHeaders
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                // Log out only when the session is truly revoked (explicit
+                // invalid_grant rejection or nothing to refresh with). Signature,
+                // clock and transport failures are retryable and must keep tokens:
+                // a phone with a wrong clock must not lose its login.
+                if (KickAuthRequestException.isSessionUnusable(e) &&
+                    tokenPrefs.getString(C.KICK_REFRESH_TOKEN, null) == refreshToken &&
+                    tokenPrefs.getString(C.KICK_ACCESS_TOKEN, null) == observedToken
+                ) {
+                    AuthStateHelper.markUnexpectedLogout(context)
+                    AuthStateHelper.clearKickAuth(context)
+                    AuthStateHelper.clearLegacyWebAuth(context)
+                }
+                DiagnosticLogger.w(tag, "Kick token refresh failed for public API headers: ${sanitizeAuthError(e)}")
+                if (propagateFailure) throw e
+                headers
+            }
+        }
+    }
+
+    suspend fun getLivestreams(
+        page: Int,
+        limit: Int,
+        sort: String? = null,
+        subcategory: String? = null,
+        awaitEventMetadata: Boolean = false,
+    ): KickLivestreamsResponse {
+        val query = mutableMapOf<String, String>().apply {
+            put("page", page.toString())
+            put("limit", limit.toString())
+            sort?.takeIf { it.isNotBlank() }?.let { put("sort", it) }
+            subcategory?.takeIf { it.isNotBlank() }?.let { put("subcategory", it) }
+        }
+        val response = get<KickLivestreamsResponse>("https://kick.com/stream/livestreams/en${encodeQuery(query)}")
+        if (awaitEventMetadata) cacheDirectoryEvents(response.data) else scheduleDirectoryEvents(response.data)
+        return response
+    }
+
+    internal suspend fun getBrowseLanguageCodes(): List<String> =
+        browseLanguageCodes ?: get<KickBrowseLanguageCodes>(
+            "https://web.kick.com/api/v1/livestreams/language-codes"
+        ).data.also { if (it.isNotEmpty()) browseLanguageCodes = it }
+
+    suspend fun getLanguageFilteredLivestreams(
+        categoryId: String?, languages: Collection<String>, after: String?, limit: Int,
+        awaitEventMetadata: Boolean = false,
+    ): KickBrowsePage? {
+        val supported = getBrowseLanguageCodes()
+        val codes = languages.flatMap { language ->
+            val code = when (language.uppercase(Locale.ROOT)) {
+                "TL" -> "fil"
+                else -> language.replace('_', '-').lowercase(Locale.ROOT)
+            }
+            supported.filter { it.equals(code, true) || it.startsWith("$code-", true) }
+        }.distinct()
+        if (codes.isEmpty()) return null
+        val url = "https://web.kick.com/api/v1/livestreams".toHttpUrlOrNull()!!.newBuilder()
+            .addQueryParameter("limit", limit.coerceIn(1, 100).toString())
+            .addQueryParameter("sort", "viewer_count_desc")
+        categoryId?.takeIf { it.isNotBlank() }?.let { url.addQueryParameter("category_id", it) }
+        codes.forEach { url.addQueryParameter("language", it) }
+        after?.let { url.addQueryParameter("after", it) }
+        val response = get<KickBrowseResponse>(url.build().toString()).data
+        val legacy = response.livestreams.map { it.toLegacyLivestream() }
+        if (awaitEventMetadata) cacheDirectoryEvents(legacy, codes.toSet()) else scheduleDirectoryEvents(legacy, codes.toSet())
+        return response
+    }
+
+    fun toStream(item: KickBrowseLivestream): Stream = toStream(item.toLegacyLivestream()).also { it.id = item.id }
+
+    private fun scheduleDirectoryEvents(streams: List<KickLivestream>, languages: Set<String>? = null) {
+        livestreamPrefetchScope.launch {
+            try {
+                cacheDirectoryEvents(streams, languages)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w("KickRepository", "Directory event metadata unavailable", error)
+            }
+        }
+    }
+
+    private fun publishChannelEventTitles() {
+        _channelEventTitles.value = synchronized(channelEventCache) {
+            channelEventCache.mapValues { it.value.second }
+        }
+    }
+
+    private suspend fun cacheDirectoryEvents(streams: List<KickLivestream>, languages: Set<String>? = null) = directoryEventMutex.withLock {
+        if (streams.isEmpty()) return@withLock
+        val categoryIds = streams.flatMap { it.categories.orEmpty() }.mapNotNull { it.id }.toSet()
+        val events = getSearchEvents().filter {
+            it.phase == "live" && it.numLivestreams > 0 && it.category?.id in categoryIds &&
+                (languages.isNullOrEmpty() || it.languages.isEmpty() || it.languages.any { code ->
+                    languages.any { it.equals(code, true) || it.substringBefore('-').equals(code.substringBefore('-'), true) }
+                })
+        }
+        val semaphore = Semaphore(4)
+        val memberships = coroutineScope {
+            events.map { event ->
+                async {
+                    semaphore.withPermit {
+                        val members = getAllEventStreams(event.id).mapNotNull { it.channel.id?.toString() }.toSet()
+                        event.title to members
+                    }
+                }
+            }.awaitAll()
+        }
+        val titlesByChannel = mutableMapOf<String, String>()
+        memberships.forEach { (title, members) -> members.forEach { titlesByChannel.putIfAbsent(it, title) } }
+        streams.forEach { stream ->
+            val id = (stream.channel?.id ?: stream.channelId)?.toString() ?: return@forEach
+            channelEventCache[id] = System.currentTimeMillis() to titlesByChannel[id]
+        }
+        publishChannelEventTitles()
+    }
+
+    private suspend fun getAllEventStreams(eventId: String): List<KickEventStream> {
+        eventStreamsCache[eventId]?.let { (cachedAt, streams) ->
+            if (System.currentTimeMillis() - cachedAt <= searchCacheTtlMs) return streams
+        }
+        val streams = mutableListOf<KickEventStream>()
+        val cursors = mutableSetOf<String>()
+        var cursor: String? = null
+        do {
+            val page = getEventStreams(eventId, cursor)
+            streams += page.streams
+            cursor = page.nextCursor?.takeIf { it.isNotBlank() && cursors.add(it) }
+        } while (cursor != null)
+        return streams.toList().also { eventStreamsCache[eventId] = System.currentTimeMillis() to it }
+    }
+
+    suspend fun getEventFilterStreams(tags: Collection<String>): List<Stream>? {
+        if (tags.isEmpty()) return null
+        val liveEvents = try {
+            getSearchEvents().filter { it.phase == "live" }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return null
+        }
+        val events = tags.map { tag ->
+            liveEvents.find { it.title.equals(tag.trim(), true) || it.slug.equals(tag.trim(), true) } ?: return null
+        }.distinctBy { it.id }
+        return events.flatMap { event ->
+            toEventStreams(event, getAllEventStreams(event.id))
+        }.distinctBy { it.channelId ?: it.channelLogin }
+    }
+
+    fun toEventStreams(event: KickEvent, items: List<KickEventStream>): List<Stream> {
+        val streams = items.map { KickWebsiteSearchMapper.toStream(event, it) }
+        streams.forEach { stream -> stream.channelId?.let {
+            channelEventCache[it] = System.currentTimeMillis() to event.title
+        } }
+        publishChannelEventTitles()
+        return streams
+    }
+
+    fun hasCachedEventFilter(tags: Collection<String>): Boolean = searchEventsCache?.second.orEmpty().any { event ->
+        event.phase == "live" && tags.any { event.title.equals(it.trim(), true) || event.slug.equals(it.trim(), true) }
+    }
+
+    suspend fun getSubcategories(page: Int, limit: Int): KickSubcategoriesResponse {
+        return get("https://kick.com/api/v1/subcategories${encodeQuery(mapOf("page" to page.toString(), "limit" to limit.toString()))}")
+    }
+
+    suspend fun getSubcategory(slug: String): KickSubcategory? {
+        val normalized = slug.trim()
+        if (normalized.isBlank()) return null
+        return try {
+            get<KickSubcategory>("https://kick.com/api/v1/subcategories/${urlEncode(normalized)}").also { sub ->
+                cacheCategorySlug(sub.id?.toString(), sub.name, sub.slug)
+                cacheCategoryTags(sub.id?.toString(), sub.slug, sub.name, sub.tags)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun searchWebsite(query: String): KickWebsiteSearchResponse {
+        val normalizedQuery = query.trim()
+        val cacheKey = normalizedQuery.lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+        websiteSearchCache[cacheKey]?.let { (cachedAt, cachedResponse) ->
+            if (now - cachedAt <= searchCacheTtlMs) {
+                return cachedResponse
+            }
+        }
+        return get<KickWebsiteSearchResponse>(
+            url = KickWebsiteSearchRequest.buildUrl(normalizedQuery),
+            isKickWeb = true
+        ).also { response ->
+            websiteSearchCache[cacheKey] = System.currentTimeMillis() to response
+        }
+    }
+
+    suspend fun searchTypesenseChannels(
+        query: String,
+        page: Int = 1,
+        perPage: Int = 20,
+    ): KickTypesenseResult {
+        return searchTypesense(preset = "channel_search", query = query, page = page, perPage = perPage)
+    }
+
+    suspend fun searchTypesenseCategories(
+        query: String,
+        page: Int = 1,
+        perPage: Int = 20,
+    ): KickTypesenseResult {
+        return searchTypesense(preset = "category_search", query = query, page = page, perPage = perPage)
+    }
+
+    fun cacheCategorySlug(id: String?, name: String?, slug: String?) {
+        val cleanSlug = slug?.trim()?.takeIf { it.isNotBlank() } ?: return
+        val cleanId = id?.trim()?.takeIf { it.isNotBlank() }
+        val cleanName = name?.trim()?.takeIf { it.isNotBlank() }
+        val lowerSlug = cleanSlug.lowercase(Locale.ROOT)
+        val lowerName = cleanName?.lowercase(Locale.ROOT)
+
+        val isMismatchedParentId = cleanId != null && cleanId in KickApiHelper.PARENT_CATEGORY_IDS &&
+            lowerSlug !in KickApiHelper.PARENT_CATEGORY_SLUGS
+
+        if (cleanId != null && !isMismatchedParentId) {
+            categorySlugById[cleanId] = cleanSlug
+            categoryIdBySlug[lowerSlug] = cleanId
+        }
+        if (lowerName != null) {
+            categorySlugByName[lowerName] = cleanSlug
+            if (cleanId != null && !isMismatchedParentId) {
+                categoryIdByName[lowerName] = cleanId
+            }
+        }
+    }
+
+    fun getCachedCategorySlug(id: String?): String? {
+        return id?.trim()?.takeIf { it.isNotBlank() }?.let { categorySlugById[it] }
+    }
+
+    fun getCachedCategorySlugByName(name: String?): String? {
+        return name?.trim()?.takeIf { it.isNotBlank() }?.let { categorySlugByName[it.lowercase(Locale.ROOT)] }
+    }
+
+    fun getCachedCategoryId(slug: String?, name: String? = null): String? {
+        slug?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { categoryIdBySlug[it] }?.let { return it }
+        name?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { categoryIdByName[it] }?.let { return it }
+        return null
+    }
+
+    suspend fun resolveCategoryId(slug: String?, name: String?): String? {
+        getCachedCategoryId(slug, name)?.let { return it }
+
+        val cleanSlug = slug?.trim()?.takeIf { it.isNotBlank() }
+        val cleanName = name?.trim()?.takeIf { it.isNotBlank() }
+
+        if (cleanSlug != null || cleanName != null) {
+            val typesenseResult = runCatching {
+                if (cleanSlug != null) {
+                    searchTypesense(preset = "category_search", query = "*", filterBy = "slug:=$cleanSlug", page = 1, perPage = 1)
+                } else {
+                    searchTypesense(preset = "category_search", query = cleanName!!, page = 1, perPage = 1)
+                }
+            }.getOrNull()
+
+            val doc = typesenseResult?.hits?.firstOrNull()?.document
+            val foundId = doc?.id?.trim()?.takeIf { it.isNotBlank() }
+            if (foundId != null) {
+                cacheCategorySlug(foundId, doc.name ?: cleanName, doc.slug ?: cleanSlug)
+                return foundId
+            }
+        }
+        return null
+    }
+
+    fun getOrInferCachedCategorySlug(id: String?, name: String?): String? {
+        val cached = getCachedCategorySlug(id) ?: getCachedCategorySlugByName(name)
+        if (!cached.isNullOrBlank()) return cached
+        val inferred = KickApiHelper.toCategorySlug(name) ?: return null
+        cacheCategorySlug(id, name, inferred)
+        return inferred
+    }
+
+    suspend fun resolveCategorySlug(gameId: String?, gameName: String?): String? {
+        val cached = getCachedCategorySlug(gameId) ?: getCachedCategorySlugByName(gameName)
+        if (!cached.isNullOrBlank()) return cached
+
+        val cleanName = gameName?.trim()
+        val cleanId = gameId?.trim()
+
+        if (!cleanId.isNullOrBlank() || !cleanName.isNullOrBlank()) {
+            val typesenseResult = runCatching {
+                if (!cleanId.isNullOrBlank()) {
+                    searchTypesense(preset = "category_search", query = "*", filterBy = "id:=$cleanId", page = 1, perPage = 1)
+                } else {
+                    searchTypesense(preset = "category_search", query = cleanName!!, page = 1, perPage = 1)
+                }
+            }.getOrNull()
+
+            val doc = typesenseResult?.hits?.firstOrNull()?.document
+            val foundSlug = doc?.slug?.trim()?.takeIf { it.isNotBlank() }
+            if (foundSlug != null) {
+                cacheCategorySlug(doc.id ?: cleanId, doc.name ?: cleanName, foundSlug)
+                return foundSlug
+            }
+        }
+
+        val fallbackSlug = KickApiHelper.toCategorySlug(cleanName)
+        if (!fallbackSlug.isNullOrBlank()) {
+            cacheCategorySlug(cleanId, cleanName, fallbackSlug)
+        }
+        return fallbackSlug
+    }
+
+    fun cacheCategoryTags(id: String?, slug: String?, name: String?, tags: List<String>?) {
+        val cleanTags = tags?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: return
+        id?.trim()?.takeIf { it.isNotBlank() }?.let { categoryTagsById[it] = cleanTags }
+        slug?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { categoryTagsBySlug[it] = cleanTags }
+        name?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { categoryTagsByName[it] = cleanTags }
+    }
+
+    fun getCachedCategoryTags(id: String?, slug: String?, name: String? = null): List<String>? {
+        id?.trim()?.takeIf { it.isNotBlank() }?.let { categoryTagsById[it] }?.let { return it }
+        slug?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { categoryTagsBySlug[it] }?.let { return it }
+        name?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { categoryTagsByName[it] }?.let { return it }
+        return null
+    }
+
+    suspend fun resolveCategoryTags(id: String?, slug: String?, name: String? = null): List<String>? {
+        getCachedCategoryTags(id, slug, name)?.let { return it }
+        val resolvedSlug = slug ?: getCachedCategorySlug(id) ?: getCachedCategorySlugByName(name)
+        if (!resolvedSlug.isNullOrBlank()) {
+            return getSubcategory(resolvedSlug)?.tags
+        }
+        return null
+    }
+
+    fun getCachedChannelEventTitle(channelId: String?): String? {
+        val cleanId = channelId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return channelEventCache[cleanId]?.second
+    }
+
+    suspend fun getChannelEventTitle(channelId: String?): String? = withContext(Dispatchers.IO) {
+        val id = channelId?.trim()?.takeIf { it.isNotEmpty() } ?: return@withContext null
+        val now = System.currentTimeMillis()
+        channelEventCache[id]?.let { (cachedAt, eventTitle) ->
+            if (now - cachedAt <= channelEventCacheTtlMs) {
+                return@withContext eventTitle
+            }
+        }
+        runCatching {
+            val response = getRaw("https://web.kick.com/api/v1/channels/$id/event")
+            val element = json.parseToJsonElement(response)
+            val dataObj = (element as? JsonObject)?.objOrNull("data")
+            val phase = dataObj?.primitiveOrNull("phase")
+            val title = if (phase == "live" || phase == "upcoming") {
+                dataObj.primitiveOrNull("title")
+            } else null
+            channelEventCache[id] = now to title
+            publishChannelEventTitles()
+            title
+        }.getOrElse {
+            if (it is CancellationException) throw it
+            channelEventCache[id] = now to null
+            null
+        }
+    }
+
+    suspend fun getSearchEvents(): List<KickEvent> {
+        searchEventsCache?.let { (cachedAt, events) ->
+            if (System.currentTimeMillis() - cachedAt <= searchCacheTtlMs) return events
+        }
+        val response = get<KickEventsResponse>("https://web.kick.com/api/v1/events/browse")
+        searchEventsCache = System.currentTimeMillis() to response.data.events
+        return response.data.events
+    }
+
+    suspend fun getEventStreams(eventId: String, cursor: String?): KickEventStreamsData {
+        val query = cursor?.let { encodeQuery(mapOf("cursor" to it)) }.orEmpty()
+        return get<KickEventStreamsResponse>(
+            "https://web.kick.com/api/v1/events/${urlEncode(eventId)}/streams$query"
+        ).data
+    }
+
+    private suspend fun searchTypesense(
+        preset: String,
+        query: String,
+        page: Int,
+        perPage: Int,
+        filterBy: String? = null,
+    ): KickTypesenseResult {
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.isBlank() && filterBy.isNullOrBlank()) {
+            return KickTypesenseResult()
+        }
+        val cacheKey = "$preset:$page:$perPage:${filterBy.orEmpty()}:${normalizedQuery.lowercase(Locale.ROOT)}"
+        val now = System.currentTimeMillis()
+        typesenseSearchCache[cacheKey]?.let { (cachedAt, cachedResult) ->
+            if (now - cachedAt <= searchCacheTtlMs) {
+                return cachedResult
+            }
+        }
+        val request = KickMultiSearchRequest(
+            searches = listOf(
+                KickTypesenseQuery(
+                    preset = preset,
+                    q = normalizedQuery,
+                    page = page,
+                    perPage = perPage,
+                    filterBy = filterBy,
+                )
+            )
+        )
+        val bodyJson = json.encodeToString(KickMultiSearchRequest.serializer(), request)
+        val response = executeTypesenseMultiSearch(bodyJson)
+        val result = response.results.firstOrNull() ?: KickTypesenseResult()
+        typesenseSearchCache[cacheKey] = System.currentTimeMillis() to result
+        return result
+    }
+
+    private suspend fun executeTypesenseMultiSearch(bodyJson: String): KickMultiSearchResponse = withContext(Dispatchers.IO) {
+        val url = "https://search.kick.com/multi_search"
+        val request = Request.Builder()
+            .url(url)
+            // gitleaks:allow — Kick's public client-side search key, same one kick.com sends in browsers; ships in every APK
+            .header("X-Typesense-Api-Key", "nXIMW0iEN6sMujFYjFuhdrSwVow3pDQu")
+            .header("Content-Type", "application/json")
+            .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull()))
+            .build()
+        okHttpClient.newCall(request).useCancellable { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Typesense search failed (${response.code})")
+            }
+            val raw = response.body.string()
+            json.decodeFromString(KickMultiSearchResponse.serializer(), raw)
+        }
+    }
+
+    suspend fun getFollowedChannelsWebPage(cursor: String? = null, requireComplete: Boolean = false): KickFollowedChannelsPage = withContext(Dispatchers.IO) {
+        val url = buildString {
+            append("https://kick.com/api/v2/channels/followed-page")
+            if (!cursor.isNullOrBlank()) {
+                append("?cursor=")
+                append(urlEncode(cursor))
+            }
+        }
+        if (BuildConfig.DEBUG) {
+            Log.i(tag, "Kick follow import request url=$url cursor=${cursor ?: "<initial>"}")
+        }
+        KickFollowSnapshot.parsePage(executeKickWebSessionRequest(url), requireComplete).also { page ->
+            Log.i(tag, "Kick follow import response channels=${page.channels.size} hasNextPage=${page.nextCursor != null}")
+        }
+    }
+
+    suspend fun getFollowedChannelsWithStoredAuth(networkLibrary: String?): List<KickFollowedChannel> = withContext(Dispatchers.IO) {
+        val collected = LinkedHashMap<String, KickFollowedChannel>()
+        var cursor: String? = null
+        do {
+            val page = try {
+                getFollowedChannelsWebPage(cursor)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                val authHeader = getKickPublicApiHeadersWithRefresh(networkLibrary)[C.HEADER_TOKEN]
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw error
+                getFollowedChannelsAuthorizedPage(authHeader = authHeader, cursor = cursor)
+            }
+            page.channels.forEach { channel ->
+                val key = channel.login.trim().lowercase(Locale.ROOT)
+                if (key.isNotBlank()) {
+                    collected[key] = channel
+                }
+            }
+            val nextCursor = page.nextCursor?.takeIf { it.isNotBlank() }
+            cursor = nextCursor?.takeIf { it != cursor }
+        } while (!cursor.isNullOrBlank())
+        collected.values.toList()
+    }
+
+    suspend fun getFollowedChannelsForSync(networkLibrary: String?, expectedAccountId: String): List<KickFollowedChannel> = withContext(Dispatchers.IO) {
+        suspend fun websiteAccountId(): String? {
+            val root = json.parseToJsonElement(executeKickWebSessionRequest("https://kick.com/api/v1/user")) as? JsonObject
+            return (root?.get("id") as? JsonPrimitive)?.contentOrNull
+        }
+        val websiteMatches = try {
+            websiteAccountId() == expectedAccountId
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            false
+        }
+        if (websiteMatches) {
+            val channels = KickFollowSnapshot.collect { cursor -> getFollowedChannelsWebPage(cursor, requireComplete = true) }
+            if (websiteAccountId() != expectedAccountId) throw IOException("Kick follow session changed")
+            channels
+        } else {
+            val authHeader = getKickPublicApiHeadersWithRefresh(networkLibrary)[C.HEADER_TOKEN]
+                ?.takeIf { it.isNotBlank() } ?: throw IOException("Kick follow login unavailable")
+            val user = resolveKickCurrentUser(authHeader.removePrefix("Bearer "))
+            if (user?.id != expectedAccountId) throw IOException("Kick follow account mismatch")
+            KickFollowSnapshot.collect { cursor -> getFollowedChannelsAuthorizedPage(authHeader, cursor, requireComplete = true) }
+        }
+    }
+
+    suspend fun getUserLiveFollowedStreams(): List<Stream> = withContext(Dispatchers.IO) {
+        val root = json.parseToJsonElement(
+            executeKickWebSessionRequest("https://kick.com/api/v1/user/livestreams")
+        ) as? JsonArray ?: throw IOException("Invalid Kick live followed response")
+        val parsed = root.mapNotNull { element ->
+            val item = element as? JsonObject ?: return@mapNotNull null
+            val channel = item.objOrNull("channel")
+            val channelUser = channel?.objOrNull("user")
+            val category = item.arrayOrNull("categories")?.firstOrNull() as? JsonObject
+            val categoryId = category?.firstLongOrNull("id", "category_id")?.toString()
+            val categoryName = category?.primitiveOrNull("name")
+            val categorySlug = category?.primitiveOrNull("slug")
+                ?: categoryId?.let { getCachedCategorySlug(it) }
+                ?: KickApiHelper.toCategorySlug(categoryName)
+            val thumbnail = item.objOrNull("thumbnail")
+            cacheCategorySlug(categoryId, categoryName, categorySlug)
+
+            val rawTags = item.arrayOrNull("tags")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            val rawCategoryTags = category?.arrayOrNull("tags")?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            cacheCategoryTags(categoryId, categorySlug, categoryName, rawCategoryTags)
+            val lang = item.primitiveOrNull("language")
+            val isMature = item.booleanOrNull("is_mature") == true
+            val baseTags = buildList {
+                lang?.takeIf { it.isNotBlank() }?.let(::add)
+                if (isMature) add("18+")
+                rawTags?.filter { it.isNotBlank() }?.let(::addAll)
+            }.distinct()
+
+            val channelId = item.firstLongOrNull("channel_id")?.toString()
+                ?: channel?.firstLongOrNull("id")?.toString()
+            val streamChannelLogin = channel?.primitiveOrNull("slug")
+                ?: item.primitiveOrNull("channel_slug")
+                ?: channelUser?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                ?: channel?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+            val streamChannelName = channelUser?.primitiveOrNull("username")
+                ?: channel?.primitiveOrNull("name")
+                ?: channel?.primitiveOrNull("username")
+                ?: item.primitiveOrNull("channel_name")
+                ?: channel?.primitiveOrNull("slug")
+                ?: streamChannelLogin
+            val streamProfileImage = channelUser?.primitiveOrNull("profile_pic")
+                ?: channelUser?.primitiveOrNull("profile_picture")
+                ?: channelUser?.primitiveOrNull("profilepic")
+                ?: channelUser?.primitiveOrNull("profilePic")
+                ?: channel?.primitiveOrNull("profile_picture")
+                ?: channel?.primitiveOrNull("profile_pic")
+                ?: channel?.primitiveOrNull("profilepic")
+                ?: channel?.primitiveOrNull("profilePic")
+            val streamThumbnail = thumbnail?.primitiveOrNull("src")
+                ?: thumbnail?.primitiveOrNull("url")
+                ?: item.primitiveOrNull("thumbnail_url")
+                ?: item.primitiveOrNull("thumbnail")
+
+            Stream(
+                id = item.firstLongOrNull("id")?.toString(),
+                source = C.KICK,
+                channelId = channelId,
+                channelLogin = streamChannelLogin,
+                channelName = streamChannelName,
+                playbackUrl = channel?.primitiveOrNull("playback_url") ?: item.primitiveOrNull("playback_url"),
+                gameId = categoryId,
+                gameSlug = categorySlug,
+                gameName = categoryName,
+                title = item.primitiveOrNull("session_title") ?: item.primitiveOrNull("title"),
+                viewerCount = item.intOrNull("viewer_count") ?: item.intOrNull("viewers"),
+                startedAt = normalizeDate(item.primitiveOrNull("start_time") ?: item.primitiveOrNull("created_at")),
+                thumbnailUrl = streamThumbnail,
+                profileImageUrl = streamProfileImage,
+                tags = baseTags.ifEmpty { null },
+            ).takeIf { !it.channelLogin.isNullOrBlank() || !it.channelId.isNullOrBlank() }
+        }
+
+        coroutineScope {
+            parsed.map { stream ->
+                async {
+                    val eventTitle = stream.channelId?.let { getChannelEventTitle(it) }
+                    if (!eventTitle.isNullOrBlank()) {
+                        stream.eventTitle = eventTitle
+                        stream.tags = buildList {
+                            add(eventTitle)
+                            stream.tags?.let { addAll(it) }
+                        }.distinct()
+                    }
+                    stream
+                }
+            }.awaitAll()
+        }
+    }
+
+    fun getCachedChannel(channelSlugOrId: String): KickChannelResponse? {
+        val normalizedKey = channelSlugOrId.trim().lowercase(Locale.ROOT)
+        return channelCache[normalizedKey]?.second
+    }
+
+    suspend fun getChannelLinks(channelSlug: String): List<KickChannelLink> {
+        return get("https://kick.com/api/v2/channels/${urlEncode(channelSlug.trim())}/links")
+    }
+
+    suspend fun getChannel(
+        channelSlug: String,
+        prefetchBadgeCatalog: Boolean = true,
+        forceRefresh: Boolean = false,
+    ): KickChannelResponse {
+        val normalizedKey = channelSlug.trim().lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            channelCache[normalizedKey]?.let { (cachedAt, cachedChannel) ->
+                if (now - cachedAt <= channelCacheTtlMs) {
+                    return cachedChannel
+                }
+            }
+        }
+        return coalesceChannelRequest(inFlightChannelRequests, normalizedKey) {
+            val decoded = json.decodeFromString<KickChannelResponse>(
+                getRaw("https://kick.com/api/v2/channels/${urlEncode(channelSlug)}")
+            )
+            decoded.also { channel ->
+                val cachedAt = System.currentTimeMillis()
+                channelCache[normalizedKey] = cachedAt to channel
+                channel.slug?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { channelCache[it] = cachedAt to channel }
+                channel.id?.toString()?.takeIf { it.isNotBlank() }?.let { channelCache[it] = cachedAt to channel }
+                val livestream = channel.livestream
+                channelLivestreamCache[normalizedKey] = cachedAt to livestream
+                channel.slug?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { channelLivestreamCache[it] = cachedAt to livestream }
+                channel.id?.toString()?.takeIf { it.isNotBlank() }?.let { channelLivestreamCache[it] = cachedAt to livestream }
+                if (livestream != null) {
+                    val chId = channel.id?.toString() ?: (channel.userId ?: channel.user?.id)?.toString()
+                    if (chId != null) {
+                        livestreamPrefetchScope.launch {
+                            runCatching { getChannelEventTitle(chId) }
+                        }
+                    }
+                }
+                val changed = cacheKickBadgeUrls(channel)
+                if (changed) {
+                    schedulePersistBadgeCache()
+                }
+                if (prefetchBadgeCatalog) {
+                    maybeRefreshKickBadgeCatalogInBackground(channel)
+                }
+            }
+        }
+    }
+
+    private fun getFollowedChannelsAuthorizedPage(authHeader: String, cursor: String?, requireComplete: Boolean = false): KickFollowedChannelsPage {
+        val url = buildString {
+            append(if (requireComplete) "https://kick.com/api/v2/channels/followed-page" else "https://kick.com/api/v2/channels/followed")
+            if (!cursor.isNullOrBlank()) {
+                append("?cursor=")
+                append(urlEncode(cursor))
+            }
+        }
+        val requestBuilder = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36")
+            .header("Origin", "https://kick.com")
+            .header("Referer", "https://kick.com/")
+            .header("Accept", "application/json, text/plain, */*")
+            .header("x-kick-platform", "web")
+            .header(C.HEADER_TOKEN, authHeader)
+        return okHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful) {
+                throw IOException("Kick followed auth request failed (${response.code}) for $url: ${body.take(200)}")
+            }
+            KickFollowSnapshot.parsePage(body, requireComplete)
+        }
+    }
+
+    suspend fun getUserCardDetails(
+        channelSlug: String?,
+        userSlug: String,
+        knownCreatedAt: String? = null,
+    ): KickUserCardDetails = withContext(Dispatchers.IO) {
+        val normalizedUserSlug = userSlug.trim()
+        if (normalizedUserSlug.isBlank()) return@withContext KickUserCardDetails()
+
+        val contextSlug = channelSlug?.trim()?.takeIf { it.isNotBlank() } ?: normalizedUserSlug
+        val card = runCatching {
+            json.parseToJsonElement(
+                getRaw(
+                    "https://kick.com/api/v2/channels/${urlEncode(contextSlug)}/users/${urlEncode(normalizedUserSlug)}",
+                    isKickWeb = true,
+                )
+            ).jsonObject
+        }.getOrNull()
+        val createdAt = knownCreatedAt ?: (card?.firstPrimitiveOrNull("created_at", "createdAt")
+            ?: card?.objOrNull("user")?.firstPrimitiveOrNull("created_at", "createdAt"))?.let(::normalizeDate)
+        val followingSince = if (contextSlug.equals(normalizedUserSlug, true)) null else {
+            (card?.firstPrimitiveOrNull("following_since", "followed_at", "followedAt")
+                ?: card?.objOrNull("user")?.firstPrimitiveOrNull("following_since", "followed_at", "followedAt"))?.let(::normalizeDate)
+        }
+
+        KickUserCardDetails(
+            createdAt = createdAt,
+            followingSince = followingSince
+        )
+    }
+
+    /**
+     * Returns null when the relationship could not be fetched (network failure, non-JSON
+     * response). Callers must not read a null result as "not following".
+     */
+    suspend fun getChannelUserRelationship(
+        channelSlug: String,
+        userSlug: String,
+    ): KickChannelUserRelationship? = withContext(Dispatchers.IO) {
+        val normalizedChannelSlug = channelSlug.trim()
+        val normalizedUserSlug = userSlug.trim()
+        if (normalizedChannelSlug.isBlank() || normalizedUserSlug.isBlank()) {
+            return@withContext KickChannelUserRelationship()
+        }
+        if (normalizedChannelSlug.equals(normalizedUserSlug, ignoreCase = true)) {
+            return@withContext KickChannelUserRelationship(
+                isChannelOwner = true,
+                isModerator = true,
+            )
+        }
+        runCatching {
+            val root = json.parseToJsonElement(
+                getRaw(
+                    "https://kick.com/api/v2/channels/${urlEncode(normalizedChannelSlug)}/users/${urlEncode(normalizedUserSlug)}",
+                    isKickWeb = true
+                )
+            ).jsonObject
+            val followingSince = (root.firstPrimitiveOrNull("following_since", "followed_at", "followedAt")
+                ?: root.objOrNull("user")?.firstPrimitiveOrNull("following_since", "followed_at", "followedAt"))
+                ?.let(::normalizeDate)
+            val subscribedFor = root.intOrNull("subscribed_for")
+                ?: root.objOrNull("user")?.intOrNull("subscribed_for") ?: 0
+            val isModerator = root.firstBooleanOrNull("is_moderator", "isModerator") ?: false
+            val isChannelOwner = root.firstBooleanOrNull("is_channel_owner", "isChannelOwner") ?: false
+            val bannedObj = root.objOrNull("banned")
+            val isBanned = bannedObj != null || root.firstBooleanOrNull("banned") == true
+            val banReason = bannedObj?.firstPrimitiveOrNull("reason", "text")
+
+            KickChannelUserRelationship(
+                followingSince = followingSince,
+                subscribedFor = subscribedFor,
+                isModerator = isModerator,
+                isChannelOwner = isChannelOwner,
+                isBanned = isBanned,
+                banReason = banReason,
+            )
+        }.getOrNull()
+    }
+
+    suspend fun canAccessKickSubscriberEmotes(channelSlug: String): Boolean = withContext(Dispatchers.IO) {
+        val normalizedSlug = channelSlug.trim()
+        if (normalizedSlug.isBlank()) return@withContext false
+        val cacheKey = accountCacheKey() + "|" + normalizedSlug.lowercase(Locale.ROOT)
+        kickSubscriberAccessCache[cacheKey]?.let { (cachedAt, cachedValue) ->
+            if (System.currentTimeMillis() - cachedAt <= kickSubscriberAccessCacheTtlMs) {
+                return@withContext cachedValue
+            }
+        }
+        val currentLogin = context.tokenPrefs().getString(C.KICK_USER_LOGIN, null)?.takeIf { it.isNotBlank() }
+            ?: context.tokenPrefs().getString(C.USERNAME, null)?.takeIf { it.isNotBlank() }
+        if (currentLogin.equals(normalizedSlug, ignoreCase = true)) {
+            kickSubscriberAccessCache[cacheKey] = System.currentTimeMillis() to true
+            return@withContext true
+        }
+        if (!hasKickWebsiteSessionCookie()) {
+            kickSubscriberAccessCache[cacheKey] = System.currentTimeMillis() to false
+            return@withContext false
+        }
+        val root = runCatching {
+            json.parseToJsonElement(
+                executeKickWebSessionRequest("https://kick.com/api/v2/channels/${urlEncode(normalizedSlug)}/me")
+            )
+        }.getOrNull() ?: return@withContext false
+        val canAccess = findBooleanRecursive(
+            root,
+            setOf(
+                "is_subscribed",
+                "subscribed",
+                "is_subscriber",
+                "subscriber",
+                "subscription_active",
+                "is_subscription_active",
+                "viewer_is_subscribed",
+            )
+        ) == true || findPrimitiveRecursive(
+            root,
+            setOf("subscription_status", "subscriber_status", "status")
+        )?.equals("active", ignoreCase = true) == true
+        kickSubscriberAccessCache[cacheKey] = System.currentTimeMillis() to canAccess
+        canAccess
+    }
+
+    suspend fun loadKickNativeEmoteGroups(
+        channelSlug: String,
+        includeCurrentChannelSubscriberEmotes: Boolean,
+    ): List<KickEmoteGroup> = withContext(Dispatchers.IO) {
+        val normalizedSlug = channelSlug.trim()
+        if (normalizedSlug.isBlank()) {
+            return@withContext emptyList()
+        }
+        val normalizedCurrentSlug = normalizedSlug.lowercase(Locale.ROOT)
+        val cacheKey = accountCacheKey() + "|" + normalizedCurrentSlug
+        val cached = kickEmoteCatalogCache[cacheKey]?.takeIf { (cachedAt, _) ->
+            System.currentTimeMillis() - cachedAt <= kickEmoteCatalogCacheTtlMs
+        }?.second
+        val root = cached ?: fetchKickEmoteCatalog(normalizedSlug)?.also {
+            kickEmoteCatalogCache[cacheKey] = System.currentTimeMillis() to it
+        } ?: return@withContext emptyList()
+        val groups = mutableListOf<KickEmoteGroup>()
+        root.forEachIndexed { index, groupElement ->
+            val group = groupElement as? JsonObject ?: return@forEachIndexed
+            val groupSlug = group.firstPrimitiveOrNull("slug")?.trim()?.lowercase(Locale.ROOT)
+            val rawTitle = group.firstPrimitiveOrNull("name")
+                ?: group.objOrNull("user")?.firstPrimitiveOrNull("username")
+                ?: group.firstPrimitiveOrNull("slug")
+                ?: "Kick ${index + 1}"
+            val groupId = group.firstPrimitiveOrNull("slug", "id")?.takeIf { it.isNotBlank() } ?: rawTitle
+            val isCurrentChannelGroup = groupSlug == normalizedCurrentSlug
+            val emotes = group.arrayOrNull("emotes").orEmpty()
+            val deduped = LinkedHashMap<String, Emote>()
+            emotes.forEach { emoteElement ->
+                val emote = emoteElement as? JsonObject ?: return@forEach
+                val id = emote.firstPrimitiveOrNull("id")?.takeIf { it.isNotBlank() } ?: return@forEach
+                val name = emote.firstPrimitiveOrNull("name")?.takeIf { it.isNotBlank() } ?: return@forEach
+                val subscribersOnly = emote["subscribers_only"]?.asBooleanOrNull() == true
+                if (subscribersOnly && isCurrentChannelGroup && !includeCurrentChannelSubscriberEmotes) {
+                    return@forEach
+                }
+                deduped.putIfAbsent(
+                    name,
+                    Emote(
+                        name = name,
+                        kickId = id,
+                        url1x = "https://files.kick.com/emotes/$id/fullsize",
+                        url2x = "https://files.kick.com/emotes/$id/fullsize",
+                        url3x = "https://files.kick.com/emotes/$id/fullsize",
+                        url4x = "https://files.kick.com/emotes/$id/fullsize",
+                        isAnimated = true,
+                    )
+                )
+            }
+            if (deduped.isNotEmpty()) {
+                groups += KickEmoteGroup(
+                    id = groupId,
+                    title = rawTitle,
+                    emotes = deduped.values.toList(),
+                )
+            }
+        }
+        groups.sortedWith(
+            compareBy<KickEmoteGroup> { group ->
+                when {
+                    group.id.equals(normalizedCurrentSlug, ignoreCase = true) -> 0
+                    group.id.equals("Collectibles", ignoreCase = true) || group.title.equals("Collectibles", ignoreCase = true) -> 1
+                    group.title.equals("Global", ignoreCase = true) -> 3
+                    group.title.equals("Emojis", ignoreCase = true) || group.id.equals("Emoji", ignoreCase = true) -> 4
+                    else -> 2
+                }
+            }.thenBy { it.title.lowercase(Locale.ROOT) }
+        )
+    }
+
+    private suspend fun fetchKickEmoteCatalog(slug: String): JsonArray? {
+        val url = "https://kick.com/emotes/${urlEncode(slug)}"
+        val root = runCatching {
+            json.parseToJsonElement(executeKickWebSessionRequest(url, requireAuth = false))
+        }.recoverCatching {
+            if (it is CancellationException) throw it
+            json.parseToJsonElement(getRaw(url, isKickWeb = true))
+        }.onFailure {
+            if (it is CancellationException) throw it
+        }.getOrNull()
+        return (root as? JsonArray) ?: (root as? JsonObject)?.arrayOrNull("data")
+    }
+
+    fun clearKickEmoteGroupsCache() {
+        kickEmoteCatalogCache.clear()
+    }
+
+    suspend fun getChannelPointRewards(
+        channelSlug: String?,
+        channelId: String? = null,
+        forceRefresh: Boolean = false,
+    ): ChannelPointRewardsResult {
+        val cacheKey = listOfNotNull(
+            accountCacheKey(),
+            channelId?.trim()?.takeIf { it.isNotBlank() },
+            channelSlug?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+        ).joinToString("|")
+        if (cacheKey.isNotBlank() && !forceRefresh) {
+            channelPointRewardsCache[cacheKey]?.let { (cachedAt, cached) ->
+                if (System.currentTimeMillis() - cachedAt <= channelPointRewardsCacheTtlMs) {
+                    return cached
+                }
+            }
+        }
+        val hasKickWebsiteSession = hasKickWebsiteSessionCookie()
+        // Reading the user's points balance requires a genuine kick.com website session
+        // (a session_token cookie set by an actual kick.com login, e.g. via
+        // Follow-import or a dedicated login). A cookie presence alone is not enough — and an
+        // OAuth/integrity `auth-token` cookie is NOT a session and always 401s /points: /me and
+        // /points. Gate balance probes on the real-session check so we never spam anonymous 401s.
+        val hasRealSession = hasKickWebsiteSession
+        val normalizedChannelSlug = channelSlug?.trim()?.takeIf { it.isNotBlank() }
+        val normalizedChannelId = channelId?.trim()?.takeIf { it.isNotBlank() }
+        val candidates = KickApiCandidateUtils.buildChannelPointRewardCandidates(
+            channelSlug = normalizedChannelSlug,
+            channelId = normalizedChannelId,
+            hasKickWebsiteSession = hasRealSession,
+            privateWebAuthUsable = hasRealSession,
+        )
+        Log.i(
+            pointsDebugTag,
+            "channel points fetch started slug=${normalizedChannelSlug ?: "<none>"} id=${normalizedChannelId ?: "<none>"} websiteSession=$hasKickWebsiteSession candidates=${candidates.size}",
+        )
+        var best = ChannelPointRewardsResult()
+        for (url in candidates) {
+            Log.i(pointsDebugTag, "channel points trying url=$url")
+            if (isKickFeatureDebugEnabled()) {
+                val cookieHeader = getKickCookieHeader()
+                val cookieNames = cookieHeader
+                    ?.split(';')
+                    ?.map { it.substringBefore('=').trim() }
+                    ?.joinToString(",")
+                    .orEmpty()
+                val auth = cookieHeader?.let { extractKickWebAuthToken(it) }?.takeIf { it.isNotBlank() } != null
+                val xsrf = cookieHeader?.let { extractKickXsrfToken(it) }?.takeIf { it.isNotBlank() } != null
+                Log.d(pointsDebugTag, "probe-auth url=$url cookies=[$cookieNames] auth=$auth xsrf=$xsrf")
+            }
+            val rawResult = runCatching {
+                executeKickWebSessionRequest(url)
+            }
+            val raw = rawResult.getOrNull()
+            if (raw == null) {
+                Log.i(pointsDebugTag, "channel points request failed url=$url error=${rawResult.exceptionOrNull()?.message ?: "unknown"}")
+                if (isKickFeatureDebugEnabled()) {
+                    Log.d(
+                        pointsDebugTag,
+                        "rewards url=$url failed=${rawResult.exceptionOrNull()?.message ?: "unknown"}"
+                    )
+                }
+                continue
+            }
+            val trimmed = raw.trimStart()
+            if (trimmed.startsWith("<!DOCTYPE html", ignoreCase = true) || trimmed.startsWith("<html", ignoreCase = true)) {
+                if (isKickFeatureDebugEnabled()) {
+                    Log.d(pointsDebugTag, "rewards url=$url ignored=html-shell")
+                }
+                continue
+            }
+            val root = runCatching { json.parseToJsonElement(raw) }.getOrNull()
+            val result = root?.let(::parseChannelPointRewardsResponse)
+                ?: runCatching { parseChannelPointRewardsResponse(raw) }.getOrNull()
+                ?: continue
+            Log.i(
+                pointsDebugTag,
+                "channel points parsed url=$url balance=${result.balance ?: "null"} rewards=${result.rewards.size} available=${result.available}",
+            )
+            if (isKickFeatureDebugEnabled()) {
+                Log.d(
+                    pointsDebugTag,
+                    "rewards url=$url topLevel=${summarizeTopLevelKeys(root)} rewards=${result.rewards.size} available=${result.available} balance=${result.balance ?: "null"} balanceKeys=${findBalanceKeyPaths(root).take(6)} sample=${extractRewardsSample(root)} raw=${raw.compactDebugSnippet()}"
+                )
+            }
+            best = best.merge(result)
+            if (KickApiCandidateUtils.shouldStopChannelPointFetch(best.rewards.size, best.available)) {
+                break
+            }
+        }
+        return best.also { result ->
+            Log.i(
+                pointsDebugTag,
+                "channel points fetch finished slug=${normalizedChannelSlug ?: "<none>"} id=${normalizedChannelId ?: "<none>"} balance=${result.balance ?: "null"} rewards=${result.rewards.size} available=${result.available}",
+            )
+            if (cacheKey.isNotBlank()) {
+                channelPointRewardsCache[cacheKey] = System.currentTimeMillis() to result
+            }
+        }
+    }
+
+    suspend fun getKickEventSubscriptions(
+        networkLibrary: String?,
+        broadcasterUserId: Long? = null,
+    ): List<KickEventSubscription> = withContext(Dispatchers.IO) {
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.getEventSubscriptions(accessToken, broadcasterUserId)
+    }
+
+    suspend fun createKickEventSubscriptions(
+        networkLibrary: String?,
+        events: List<KickEventSubscriptionRequestItem>,
+        broadcasterUserId: Long? = null,
+        method: String = "webhook",
+    ): List<KickEventSubscriptionCreateResult> = withContext(Dispatchers.IO) {
+        KickOfficialApiValidationUtils.validateEventSubscriptionCreate(events)
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.createEventSubscriptions(
+            accessToken = accessToken,
+            events = events,
+            broadcasterUserId = broadcasterUserId,
+            method = method,
+        )
+    }
+
+    suspend fun deleteKickEventSubscriptions(
+        networkLibrary: String?,
+        ids: List<String>,
+    ) = withContext(Dispatchers.IO) {
+        val normalizedIds = ids.map(String::trim).filter(String::isNotBlank)
+        require(normalizedIds.isNotEmpty()) { "Select at least one event subscription." }
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.deleteEventSubscriptions(accessToken, normalizedIds)
+    }
+
+    suspend fun deleteOfficialChatMessage(
+        networkLibrary: String?,
+        messageId: String,
+    ) = withContext(Dispatchers.IO) {
+        val normalizedMessageId = messageId.trim()
+        require(normalizedMessageId.isNotBlank()) { "Message id is required." }
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.deleteChatMessage(accessToken, normalizedMessageId)
+    }
+
+    suspend fun banOfficialUser(
+        networkLibrary: String?,
+        broadcasterUserId: Long,
+        targetUserId: Long,
+        // Kick official API POST /public/v1/moderation/bans: duration is in MINUTES (1..10080).
+        durationMinutes: Int? = null,
+        reason: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.postModerationBan(
+            accessToken = accessToken,
+            request = KickOfficialModerationBanRequest(
+                broadcasterUserId = broadcasterUserId,
+                userId = targetUserId,
+                duration = durationMinutes,
+                reason = reason?.trim()?.takeIf { it.isNotBlank() },
+            )
+        )
+    }
+
+    suspend fun unbanOfficialUser(
+        networkLibrary: String?,
+        broadcasterUserId: Long,
+        targetUserId: Long,
+    ) = withContext(Dispatchers.IO) {
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.deleteModerationBan(
+            accessToken = accessToken,
+            request = KickOfficialModerationDeleteBanRequest(
+                broadcasterUserId = broadcasterUserId,
+                userId = targetUserId,
+            )
+        )
+    }
+
+    suspend fun getOfficialChannels(
+        networkLibrary: String?,
+        broadcasterUserIds: List<Long>? = null,
+        slugs: List<String>? = null,
+    ): List<KickOfficialChannel> = withContext(Dispatchers.IO) {
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.getChannels(
+            accessToken = accessToken,
+            broadcasterUserIds = broadcasterUserIds,
+            slugs = slugs,
+        )
+    }
+
+    suspend fun resolveUserIdBySlug(networkLibrary: String?, slug: String): Long? = withContext(Dispatchers.IO) {
+        val normalizedSlug = slug.trim().removePrefix("@").lowercase(Locale.ROOT)
+        if (normalizedSlug.isBlank()) return@withContext null
+        val token = runCatching { requireKickAccessToken(networkLibrary) }.getOrNull()
+        if (!token.isNullOrBlank()) {
+            runCatching {
+                kickOfficialApiClient.getChannels(accessToken = token, slugs = listOf(normalizedSlug))
+                    .firstOrNull()?.broadcasterUserId
+            }.getOrNull()?.let { return@withContext it }
+        }
+        runCatching {
+            val channel = getChannel(normalizedSlug)
+            channel.userId ?: channel.user?.id ?: channel.id
+        }.getOrNull()
+    }
+
+    suspend fun deleteKickChatMessage(
+        chatroomId: String,
+        messageId: String,
+    ) = withContext(Dispatchers.IO) {
+        val cid = chatroomId.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("chatroomId is required")
+        val mid = messageId.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("messageId is required")
+        val url = "https://kick.com/api/v2/chatrooms/$cid/messages/$mid"
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val mobileToken = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Kick login is required.")
+            val request = createKickMobileRequestBuilder(url, mobileToken)
+                .delete()
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.code == 401) throw KickAuthRequestException.HttpFailure(401)
+                if (!response.isSuccessful && response.code != 404) {
+                    throw IOException(parseKickMobileError(response.code, response.body.string()))
+                }
+            }
+        } else {
+            executeKickWebSessionRequest(url, method = "DELETE")
+        }
+    }
+
+    suspend fun banKickChannelUser(
+        channelSlug: String,
+        targetUsername: String,
+        permanent: Boolean = true,
+        durationMinutes: Int? = null,
+        reason: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channelSlug is required")
+        val username = targetUsername.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("targetUsername is required")
+        val payload = JSONObject().apply {
+            put("banned_username", username)
+            put("permanent", permanent)
+            if (!reason.isNullOrBlank()) {
+                put("reason", reason)
+            }
+            if (!permanent && durationMinutes != null && durationMinutes > 0) {
+                // kick.com web sends duration in MINUTES (its Timeout listener posts {duration: minutes}).
+                put("duration", durationMinutes)
+            }
+        }.toString()
+        val url = "https://kick.com/api/v2/channels/${urlEncode(slug)}/bans"
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val mobileToken = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Kick login is required.")
+            val request = createKickMobileRequestBuilder(url, mobileToken)
+                .header("Content-Type", "application/json")
+                .post(payload.toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.code == 401) throw KickAuthRequestException.HttpFailure(401)
+                if (!response.isSuccessful) {
+                    throw IOException(parseKickMobileError(response.code, response.body.string()))
+                }
+            }
+        } else {
+            executeKickWebSessionRequest(url, body = payload, post = true)
+        }
+    }
+
+    /**
+     * Executes a native Kick chat command (what kick.com web runs when you type a
+     * "/" command in chat), e.g. command="slow", parameter="on 30".
+     * Endpoint and payload verified against kick.com web frontend:
+     * POST api/v2/channels/{slug}/chat-commands, JSON {command: "<word>", parameter?: "<rest>"}.
+     */
+    suspend fun sendKickChatCommand(
+        channelSlug: String,
+        command: String,
+        parameter: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channelSlug is required")
+        val commandName = command.trim().removePrefix("/").lowercase().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("command is required")
+        val payload = JSONObject().apply {
+            put("command", commandName)
+            if (!parameter.isNullOrBlank()) {
+                put("parameter", parameter)
+            }
+        }.toString()
+        val url = "https://kick.com/api/v2/channels/${urlEncode(slug)}/chat-commands"
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val mobileToken = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Kick login is required.")
+            val request = createKickMobileRequestBuilder(url, mobileToken)
+                .header("Content-Type", "application/json")
+                .post(payload.toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.code == 401) throw KickAuthRequestException.HttpFailure(401)
+                if (!response.isSuccessful) {
+                    val errorBody = response.body.string()
+                    if (BuildConfig.DEBUG) {
+                        Log.i(tag, "chat-commands HTTP ${response.code} payload=$payload body=${errorBody.take(600)}")
+                    }
+                    throw IOException(kickChatCommandHttpError(response.code, errorBody))
+                }
+            }
+        } else {
+            executeKickWebSessionRequest(url, body = payload, post = true)
+        }
+    }
+
+    private fun kickChatCommandHttpError(responseCode: Int, responseBody: String): String {
+        return runCatching {
+            val root = JSONObject(responseBody)
+            val message = root.optString("message")
+            val errors = root.optJSONObject("errors")
+            val details = errors?.let { json ->
+                json.keys().asSequence().mapNotNull { key ->
+                    val value = json.optJSONArray(key)?.let { array ->
+                        (0 until array.length()).joinToString(", ") { index -> array.optString(index) }
+                    } ?: json.optString(key).takeIf { it.isNotBlank() }
+                    value?.let { "$key: $it" }
+                }.joinToString("; ")
+            }
+            buildString {
+                append("HTTP $responseCode")
+                if (message.isNotBlank()) append(" - $message")
+                if (!details.isNullOrBlank()) append(" [$details]")
+            }
+        }.getOrNull() ?: "HTTP $responseCode: $responseBody"
+    }
+
+    /**
+     * Updates channel chat modes (emote-only, sub-only, followers-only, slow mode).
+     * Verified from kick.com web: PATCH api/v1/channels/{channelId}/chat/settings
+     * with nested objects; emotes_only_mode / subscribers_only_mode carry {"enabled"},
+     * slow_mode and followers_only_mode also carry duration_seconds (followers
+     * seconds = minutes*60, or 1 when minutes are 0 — exactly what web sends).
+     */
+    suspend fun updateKickChatSettings(
+        channelId: String,
+        emotesMode: Boolean? = null,
+        subscribersMode: Boolean? = null,
+        followersMode: Boolean? = null,
+        followingMinDurationMinutes: Int? = null,
+        slowMode: Boolean? = null,
+        messageIntervalSeconds: Int? = null,
+    ) = withContext(Dispatchers.IO) {
+        val id = channelId.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channelId is required")
+        val payload = JSONObject().apply {
+            emotesMode?.let { put("emotes_only_mode", JSONObject().put("enabled", it)) }
+            subscribersMode?.let { put("subscribers_only_mode", JSONObject().put("enabled", it)) }
+            followersMode?.let {
+                val minutes = followingMinDurationMinutes ?: 0
+                val seconds = if (minutes > 0) minutes * 60 else 1
+                put(
+                    "followers_only_mode",
+                    JSONObject().put("enabled", it).put("duration_seconds", seconds),
+                )
+            }
+            slowMode?.let {
+                put(
+                    "slow_mode",
+                    JSONObject().put("enabled", it).put("duration_seconds", messageIntervalSeconds ?: 1),
+                )
+            }
+        }
+        require(payload.length() > 0) { "chat settings payload is empty" }
+        Log.i(tag, "chat settings PATCH payload=$payload")
+        executeKickWebSessionRequest(
+            url = "https://web.kick.com/api/v1/channels/${urlEncode(id)}/chat/settings",
+            body = payload.toString(),
+            method = "PATCH",
+        ).let { }
+    }
+
+    /**
+     * Sets the live stream title. Verified from kick.com web: PATCH
+     * api/v2/channels/{slug}/stream-info with {"stream_title": "..."}. Requires a live stream.
+     */
+    suspend fun updateKickStreamTitle(
+        channelSlug: String,
+        streamTitle: String,
+    ) = withContext(Dispatchers.IO) {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channelSlug is required")
+        val title = streamTitle.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("streamTitle is required")
+        val payload = JSONObject().apply { put("stream_title", title) }.toString()
+        val url = "https://kick.com/api/v2/channels/${urlEncode(slug)}/stream-info"
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val mobileToken = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Kick login is required.")
+            val request = createKickMobileRequestBuilder(url, mobileToken)
+                .header("Content-Type", "application/json")
+                .patch(payload.toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.code == 401) throw KickAuthRequestException.HttpFailure(401)
+                if (!response.isSuccessful) {
+                    throw IOException(kickChatCommandHttpError(response.code, response.body.string()))
+                }
+            }
+        } else {
+            executeKickWebSessionRequest(url, body = payload, method = "PATCH")
+        }.let { }
+    }
+
+    /**
+     * Adds or removes a community role (moderator, vip, og). Verified from kick.com web:
+     * POST api/internal/v1/channels/{slug}/community/{role}s {"username": ...} to add,
+     * DELETE api/internal/v1/channels/{slug}/community/{role}s/{username} to remove.
+     */
+    private fun kickCommunityRole(role: String): String {
+        return role.trim().lowercase().takeIf { it == "moderator" || it == "vip" || it == "og" }
+            ?: throw IllegalArgumentException("unsupported community role")
+    }
+
+    suspend fun addKickChannelCommunityRole(
+        channelSlug: String,
+        role: String,
+        username: String,
+    ) = withContext(Dispatchers.IO) {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channelSlug is required")
+        val normalizedRole = kickCommunityRole(role)
+        val target = username.trim().removePrefix("@")
+        require(target.isNotBlank()) { "username is required" }
+        val payload = JSONObject().apply { put("username", target) }.toString()
+        val url = "https://kick.com/api/internal/v1/channels/${urlEncode(slug)}/community/${normalizedRole}s"
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val mobileToken = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Kick login is required.")
+            val request = createKickMobileRequestBuilder(url, mobileToken)
+                .header("Content-Type", "application/json")
+                .post(payload.toRequestBody("application/json".toMediaTypeOrNull()))
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.code == 401) throw KickAuthRequestException.HttpFailure(401)
+                if (!response.isSuccessful) {
+                    throw IOException(kickChatCommandHttpError(response.code, response.body.string()))
+                }
+            }
+        } else {
+            executeKickWebSessionRequest(url, body = payload, post = true)
+        }.let { }
+    }
+
+    suspend fun removeKickChannelCommunityRole(
+        channelSlug: String,
+        role: String,
+        username: String,
+    ) = withContext(Dispatchers.IO) {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channelSlug is required")
+        val normalizedRole = kickCommunityRole(role)
+        val target = username.trim().removePrefix("@")
+        require(target.isNotBlank()) { "username is required" }
+        val url = "https://kick.com/api/internal/v1/channels/${urlEncode(slug)}/community/${normalizedRole}s/${urlEncode(target)}"
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val mobileToken = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Kick login is required.")
+            val request = createKickMobileRequestBuilder(url, mobileToken)
+                .delete()
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.code == 401) throw KickAuthRequestException.HttpFailure(401)
+                if (!response.isSuccessful && response.code != 404) {
+                    throw IOException(kickChatCommandHttpError(response.code, response.body.string()))
+                }
+            }
+        } else {
+            executeKickWebSessionRequest(url, method = "DELETE")
+        }.let { }
+    }
+
+    suspend fun unbanKickChannelUser(
+        channelSlug: String,
+        targetUserIdOrUsername: String,
+    ) = withContext(Dispatchers.IO) {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channelSlug is required")
+        val target = targetUserIdOrUsername.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("target is required")
+        val url = "https://kick.com/api/v2/channels/${urlEncode(slug)}/bans/${urlEncode(target)}"
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val mobileToken = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Kick login is required.")
+            val request = createKickMobileRequestBuilder(url, mobileToken)
+                .delete()
+                .build()
+            okHttpClient.newCall(request).execute().use { response ->
+                if (response.code == 401) throw KickAuthRequestException.HttpFailure(401)
+                if (!response.isSuccessful && response.code != 404) {
+                    throw IOException(parseKickMobileError(response.code, response.body.string()))
+                }
+            }
+        } else {
+            executeKickWebSessionRequest(url, method = "DELETE")
+        }
+    }
+
+    private fun createKickMobileRequestBuilder(url: String, mobileToken: String): Request.Builder {
+        val cleanToken = mobileToken.removePrefix("Bearer ").trim()
+        return Request.Builder()
+            .url(url)
+            .header("User-Agent", "KickMobile/40.31.0 (com.kick.mobile; platform: android; build:40310)")
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer $cleanToken")
+            .header("x-app-platform", "Android")
+            .header("x-app-version", "40.31.0")
+            .header("x-kick-app", "mobile")
+            .header("x-req-trace", "1e3c5f7a9b2d4c8f918a723eafbd10d2")
+    }
+
+    private fun parseKickMobileError(responseCode: Int, responseBody: String): String {
+        return runCatching {
+            JSONObject(responseBody).optString("message").takeIf { it.isNotBlank() }
+        }.getOrNull() ?: "HTTP $responseCode: $responseBody"
+    }
+
+    suspend fun getOfficialChannelRewards(networkLibrary: String?): List<KickOfficialReward> = withContext(Dispatchers.IO) {
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.getChannelRewards(accessToken)
+    }
+
+    suspend fun createOfficialChannelReward(
+        networkLibrary: String?,
+        input: KickOfficialRewardCreateRequest,
+    ): KickOfficialReward = withContext(Dispatchers.IO) {
+        KickOfficialApiValidationUtils.validateCreateReward(input)
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.createChannelReward(accessToken, input)
+    }
+
+    suspend fun updateOfficialChannelReward(
+        networkLibrary: String?,
+        rewardId: String,
+        input: KickOfficialRewardUpdateRequest,
+    ): KickOfficialReward = withContext(Dispatchers.IO) {
+        KickOfficialApiValidationUtils.validateUpdateReward(input)
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.updateChannelReward(accessToken, rewardId, input)
+    }
+
+    suspend fun deleteOfficialChannelReward(
+        networkLibrary: String?,
+        rewardId: String,
+    ) = withContext(Dispatchers.IO) {
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.deleteChannelReward(accessToken, rewardId)
+    }
+
+    suspend fun getOfficialRewardRedemptions(
+        networkLibrary: String?,
+        rewardId: String? = null,
+        status: String? = null,
+        ids: List<String>? = null,
+        cursor: String? = null,
+    ): KickRewardRedemptionsPage = withContext(Dispatchers.IO) {
+        val normalizedIds = ids?.map(String::trim)?.filter(String::isNotBlank).orEmpty()
+        require(normalizedIds.isEmpty() || (rewardId.isNullOrBlank() && status.isNullOrBlank() && cursor.isNullOrBlank())) {
+            "Redemption id lookups cannot be combined with other filters."
+        }
+        status?.let {
+            require(it in KickOfficialApiValidationUtils.REDEMPTION_STATUSES) {
+                "Unsupported redemption status."
+            }
+        }
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.getRewardRedemptions(
+            accessToken = accessToken,
+            rewardId = rewardId,
+            status = status,
+            ids = normalizedIds,
+            cursor = cursor,
+        )
+    }
+
+    suspend fun acceptOfficialRewardRedemptions(
+        networkLibrary: String?,
+        ids: List<String>,
+    ): List<KickRewardRedemptionActionFailure> = withContext(Dispatchers.IO) {
+        val normalizedIds = ids.map(String::trim).filter(String::isNotBlank)
+        KickOfficialApiValidationUtils.validateRedemptionActionIds(normalizedIds)
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.acceptRewardRedemptions(accessToken, normalizedIds)
+    }
+
+    suspend fun rejectOfficialRewardRedemptions(
+        networkLibrary: String?,
+        ids: List<String>,
+    ): List<KickRewardRedemptionActionFailure> = withContext(Dispatchers.IO) {
+        val normalizedIds = ids.map(String::trim).filter(String::isNotBlank)
+        KickOfficialApiValidationUtils.validateRedemptionActionIds(normalizedIds)
+        val accessToken = requireKickAccessToken(networkLibrary)
+        kickOfficialApiClient.rejectRewardRedemptions(accessToken, normalizedIds)
+    }
+
+    fun parsePinnedGiftUpdate(eventName: String?, messageJson: String): PinnedGiftUpdate? {
+        return KickFeatureParsingUtils.parsePinnedGiftUpdate(eventName, messageJson)
+    }
+
+    fun parseRealtimeRoomStateUpdate(eventName: String?, messageJson: String): RoomState? {
+        val root = runCatching { json.parseToJsonElement(messageJson) }.getOrNull() ?: return null
+        val roomState = parseKickRoomState(root) ?: return null
+        if (roomState.emote == null &&
+            roomState.followers == null &&
+            roomState.unique == null &&
+            roomState.slow == null &&
+            roomState.subs == null
+        ) {
+            return null
+        }
+        if (isKickFeatureDebugEnabled()) {
+            Log.d(featureDebugTag, "roomState realtime event=${eventName ?: "null"} parsed=${roomState.toDebugString()}")
+        }
+        return roomState
+    }
+
+    fun shouldRefreshRoomStateFromRealtimeEvent(eventName: String?, messageJson: String): Boolean {
+        return realtimeEventParsers.shouldRefreshRoomStateFromRealtimeEvent(eventName, messageJson)
+    }
+
+    fun parseKickRealtimeEvent(
+        eventName: String?,
+        messageJson: String,
+        chatScopeId: String? = null,
+    ): KickRealtimeParsedEvent? {
+        val normalizedEvent = eventName?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (normalizedEvent.isBlank()) {
+            return null
+        }
+        return when (normalizedEvent) {
+            "chat.message.sent" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialChatMessageSentEvent>(messageJson) ?: return null
+                val kickMessage = officialChatEventToKickMessage(event)
+                KickRealtimeParsedEvent(
+                    chatMessage = toChatMessage(kickMessage, eventName, chatScopeId)
+                )
+            }
+            "chatmessageevent", "app\\events\\chatmessageevent" -> {
+                val message = runCatching { json.decodeFromString<KickMessage>(messageJson) }.getOrNull() ?: return null
+                KickRealtimeParsedEvent(chatMessage = toChatMessage(message, eventName, chatScopeId))
+            }
+            "channel.subscription.gifts" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialChannelSubscriptionGiftsEvent>(messageJson) ?: return null
+                val gifter = event.gifter ?: event.subscriber
+                val gifterName = gifter?.username ?: gifter?.channelSlug ?: return null
+                val gifteeNames = event.giftees.mapNotNull { it.username?.takeIf(String::isNotBlank) ?: it.channelSlug?.takeIf(String::isNotBlank) }
+                val (communityMsg, allMessages) = buildKickSubscriptionGiftMessages(
+                    gifterName = gifterName,
+                    gifterColor = gifter?.identity?.usernameColor,
+                    gifterUserId = gifter?.userId?.toString(),
+                    gifterUserLogin = gifter?.channelSlug,
+                    gifteeNames = gifteeNames,
+                    giftCount = gifteeNames.size.coerceAtLeast(1),
+                    createdAt = event.createdAt,
+                    rawPayload = messageJson,
+                )
+                KickRealtimeParsedEvent(
+                    chatMessage = communityMsg,
+                    chatMessages = allMessages,
+                    giftTrain = event.toGiftTrainSnapshot(),
+                )
+            }
+            "channel.subscription.new" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialChannelSubscriptionEvent>(messageJson) ?: return null
+                val subscriberName = event.subscriber?.username ?: event.subscriber?.channelSlug ?: return null
+                val message = if ((event.duration ?: 0) > 1) {
+                    context.getString(R.string.kick_subscribed_for_months_notice, subscriberName, event.duration ?: 1)
+                } else {
+                    context.getString(R.string.kick_subscribed_notice, subscriberName)
+                }
+                KickRealtimeParsedEvent(chatMessage = createKickNoticeMessage(message, event.createdAt))
+            }
+            "channel.subscription.renewal" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialChannelSubscriptionEvent>(messageJson) ?: return null
+                val subscriberName = event.subscriber?.username ?: event.subscriber?.channelSlug ?: return null
+                val message = if ((event.duration ?: 0) > 1) {
+                    context.getString(R.string.kick_renewed_sub_for_months_notice, subscriberName, event.duration ?: 1)
+                } else {
+                    context.getString(R.string.kick_renewed_sub_notice, subscriberName)
+                }
+                KickRealtimeParsedEvent(chatMessage = createKickNoticeMessage(message, event.createdAt))
+            }
+            "channel.followed" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialChannelFollowedEvent>(messageJson) ?: return null
+                val followerName = event.follower?.username ?: event.follower?.channelSlug ?: return null
+                val broadcasterName = event.broadcaster?.username ?: event.broadcaster?.channelSlug ?: return null
+                KickRealtimeParsedEvent(
+                    chatMessage = createKickNoticeMessage(
+                        context.getString(R.string.kick_followed_notice, followerName, broadcasterName),
+                        event.createdAt,
+                    )
+                )
+            }
+            "moderation.banned" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialModerationBannedEvent>(messageJson) ?: return null
+                val kickMessage = officialModerationEventToKickMessage(event)
+                val targetUser = event.bannedUser
+                KickRealtimeParsedEvent(
+                    chatMessage = toChatMessage(kickMessage, eventName, chatScopeId),
+                    clearTargetUserId = targetUser?.userId?.toString(),
+                    clearTargetUserLogin = targetUser?.channelSlug,
+                    clearTargetUserName = targetUser?.username,
+                )
+            }
+            "channel.reward.redemption.updated" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialRewardRedemptionUpdatedEvent>(messageJson) ?: return null
+                val reward = event.reward ?: return null
+                val redeemer = event.redeemer ?: return null
+                KickRealtimeParsedEvent(
+                    chatMessage = ChatMessage(
+                        userId = redeemer.userId?.toString(),
+                        userLogin = redeemer.channelSlug,
+                        userName = redeemer.username,
+                        message = event.redemption?.userInput?.takeIf { it.isNotBlank() },
+                        reward = ChannelPointReward(
+                            id = reward.id,
+                            title = reward.title,
+                            cost = reward.cost,
+                            backgroundColor = reward.backgroundColor,
+                            isEnabled = reward.isEnabled,
+                            isUserInputRequired = reward.isUserInputRequired,
+                            prompt = reward.description,
+                        ),
+                        timestamp = event.redemption?.redeemedAt?.let(KickApiHelper::parseIso8601DateUTC),
+                        fullMsg = messageJson,
+                    )
+                )
+            }
+            "rewardredeemedevent" -> {
+                val root = runCatching { json.parseToJsonElement(messageJson).jsonObject }.getOrNull() ?: return null
+                val rewardTitle = root.primitiveOrNull("reward_title") ?: return null
+                val userId = root.primitiveOrNull("user_id")
+                val channelId = root.primitiveOrNull("channel_id")
+                val username = root.primitiveOrNull("username")
+                val userInput = root.primitiveOrNull("user_input")?.takeIf { it.isNotBlank() }
+                val backgroundColor = root.primitiveOrNull("reward_background_color")
+                val systemMessage = username?.let { context.getString(R.string.user_redeemed, it, rewardTitle) }
+                    ?: context.getString(R.string.redeemed, rewardTitle)
+                KickRealtimeParsedEvent(
+                    chatMessage = ChatMessage(
+                        id = buildString {
+                            append("kick_reward_redeemed:")
+                            append(userId ?: "unknown")
+                            append(':')
+                            append(rewardTitle)
+                            append(':')
+                            append(channelId ?: "unknown")
+                        },
+                        userId = userId,
+                        userName = username,
+                        message = userInput,
+                        systemMsg = systemMessage,
+                        msgId = "kick_usernotice",
+                        reward = ChannelPointReward(
+                            title = rewardTitle,
+                            backgroundColor = backgroundColor,
+                        ),
+                        fullMsg = messageJson,
+                    )
+                )
+            }
+            "livestream.status.updated" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialLivestreamStatusUpdatedEvent>(messageJson) ?: return null
+                val title = event.title ?: event.broadcaster?.username ?: return null
+                val message = if (event.isLive == true) {
+                    context.getString(R.string.kick_livestream_started_notice, title)
+                } else {
+                    context.getString(R.string.kick_livestream_ended_notice, title)
+                }
+                KickRealtimeParsedEvent(
+                    chatMessage = createKickNoticeMessage(message, event.startedAt ?: event.endedAt)
+                )
+            }
+            "livestream.metadata.updated" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialLivestreamMetadataUpdatedEvent>(messageJson) ?: return null
+                val title = event.metadata?.title ?: event.broadcaster?.username ?: return null
+                val category = event.metadata?.category?.name
+                val message = if (!category.isNullOrBlank()) {
+                    context.getString(R.string.kick_livestream_metadata_notice_with_category, title, category)
+                } else {
+                    context.getString(R.string.kick_livestream_metadata_notice, title)
+                }
+                KickRealtimeParsedEvent(chatMessage = createKickNoticeMessage(message))
+            }
+            "kicks.gifted" -> {
+                val event = decodeKickOfficialRealtimePayload<KickOfficialKicksGiftedEvent>(messageJson) ?: return null
+                val senderName = event.sender?.username ?: event.sender?.channelSlug ?: return null
+                val amount = (event.giftedAmount ?: event.amount)?.takeIf { it > 0 } ?: return null
+                val recipientName = event.recipient?.username ?: event.recipient?.channelSlug
+                val donorMessage = event.message ?: event.content
+                val chatMessage = buildKickKicksDonationMessage(
+                    senderName = senderName,
+                    senderColor = event.sender?.identity?.usernameColor,
+                    senderUserId = event.sender?.userId?.toString(),
+                    senderUserLogin = event.sender?.channelSlug,
+                    amount = amount,
+                    recipientName = recipientName,
+                    donorMessage = donorMessage,
+                    createdAt = event.createdAt,
+                    rawPayload = messageJson,
+                )
+                KickRealtimeParsedEvent(chatMessage = chatMessage)
+            }
+            "kicksgifted" -> {
+                val root = runCatching { json.parseToJsonElement(messageJson).jsonObject }.getOrNull() ?: return null
+                val sender = (root["sender"] as? JsonObject)
+                val gift = (root["gift"] as? JsonObject)
+                val senderName = sender?.primitiveOrNull("username")
+                    ?: sender?.primitiveOrNull("channel_slug")
+                    ?: sender?.primitiveOrNull("slug")
+                    ?: return null
+                val amount = (gift?.firstLongOrNull("amount", "gift_amount", "kicks")
+                    ?: root.firstLongOrNull("amount", "gifted_amount", "kicks"))?.takeIf { it > 0 }
+                    ?: return null
+                val donorMessage = root.firstPrimitiveOrNull("message", "content", "pinned_message")
+                    ?: gift?.firstPrimitiveOrNull("message", "content")
+                val userColor = sender?.firstPrimitiveOrNull("username_color", "color")
+                    ?: (sender?.get("identity") as? JsonObject)?.firstPrimitiveOrNull("username_color", "color")
+                val recipient = (root["recipient"] as? JsonObject)
+                val recipientName = recipient?.primitiveOrNull("username") ?: recipient?.primitiveOrNull("slug")
+                val createdAt = root.primitiveOrNull("created_at")
+                val senderId = sender?.firstPrimitiveOrNull("id", "user_id")
+                val chatMessage = buildKickKicksDonationMessage(
+                    senderName = senderName,
+                    senderColor = userColor,
+                    senderUserId = senderId,
+                    senderUserLogin = sender?.firstPrimitiveOrNull("slug", "channel_slug"),
+                    amount = amount,
+                    recipientName = recipientName,
+                    donorMessage = donorMessage,
+                    createdAt = createdAt,
+                    rawPayload = messageJson,
+                )
+                KickRealtimeParsedEvent(chatMessage = chatMessage)
+            }
+            "giftedsubscriptionsevent",
+            "app\\events\\giftedsubscriptionsevent",
+            "luckuserswhogotgiftsubscriptionsevent",
+            "luckyuserswhogotgiftsubscriptionsevent",
+            "app\\events\\luckyuserswhogotgiftsubscriptionsevent" -> {
+                val root = runCatching { json.parseToJsonElement(messageJson).jsonObject }.getOrNull() ?: return null
+                val gifterName = root.firstPrimitiveOrNull("gifter_username", "gifterUsername", "username") ?: return null
+                val gifterColor = root.firstPrimitiveOrNull("gifter_color", "username_color", "color")
+                    ?: (root["gifter"] as? JsonObject)?.firstPrimitiveOrNull("username_color", "color")
+                val giftedUsernames = root.arrayOrNull("gifted_usernames")
+                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+                    ?: root.arrayOrNull("usernames")
+                        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+                        .orEmpty()
+                val giftCount = giftedUsernames.size.coerceAtLeast(
+                    root.firstLongOrNull("count", "gifted_count", "gifts_count", "quantity")?.toInt() ?: 1
+                )
+                val (communityMsg, allMessages) = buildKickSubscriptionGiftMessages(
+                    gifterName = gifterName,
+                    gifterColor = gifterColor,
+                    gifteeNames = giftedUsernames,
+                    giftCount = giftCount,
+                    createdAt = root.primitiveOrNull("created_at"),
+                    rawPayload = messageJson,
+                )
+                KickRealtimeParsedEvent(
+                    chatMessage = communityMsg,
+                    chatMessages = allMessages,
+                    giftTrain = KickGiftTrainSnapshot(
+                        gifterName = gifterName,
+                        giftees = giftedUsernames,
+                        gifterColor = gifterColor,
+                    ),
+                )
+            }
+            "subscriptionevent",
+            "app\\events\\subscriptionevent" -> {
+                val root = runCatching { json.parseToJsonElement(messageJson).jsonObject }.getOrNull() ?: return null
+                val username = root.firstPrimitiveOrNull("username", "subscriber_username") ?: return null
+                val months = root.firstLongOrNull("months", "duration", "months_subscribed")?.toInt()
+                val message = if (months != null && months > 1) {
+                    context.getString(R.string.kick_subscribed_for_months_notice, username, months)
+                } else {
+                    context.getString(R.string.kick_subscribed_notice, username)
+                }
+                KickRealtimeParsedEvent(chatMessage = createKickNoticeMessage(message, root.primitiveOrNull("created_at")))
+            }
+            "streamerislive",
+            "app\\events\\streamerislive" -> {
+                val root = runCatching { json.parseToJsonElement(messageJson).jsonObject }.getOrNull() ?: return null
+                val livestream = root.objOrNull("livestream") ?: root
+                val title = livestream.firstPrimitiveOrNull("session_title", "title", "slug") ?: return null
+                KickRealtimeParsedEvent(
+                    chatMessage = createKickNoticeMessage(
+                        context.getString(R.string.kick_livestream_started_notice, title),
+                        livestream.primitiveOrNull("created_at") ?: root.primitiveOrNull("created_at")
+                    )
+                )
+            }
+            "stopstreambroadcast",
+            "app\\events\\stopstreambroadcast" -> {
+                val root = runCatching { json.parseToJsonElement(messageJson).jsonObject }.getOrNull() ?: return null
+                val livestream = root.objOrNull("livestream") ?: root
+                val title = livestream.firstPrimitiveOrNull("session_title", "title")
+                    ?: livestream.objOrNull("channel")?.firstPrimitiveOrNull("slug", "username", "id")
+                    ?: return null
+                KickRealtimeParsedEvent(
+                    chatMessage = createKickNoticeMessage(
+                        context.getString(R.string.kick_livestream_ended_notice, title),
+                        livestream.primitiveOrNull("created_at") ?: root.primitiveOrNull("created_at")
+                    )
+                )
+            }
+            "streamhostevent",
+            "streamhostedevent",
+            "app\\events\\streamhostevent",
+            "app\\events\\streamhostedevent" -> {
+                val root = runCatching { json.parseToJsonElement(messageJson).jsonObject }.getOrNull() ?: return null
+                val messageObject = root["message"] as? JsonObject
+                val userObject = root["user"] as? JsonObject
+                val hostUsername = root.primitiveOrNull("host_username")
+                    ?: root.primitiveOrNull("hostUsername")
+                    ?: userObject?.primitiveOrNull("username")
+                    ?: userObject?.primitiveOrNull("channel_slug")
+                    ?: return null
+                val viewerCount = root.firstLongOrNull("number_viewers", "numberOfViewers")
+                    ?: messageObject?.firstLongOrNull("numberOfViewers", "number_viewers")
+                val message = if (viewerCount != null && viewerCount > 0) {
+                    "$hostUsername hosted with $viewerCount viewers"
+                } else {
+                    "$hostUsername hosted the stream"
+                }
+                KickRealtimeParsedEvent(
+                    chatMessage = createKickNoticeMessage(
+                        message,
+                        root.primitiveOrNull("created_at") ?: messageObject?.primitiveOrNull("createdAt")
+                    )
+                )
+            }
+            else -> null
+        }
+    }
+
+    fun parseKickChannelMoveEvent(eventName: String?, messageJson: String): KickChannelMoveEvent? {
+        return realtimeEventParsers.parseKickChannelMoveEvent(eventName, messageJson)
+    }
+
+    fun parseKickRealtimeChannelPointsUpdate(eventName: String?, messageJson: String): KickRealtimeChannelPointsUpdate? {
+        return realtimeEventParsers.parseKickRealtimeChannelPointsUpdate(eventName, messageJson)
+    }
+
+    fun parseKickRealtimePredictionUpdate(eventName: String?, messageJson: String): Prediction? {
+        return realtimeEventParsers.parseKickRealtimePredictionUpdate(eventName, messageJson)
+    }
+
+    fun parseKickRealtimePollUpdate(eventName: String?, messageJson: String): Poll? {
+        return realtimeEventParsers.parseKickRealtimePollUpdate(eventName, messageJson)
+    }
+
+    fun parseKickLiveNotificationEvent(eventName: String?, messageJson: String): KickLiveNotificationEvent? {
+        return realtimeEventParsers.parseKickLiveNotificationEvent(eventName, messageJson)
+    }
+
+    /** Viewer count pushed via `App\Events\LivestreamUpdated` (official `useViewCountWSHandler`). */
+    fun parseKickLivestreamViewerCount(eventName: String?, messageJson: String): Int? {
+        return realtimeEventParsers.parseKickLivestreamViewerCount(eventName, messageJson)
+    }
+
+    suspend fun voteKickWebPoll(
+        channelSlug: String,
+        choiceId: Int,
+    ): Poll? = withContext(Dispatchers.IO) {
+        val normalizedChannelSlug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channel slug is required")
+        val url = "https://kick.com/api/v2/channels/${urlEncode(normalizedChannelSlug)}/polls/vote"
+        val body = buildJsonObject {
+            put("id", JsonPrimitive(choiceId))
+        }.toString()
+        realtimeEventParsers.parseKickWebPollResponse(executeKickWebSessionRequest(url, body, post = true))
+    }
+
+    suspend fun voteKickWebPrediction(
+        channelSlug: String,
+        outcomeId: String,
+        amount: Int,
+    ): Prediction? = withContext(Dispatchers.IO) {
+        val normalizedChannelSlug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channel slug is required")
+        val normalizedOutcomeId = outcomeId.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("outcome id is required")
+        require(amount >= 10) { "prediction amount must be at least 10" }
+        val url = "https://kick.com/api/v2/channels/${urlEncode(normalizedChannelSlug)}/predictions/vote"
+        val body = buildJsonObject {
+            put("amount", JsonPrimitive(amount))
+            put("outcome_id", JsonPrimitive(normalizedOutcomeId))
+        }.toString()
+        realtimeEventParsers.parseKickWebPredictionResponse(executeKickWebSessionRequest(url, body, post = true))
+    }
+
+    suspend fun getLatestKickPrediction(channelSlug: String): Prediction? = withContext(Dispatchers.IO) {
+        val normalizedChannelSlug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channel slug is required")
+        val url = "https://kick.com/api/v2/channels/${urlEncode(normalizedChannelSlug)}/predictions/latest"
+        realtimeEventParsers.parseKickWebPredictionResponse(executeKickWebSessionRequest(url))
+    }
+
+    /** True when the WebView jar holds a website session cookie (no login fallback). */
+    fun hasKickWebsiteSessionCookieOnly(): Boolean {
+        val cookies = getKickCookieHeader()
+        return cookies?.let {
+            AuthStateHelper.extractKickSessionToken(it)?.isNotBlank() == true ||
+                extractKickWebAuthToken(it)?.isNotBlank() == true
+        } == true
+    }
+
+    /** True when the app has a usable website session token or active Kick login. */
+    fun hasUsableKickWebsiteSession(): Boolean {
+        return hasKickWebsiteSessionCookieOnly() || AuthStateHelper.isKickLoggedIn(context)
+    }
+
+    /**
+     * True when the app has a session capable of calling Kick website/mobile account endpoints
+     * (e.g. follow/unfollow on kick.com). Requires either active website cookies or a Google mobile session.
+     * OAuth-only sessions cannot authenticate against private kick.com web endpoints.
+     */
+    fun hasKickAccountFollowCapability(): Boolean {
+        return hasKickWebsiteSessionCookieOnly() || AuthStateHelper.isKickGoogleSession(context)
+    }
+
+    /**
+     * True when the session can call Kick's clip-creation endpoints. Same capability
+     * class as [hasKickAccountFollowCapability]: clip initiate/finalize are private
+     * kick.com endpoints (`authenticated: true` in the official app), which OAuth-only
+     * sessions cannot authenticate against.
+     */
+    fun hasKickClipCapability(): Boolean {
+        return hasKickWebsiteSessionCookieOnly() || AuthStateHelper.isKickGoogleSession(context)
+    }
+
+    /**
+     * Clip endpoints live on mobile.kick.com (the official app's `subdomain: 'mobile'`
+     * APIRequest routes) and are rejected by kick.com web with 404, so clip calls use
+     * the mobile request shape: KickMobile UA + x-app-platform headers + Bearer. The
+     * bearer is the Google mobile token when present, otherwise the website session
+     * token, which mobile.kick.com accepts as a credential like kick.com does.
+     */
+    private suspend fun executeKickClipRequest(url: String, body: String): String = withContext(Dispatchers.IO) {
+        val mobileToken = if (AuthStateHelper.isKickGoogleSession(context)) {
+            context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.removePrefix("Bearer ")?.trim()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val sessionToken = getKickCookieHeader()?.let { AuthStateHelper.extractKickSessionToken(it) }
+        val token = mobileToken ?: sessionToken
+            ?: throw IOException("Kick login is required.")
+        val request = createKickMobileRequestBuilder(url, token)
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody("application/json".toMediaTypeOrNull()))
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            val responseBody = response.body.string()
+            if (!response.isSuccessful) {
+                DiagnosticLogger.w("KickRepository", "Clip request to $url failed (${response.code})")
+                if (BuildConfig.DEBUG) {
+                    DiagnosticLogger.w("KickRepository", "Clip request failure body: $responseBody")
+                }
+                throw KickWebResponseException(response.code, responseBody, "Kick request failed (${response.code}) for $url")
+            }
+            responseBody
+        }
+    }
+
+    /**
+     * Resolves the active livestream's `vod_id` (UUID string) from Kick's channel info endpoint
+     * (`GET /api/v2/channels/{slug}/info`). The official app passes this exact `vod_id` as the
+     * `video_id` when initiating a clip on a live stream. Returns null if the channel is offline,
+     * or if the broadcaster has disabled VODs.
+     */
+    suspend fun getLivestreamVodId(channelSlug: String): String? = withContext(Dispatchers.IO) {
+        val normalized = channelSlug.trim().lowercase(Locale.ROOT)
+        if (normalized.isBlank()) return@withContext null
+        val url = "https://kick.com/api/v2/channels/${urlEncode(normalized)}/info"
+        val raw = runCatching {
+            if (hasUsableKickWebsiteSession()) {
+                executeKickWebSessionRequest(url)
+            } else {
+                getRaw(url, isKickWeb = true)
+            }
+        }.getOrNull() ?: return@withContext null
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return@withContext null
+        val livestream = root.optJSONObject("livestream") ?: return@withContext null
+        livestream.optString("vod_id").takeIf { it.isNotBlank() && it != "null" }
+    }
+
+    /**
+     * Resolves the active in-progress VOD playback URL (.m3u8) for a live stream.
+     * Matches video id against the active livestream id, or falls back to the most recent video
+     * if livestream id is omitted/mismatched.
+     */
+    data class LiveVodInfo(
+        val url: String,
+        val startedAt: String? = null,
+        val videoId: String? = null,
+    )
+
+    suspend fun getLiveVodInfo(channelSlug: String, livestreamId: String? = null): LiveVodInfo? = withContext(Dispatchers.IO) {
+        val normalized = channelSlug.trim().lowercase(Locale.ROOT)
+        if (normalized.isBlank()) return@withContext null
+        val videos = runCatching { getChannelVideos(normalized, limit = 5) }.getOrNull() ?: return@withContext null
+        if (videos.isEmpty()) return@withContext null
+        val matched = if (!livestreamId.isNullOrBlank()) {
+            videos.firstOrNull { it.id == livestreamId || it.uuid == livestreamId || it.slug == livestreamId }
+                ?: videos.first()
+        } else {
+            videos.first()
+        }
+        val url = matched.url ?: return@withContext null
+        LiveVodInfo(url = url, startedAt = matched.uploadDate, videoId = matched.id)
+    }
+
+    suspend fun getLiveVodPlaybackUrl(channelSlug: String, livestreamId: String? = null): String? = withContext(Dispatchers.IO) {
+        getLiveVodInfo(channelSlug, livestreamId)?.url
+    }
+
+    /**
+     * Resolves Kick's backend media ingestion `vod_id` (UUID starting with `01a...`)
+     * required by `POST /api/v1/clips`.
+     * Kick's clipping worker indexes this ingest `vod_id`, NOT the database UUID.
+     */
+    suspend fun getVodIngestionId(
+        videoUuid: String?,
+        videoId: String?,
+        channelLogin: String?,
+    ): String? = withContext(Dispatchers.IO) {
+        // Direct stream ingestion ID check
+        if (videoUuid != null && videoUuid.startsWith("01a", ignoreCase = true) && videoUuid.length >= 32) {
+            return@withContext videoUuid
+        }
+        var uuid = videoUuid?.takeIf { it.contains("-") || it.length >= 32 }
+        if (uuid == null && !channelLogin.isNullOrBlank() && !videoId.isNullOrBlank()) {
+            uuid = runCatching {
+                getChannelVideos(channelLogin, limit = 50)
+                    .firstOrNull { it.id == videoId || it.uuid == videoId || it.slug == videoId }
+                    ?.uuid
+            }.getOrNull()
+        }
+
+        val targetIdentifier = uuid ?: videoId ?: return@withContext null
+        val candidates = buildList {
+            add("https://kick.com/api/v1/video/${urlEncode(targetIdentifier)}")
+            add("https://web.kick.com/api/v1/video/${urlEncode(targetIdentifier)}")
+        }
+        for (url in candidates) {
+            val raw = runCatching {
+                if (hasUsableKickWebsiteSession()) {
+                    executeKickWebSessionRequest(url)
+                } else {
+                    getRaw(url, isKickWeb = true)
+                }
+            }.getOrNull() ?: continue
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            val livestream = root.optJSONObject("livestream")
+            val ingestVodId = livestream?.optString("vod_id")?.takeIf { it.isNotBlank() && it != "null" }
+            if (!ingestVodId.isNullOrBlank()) {
+                DiagnosticLogger.i("KickRepository", "Resolved VOD ingestion id: $ingestVodId for $targetIdentifier")
+                return@withContext ingestVodId
+            }
+        }
+        null
+    }
+
+    /**
+     * Starts a temporary server-side clip around the live position via
+     * `POST /api/v1/clips` (official app flow). The returned temporary clip exposes a
+     * `preview_url` of the recently recorded stream plus its `source_duration`; nothing
+     * is persisted until [finalizeKickClip] is called.
+     */
+    suspend fun initiateKickClip(videoId: String, positionSeconds: Long? = null): KickClipApi.TemporaryClip = withContext(Dispatchers.IO) {
+        if (!hasKickClipCapability()) {
+            throw IOException("Kick login is required.")
+        }
+        val body = KickClipApi.buildInitiateClipBody(videoId, positionSeconds)
+        if (BuildConfig.DEBUG) {
+            DiagnosticLogger.i("KickRepository", "POST /api/v1/clips body: $body")
+        }
+        val raw = executeKickClipRequest("https://mobile.kick.com/api/v1/clips", body)
+        KickClipApi.parseTemporaryClip(raw)
+            ?: throw IOException("Kick clip initiate response was missing the temporary clip")
+    }
+
+    /** Persists a temporary clip via `POST /api/v1/clips/{clipId}/finalize`. */
+    suspend fun finalizeKickClip(
+        clipId: String,
+        title: String?,
+        startSeconds: Int,
+        durationSeconds: Int,
+        channelLogin: String? = null,
+    ): KickClipApi.FinalizedClip = withContext(Dispatchers.IO) {
+        val normalizedClipId = clipId.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("clipId is required")
+        val effectiveTitle = title?.trim()?.takeIf { it.isNotBlank() } ?: "Clip"
+        val body = KickClipApi.buildFinalizeClipBody(effectiveTitle, startSeconds, durationSeconds)
+        val raw = executeKickClipRequest(
+            "https://mobile.kick.com/api/v1/clips/${urlEncode(normalizedClipId)}/finalize",
+            body,
+        )
+        KickClipApi.parseFinalizedClip(raw, normalizedClipId, effectiveTitle, channelLogin)
+    }
+
+    /**
+     * Exchanges a Google idToken (Credential Manager) for Kick's own mobile bearer via
+     * the official app's `POST /api/v1/google-mobile-login`. The returned token is the
+     * official-app token type — not an OAuth token: it authenticates against
+     * kick.com / mobile.kick.com internal endpoints, not api.kick.com.
+     */
+    suspend fun exchangeGoogleMobileLogin(idToken: String): String = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply { put("token", idToken) }.toString()
+        val request = Request.Builder()
+            .url("https://kick.com/api/v1/google-mobile-login")
+            .header("User-Agent", "KickMobile/40.31.0 (com.kick.mobile; platform: android; build:40310)")
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody("application/json".toMediaTypeOrNull()))
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            val body = response.body.string()
+            if (!response.isSuccessful) {
+                throw IOException("Google mobile login failed (${response.code})")
+            }
+            val root = runCatching { JSONObject(body) }.getOrNull()
+            root?.optString("token")?.takeIf { it.isNotBlank() && it != "null" }
+                ?: throw IOException("Google mobile login response was missing a token")
+        }
+    }
+
+    /**
+     * Validates a Kick mobile bearer and returns the raw user object from
+     * `GET /api/v1/user` (the official app's startup validation endpoint).
+     * Null when the token is rejected.
+     */
+    suspend fun getKickMobileUser(bearerToken: String): JSONObject? = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("https://kick.com/api/v1/user")
+            .header("User-Agent", "KickMobile/40.31.0 (com.kick.mobile; platform: android; build:40310)")
+            .header("Accept", "application/json")
+            .header("Authorization", "Bearer $bearerToken")
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            if (response.code == 401) {
+                throw KickAuthRequestException.HttpFailure(401)
+            }
+            if (response.code == 403 || response.code == 404) {
+                return@use null
+            }
+            if (!response.isSuccessful) {
+                throw IOException("Kick user fetch failed (${response.code})")
+            }
+            val body = response.body.string()
+            runCatching { JSONObject(body) }.getOrElse {
+                throw IOException("Malformed JSON response from Kick user endpoint")
+            }
+        }
+    }
+
+    /**
+     * Follows/unfollows a channel on the logged-in Kick account via
+     * `POST|DELETE /api/v2/channels/{slug}/follow` — the website's own endpoint,
+     * verified working with the Google mobile-login bearer (2026-10-02).
+     * Throws on failure so callers can distinguish account-side success.
+     */
+    suspend fun setKickAccountFollow(channelSlug: String, follow: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channel slug is required")
+        val method = if (follow) "POST" else "DELETE"
+        DiagnosticLogger.i(tag, "Executing Kick account follow request: $method for $slug")
+        val raw = try {
+            executeKickWebSessionRequest(
+                "https://kick.com/api/v2/channels/${urlEncode(slug)}/follow",
+                method = method,
+            )
+        } catch (e: KickWebResponseException) {
+            if (e.statusCode == 422) {
+                val body = e.responseBody.orEmpty()
+                val isAlreadyFollowing = body.contains("already following", ignoreCase = true)
+                val isNotFollowing = body.contains("not following", ignoreCase = true)
+                if ((follow && isAlreadyFollowing) || (!follow && isNotFollowing)) {
+                    DiagnosticLogger.i(tag, "Kick account $method for $slug returned 422 ($body) -> target follow state is already satisfied")
+                    return@withContext true
+                }
+            }
+            throw e
+        }
+        if (raw.isBlank()) {
+            // The endpoint answers with an empty 2xx body on success, and non-2xx already
+            // threw above — an empty body here is therefore a real success.
+            DiagnosticLogger.i(tag, "Kick account $method for $slug returned empty 2xx body -> success")
+            return@withContext true
+        }
+        val trimmed = raw.trim()
+        val primitiveFlag = when (trimmed.lowercase(Locale.ROOT)) {
+            "true", "1", "success", "ok", "followed" -> true
+            "false", "0", "error", "failed" -> false
+            else -> null
+        }
+        if (primitiveFlag != null) {
+            DiagnosticLogger.i(tag, "Kick account $method for $slug returned primitive flag: $primitiveFlag")
+            return@withContext primitiveFlag
+        }
+        val root = runCatching { JSONObject(raw) }.getOrElse {
+            // Never default an unreadable body to "followed": that is exactly the silent
+            // false success this method's contract is meant to prevent.
+            throw IOException("Malformed JSON from Kick follow endpoint for $slug")
+        }
+        // Only an explicit negative counts as a failure — the endpoint has been observed
+        // returning an empty envelope, `{status: true}`, and string statuses such as
+        // "followed". A flag-less body is a successful write.
+        val asFlag: (Any?) -> Boolean? = { value ->
+            when (value) {
+                is Boolean -> value
+                is Number -> value.toInt() != 0
+                is String -> when (value.trim().lowercase(Locale.ROOT)) {
+                    "true", "1", "success", "ok", "followed" -> true
+                    "false", "0", "error", "failed" -> false
+                    else -> null
+                }
+                else -> null
+            }
+        }
+        val applied = listOf("status", "success", "is_following", "followed")
+            .firstNotNullOfOrNull { asFlag(root.opt(it)) }
+            ?: true
+        DiagnosticLogger.i(tag, "Kick account $method for $slug parsed status: $applied (raw: $raw)")
+        applied
+    }
+
+    /**
+     * Kick-side follow state for the logged-in account via
+     * `GET /api/v2/channels/{slug}/me` (`is_following`). Null when unavailable.
+     */
+    suspend fun getKickAccountFollowState(channelSlug: String): Boolean? = withContext(Dispatchers.IO) {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+        val raw = try {
+            executeKickWebSessionRequest("https://kick.com/api/v2/channels/${urlEncode(slug)}/me")
+        } catch (e: Exception) {
+            Log.w(tag, "getKickAccountFollowState failed for $slug: ${e.message}")
+            null
+        } ?: return@withContext null
+        runCatching {
+            val root = JSONObject(raw)
+            val target = root.optJSONObject("data") ?: root
+            when {
+                target.has("is_following") -> target.optBoolean("is_following")
+                target.has("following") -> target.optBoolean("following")
+                target.has("subscription") && !target.isNull("subscription") -> true
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Lists the logged-in Kick account's muted users via `GET /api/v2/silenced-users` —
+     * the website's own endpoint, also used by the official app (verified in the
+     * 40.31.0 bundle). Each entry carries the numeric user id and username.
+     */
+    suspend fun getKickAccountMutedUsers(): List<KickMutedUser> = withContext(Dispatchers.IO) {
+        val raw = executeKickWebSessionRequest("https://kick.com/api/v2/silenced-users")
+        val root = runCatching { JSONObject(raw) }.getOrElse {
+            throw IOException("Malformed JSON from Kick silenced-users endpoint")
+        }
+        val array = root.optJSONArray("data")
+            ?: throw IOException("Kick silenced-users response was missing a data array")
+        buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+                add(KickMutedUser(id = id, username = item.optString("username").takeIf { it.isNotBlank() }))
+            }
+        }
+    }
+
+    /**
+     * Mutes/unmutes a user on the logged-in Kick account via
+     * `POST /api/v2/silenced-users` with `{"user_id": <id>}` (mute) and
+     * `DELETE /api/v2/silenced-users/{id}` (unmute) — the website's own endpoints.
+     * A 2xx response means applied; failures throw so callers can distinguish
+     * account-side outcomes.
+     */
+    suspend fun setKickAccountMutedUser(userId: String, mute: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val normalizedId = userId.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("user id is required")
+        DiagnosticLogger.i(tag, "Executing Kick account mute request: ${if (mute) "POST" else "DELETE"} for $normalizedId")
+        if (mute) {
+            // The endpoint takes a numeric id; fall back to the raw string for anything else.
+            val payload = JSONObject().apply {
+                put("user_id", normalizedId.toLongOrNull() ?: normalizedId)
+            }.toString()
+            executeKickWebSessionRequest(
+                "https://kick.com/api/v2/silenced-users",
+                body = payload,
+            )
+        } else {
+            executeKickWebSessionRequest(
+                "https://kick.com/api/v2/silenced-users/${urlEncode(normalizedId)}",
+                method = "DELETE",
+            )
+        }
+        true
+    }
+
+    /** Fetches the short-lived bearer used by Kick's viewer watch WebSocket. */
+    internal suspend fun getKickViewerSocketToken(): String {
+        val raw = executeKickWebSessionRequest(
+            "https://websockets.kick.com/viewer/v1/token",
+            extraHeaders = mapOf("X-CLIENT-TOKEN" to KICK_VIEWER_CLIENT_TOKEN),
+        )
+        return JSONObject(raw)
+            .optJSONObject("data")
+            ?.optString("token")
+            ?.takeIf { it.isNotBlank() }
+            ?: throw IOException("Kick viewer socket token was missing from the response")
+    }
+
+    suspend fun redeemKickWebReward(
+        channelSlug: String,
+        rewardId: String,
+        userInput: String? = null,
+    ) = withContext(Dispatchers.IO) {
+        val normalizedChannelSlug = channelSlug.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("channel slug is required")
+        val normalizedRewardId = rewardId.trim().takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("reward id is required")
+        val transactionId = generateKickTransactionId()
+        val normalizedUserInput = userInput?.trim()?.takeIf { it.isNotBlank() }
+        val body = buildJsonObject {
+            put("transaction_id", JsonPrimitive(transactionId))
+            normalizedUserInput?.let { put("user_input", JsonPrimitive(it)) }
+        }.toString()
+        val url = "https://kick.com/api/v2/channels/${urlEncode(normalizedChannelSlug)}/rewards/${urlEncode(normalizedRewardId)}/redeem"
+        Log.i(pointsDebugTag, "channel points redeem started slug=$normalizedChannelSlug rewardId=$normalizedRewardId transactionId=$transactionId")
+        executeKickWebSessionRequest(url, body, post = true)
+        Log.i(pointsDebugTag, "channel points redeem succeeded slug=$normalizedChannelSlug rewardId=$normalizedRewardId")
+    }
+
+    private inline fun <reified T> decodeKickOfficialRealtimePayload(messageJson: String): T? {
+        runCatching { json.decodeFromString<T>(messageJson) }.getOrNull()?.let { return it }
+        val root = runCatching { json.parseToJsonElement(messageJson) }.getOrNull() ?: return null
+        val candidates = buildList<JsonElement> {
+            add(root)
+            (root as? JsonObject)?.let { obj ->
+                obj["data"]?.let(::add)
+                obj["message"]?.let(::add)
+                obj["payload"]?.let(::add)
+                (obj["payload"] as? JsonObject)?.get("data")?.let(::add)
+                listOf("data", "message", "payload").forEach { key ->
+                    val raw = (obj[key] as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                    runCatching { json.parseToJsonElement(raw) }.getOrNull()?.let(::add)
+                }
+            }
+        }
+        return candidates.firstNotNullOfOrNull { candidate ->
+            runCatching { json.decodeFromJsonElement<T>(candidate) }.getOrNull()
+        }
+    }
+
+    fun parseChannelPointRewardsResponse(raw: String): ChannelPointRewardsResult {
+        return KickFeatureParsingUtils.parseChannelPointRewardsResponse(raw, json)
+    }
+
+    fun parseChannelPointRewardsResponse(root: JsonElement): ChannelPointRewardsResult {
+        return KickFeatureParsingUtils.parseChannelPointRewardsResponse(root)
+    }
+
+    suspend fun getInitialPinnedGift(
+        channelSlug: String?,
+        channelId: String? = null,
+    ): PinnedGiftUpdate? {
+        val slug = channelSlug?.trim()?.takeIf { it.isNotBlank() }
+        val id = channelId?.trim()?.takeIf { it.isNotBlank() }
+        val candidateSlug = slug ?: id ?: return null
+        val encoded = urlEncode(candidateSlug)
+
+        // 1. Check cached/canonical chatroom endpoint first
+        val chatroomRaw = runCatching { getChannelChatroomRaw(candidateSlug) }.getOrNull()
+        if (chatroomRaw != null) {
+            val update = runCatching {
+                parsePinnedGiftUpdate(
+                    eventName = "initial_state",
+                    messageJson = chatroomRaw
+                )
+            }.getOrNull()
+            if (update?.pinnedGift != null || update?.cleared == true) {
+                return update
+            }
+        }
+
+        // 2. Canonical pinned-message endpoint
+        val pinnedRaw = runCatching {
+            getRaw("https://kick.com/api/internal/v1/channels/$encoded/chatroom/pinned-message", isKickWeb = true)
+        }.getOrNull()
+        if (pinnedRaw != null) {
+            val update = runCatching {
+                parsePinnedGiftUpdate(
+                    eventName = "pinned_message",
+                    messageJson = pinnedRaw
+                )
+            }.getOrNull()
+            if (update?.pinnedGift != null || update?.cleared == true) {
+                return update
+            }
+        }
+
+        return null
+    }
+
+    // v2 chatroom raw response, reused across the room-state and chatroom-candidate
+    // lookups that both fire at chat start (they would otherwise hit the same
+    // endpoint twice within a second).
+    private data class ChatroomRawCache(val key: String, val fetchedAtMs: Long, val raw: String)
+    private var chatroomRawCache: ChatroomRawCache? = null
+    // Guards check-then-fetch on the single-slot cache: two concurrent callers at chat
+    // start would otherwise both miss and hit the same endpoint within milliseconds.
+    private val chatroomRawMutex = Mutex()
+
+    private suspend fun getChannelChatroomRaw(channelSlug: String, forceRefresh: Boolean = false): String = chatroomRawMutex.withLock {
+        val normalizedKey = channelSlug.trim().lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+        chatroomRawCache?.let { (cachedKey, cachedAt, cachedRaw) ->
+            if (!forceRefresh && cachedKey == normalizedKey && now - cachedAt <= 15_000L) {
+                return cachedRaw
+            }
+        }
+        val encoded = urlEncode(channelSlug.trim())
+        val raw = getRaw("https://kick.com/api/v2/channels/$encoded/chatroom", isKickWeb = true)
+        chatroomRawCache = ChatroomRawCache(normalizedKey, now, raw)
+        raw
+    }
+
+    suspend fun resolveDedicatedChatroomCandidates(channelOrId: String): List<String> {
+        val candidate = channelOrId.trim()
+        if (candidate.isBlank()) {
+            return emptyList()
+        }
+        fun extractIds(raw: String): List<String> {
+            val root = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return emptyList()
+            return listOfNotNull(
+                root.primitiveOrNull("id"),
+                root.primitiveOrNull("channel_id"),
+                root.primitiveOrNull("user_id"),
+                (root["chatroom"] as? JsonObject)?.primitiveOrNull("id"),
+                (root["chatroom"] as? JsonObject)?.primitiveOrNull("channel_id"),
+                (root["chatroom"] as? JsonObject)?.primitiveOrNull("user_id"),
+                (root["data"] as? JsonObject)?.primitiveOrNull("id"),
+                (root["data"] as? JsonObject)?.primitiveOrNull("channel_id"),
+                (root["data"] as? JsonObject)?.primitiveOrNull("user_id"),
+            ).map(String::trim).filter(String::isNotBlank)
+        }
+        val results = linkedSetOf<String>()
+        runCatching { getChannelChatroomRaw(candidate) }.getOrNull()?.let { raw -> results += extractIds(raw) }
+        return results.toList()
+    }
+
+    suspend fun getChatHistoryId(channelSlug: String): String? {
+        val slug = channelSlug.trim().takeIf { it.isNotBlank() } ?: return null
+        val url = "https://kick.com/api/v2/channels/${urlEncode(slug)}"
+        val root = runCatching {
+            json.parseToJsonElement(getRaw(url, isKickWeb = true)).jsonObject
+        }.getOrNull() ?: return null
+        return root.primitiveOrNull("id")?.takeIf { it.isNotBlank() }
+    }
+
+    suspend fun getInitialRoomState(channelSlug: String?, channelId: String?, forceRefresh: Boolean = false): RoomState? {
+        val normalizedSlug = channelSlug?.trim()?.takeIf { it.isNotBlank() }
+            ?: channelId?.trim()?.takeIf { it.isNotBlank() } ?: return null
+
+        val raw = runCatching {
+            getChannelChatroomRaw(normalizedSlug, forceRefresh)
+        }.onFailure {
+            if (it is CancellationException) throw it
+        }.getOrNull() ?: runCatching {
+            getRaw("https://kick.com/api/v2/channels/${urlEncode(normalizedSlug)}", isKickWeb = true)
+        }.onFailure {
+            if (it is CancellationException) throw it
+        }.getOrNull() ?: return null
+
+        val root = runCatching { json.parseToJsonElement(raw) }.getOrNull()
+        return parseKickRoomState(root)
+    }
+
+    suspend fun getChannelLivestream(channelSlug: String, forceRefresh: Boolean = false): KickChannelLivestream? {
+        val normalizedKey = channelSlug.trim().lowercase(Locale.ROOT)
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            channelLivestreamCache[normalizedKey]?.let { (cachedAt, cachedLivestream) ->
+                if (cachedLivestream != null && now - cachedAt <= livestreamCacheTtlMs) {
+                    return cachedLivestream
+                }
+            }
+        }
+        return coalesceChannelRequest(inFlightChannelLivestreamRequests, normalizedKey) {
+            val livestream = parseChannelLivestream(
+                json.parseToJsonElement(
+                    getRaw(
+                        url = "https://kick.com/api/v2/channels/${urlEncode(channelSlug)}/livestream",
+                        isKickWeb = true
+                    )
+                )
+            )
+            livestream.also {
+                val cachedAt = System.currentTimeMillis()
+                if (livestream != null) {
+                    channelLivestreamCache[normalizedKey] = cachedAt to livestream
+                } else {
+                    channelLivestreamCache.remove(normalizedKey)
+                }
+            }
+        }
+    }
+
+    fun prefetchChannelLivestreams(channelSlugs: List<String>, forceRefresh: Boolean = false) {
+        channelSlugs
+            .asSequence()
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .forEach { channelSlug ->
+                livestreamPrefetchScope.launch {
+                    runCatching {
+                        getChannelLivestream(channelSlug, forceRefresh = forceRefresh)
+                    }
+                }
+            }
+    }
+
+    suspend fun getChannelVideos(channelSlug: String, channelId: String? = null, limit: Int = 30): List<Video> {
+        var cursor: String? = null
+        val collected = mutableListOf<Video>()
+        do {
+            val page = getChannelVideosPage(
+                channelSlug = channelSlug,
+                channelId = channelId,
+                limit = limit,
+                cursor = cursor,
+            ) ?: break
+            collected += page.videos
+            cursor = page.nextCursor
+        } while (!cursor.isNullOrBlank() && collected.size < limit)
+        return collected.distinctBy { it.id }.take(limit)
+    }
+
+    suspend fun getChannelVideosPage(
+        channelSlug: String,
+        channelId: String? = null,
+        limit: Int = 30,
+        cursor: String? = null,
+    ): KickVideoPage? {
+        val normalizedSlug = channelSlug.trim().lowercase(Locale.ROOT)
+        fun cachedChannel(): KickChannelResponse? =
+            channelCache[normalizedSlug]?.second
+                ?: channelId?.trim()?.takeIf { it.isNotBlank() }?.let { channelCache[it]?.second }
+
+        val cacheKey = "$normalizedSlug:$channelId:$limit:${cursor.orEmpty()}"
+        videoPagesCache[cacheKey]?.let { (cachedAt, page) ->
+            if (System.currentTimeMillis() - cachedAt <= livestreamCacheTtlMs) {
+                val cachedLogo = cachedChannel()?.user?.profileImage?.takeIf { it.isNotBlank() }
+                if (cachedLogo != null) {
+                    page.videos.forEach { video ->
+                        if (video.profileImageUrl.isNullOrBlank()) {
+                            video.profileImageUrl = cachedLogo
+                        }
+                    }
+                }
+                return page
+            }
+        }
+        val pageSize = limit.coerceIn(20, 100)
+
+        val targetUrl = buildKickUrl(
+            baseUrl = "https://kick.com/api/v2/channels/${urlEncode(channelSlug)}/videos",
+            extraQuery = buildMap {
+                if (cursor.isNullOrBlank()) {
+                    put("page", "1")
+                    put("limit", pageSize.toString())
+                } else {
+                    put("cursor", cursor)
+                }
+            }
+        )
+
+        val raw = try {
+            getRaw(targetUrl, isKickWeb = true)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        if (raw != null) {
+            val root = runCatching { json.parseToJsonElement(raw) }.getOrNull()
+            if (root != null && extractVideoArrays(root).isNotEmpty()) {
+                val cached = cachedChannel()
+                val login = cached?.slug ?: channelSlug
+                val channelName = cached?.user?.username ?: cached?.slug ?: channelSlug
+                val channelLogo = cached?.user?.profileImage
+                val parsed = parseVideos(
+                    roots = listOf(root),
+                    channelId = channelId,
+                    channelLogin = login,
+                    channelName = channelName,
+                    channelLogo = channelLogo,
+                    limit = pageSize
+                )
+                return KickVideoPage(
+                    videos = parsed,
+                    nextCursor = (root as? JsonObject)?.let(::extractNextCursor)
+                ).also { videoPagesCache[cacheKey] = System.currentTimeMillis() to it }
+            }
+        }
+
+        return null
+    }
+
+    suspend fun getChannelClips(channelSlug: String, channelId: String? = null, limit: Int = 20): List<Clip> {
+        var cursor: String? = null
+        val collected = mutableListOf<Clip>()
+        do {
+            val page = getChannelClipsPage(
+                channelSlug = channelSlug,
+                channelId = channelId,
+                limit = limit,
+                cursor = cursor,
+            ) ?: break
+            collected += page.clips
+            cursor = page.nextCursor
+        } while (!cursor.isNullOrBlank() && collected.size < limit)
+        return collected.distinctBy { it.id }.take(limit)
+    }
+
+    suspend fun getChannelClipsPage(
+        channelSlug: String,
+        channelId: String? = null,
+        limit: Int = 20,
+        sort: String? = null,
+        time: String? = null,
+        cursor: String? = null,
+    ): KickClipPage? {
+        val cached = getCachedChannel(channelSlug)
+            ?: channelId?.takeIf { it.isNotBlank() }?.let(::getCachedChannel)
+        val login = cached?.slug ?: channelSlug
+        val channelName = cached?.user?.username ?: cached?.slug ?: channelSlug
+        val channelLogo = cached?.user?.profileImage
+        val pageSize = limit.coerceIn(20, 100)
+        val resolvedSort = resolveKickClipSort(sort)
+        val resolvedTime = when (time?.trim()?.lowercase(Locale.ROOT)) {
+            "day", "today" -> "day"
+            "week" -> "week"
+            "month" -> "month"
+            "all" -> "all"
+            else -> null
+        }
+
+        val targetUrl = buildKickUrl(
+            baseUrl = "https://kick.com/api/v2/channels/${urlEncode(channelSlug)}/clips",
+            extraQuery = buildMap {
+                put("sort", resolvedSort)
+                resolvedTime?.let { put("time", it) }
+                if (cursor.isNullOrBlank()) {
+                    put("page", "1")
+                    put("limit", pageSize.toString())
+                } else {
+                    put("cursor", cursor)
+                }
+            }
+        )
+
+        val clipsPage = collectClipPages(
+            initialUrls = listOf(targetUrl),
+            limit = pageSize,
+            maxPages = 1,
+            channelId = channelId,
+            channelLogin = login,
+            channelName = channelName,
+            channelLogo = channelLogo,
+        )
+        if (clipsPage != null) {
+            return clipsPage
+        }
+
+        return null
+    }
+
+    suspend fun getCategoryClips(
+        categorySlug: String,
+        gameId: String? = null,
+        gameName: String? = null,
+        limit: Int = 20,
+        time: String? = null,
+    ): List<Clip> {
+        var cursor: String? = null
+        val collected = mutableListOf<Clip>()
+        do {
+            val page = getCategoryClipsPage(
+                categorySlug = categorySlug,
+                gameId = gameId,
+                gameName = gameName,
+                limit = limit,
+                time = time,
+                cursor = cursor,
+            ) ?: break
+            collected += page.clips
+            cursor = page.nextCursor
+        } while (!cursor.isNullOrBlank() && collected.size < limit)
+        return collected.distinctBy { it.id }.take(limit)
+    }
+
+    suspend fun getCategoryClipsPage(
+        categorySlug: String,
+        gameId: String? = null,
+        gameName: String? = null,
+        limit: Int = 20,
+        sort: String? = null,
+        time: String? = null,
+        cursor: String? = null,
+    ): KickClipPage? {
+        val normalizedSlug = categorySlug.trim().lowercase(Locale.ROOT)
+        if (normalizedSlug.isBlank()) return null
+
+        val pageSize = limit.coerceIn(20, 100)
+        val resolvedSort = resolveKickClipSort(sort)
+        val resolvedTime = when (time?.trim()?.lowercase(Locale.ROOT)) {
+            "day", "today" -> "day"
+            "week" -> "week"
+            "month" -> "month"
+            "all" -> "all"
+            else -> null
+        }
+        val targetUrl = buildPagedKickUrl(
+            baseUrl = "https://kick.com/api/v2/categories/${urlEncode(normalizedSlug)}/clips",
+            page = 1,
+            limit = pageSize,
+            extraQuery = buildMap {
+                put("sort", resolvedSort)
+                resolvedTime?.let { put("time", it) }
+                cursor?.let { put("cursor", it) }
+            },
+        )
+        return collectClipPages(
+            initialUrls = listOf(targetUrl),
+            limit = pageSize,
+            maxPages = 1,
+            gameId = gameId,
+            gameSlug = normalizedSlug,
+            gameName = gameName,
+        )
+    }
+
+    private fun resolveKickClipSort(sort: String?): String = when (sort?.trim()?.lowercase(Locale.ROOT)) {
+        "time", "date" -> "date"
+        else -> "view"
+    }
+
+    private suspend fun collectClipPages(
+        initialUrls: List<String>,
+        limit: Int,
+        maxPages: Int,
+        channelId: String? = null,
+        channelLogin: String? = null,
+        channelName: String? = null,
+        channelLogo: String? = null,
+        gameId: String? = null,
+        gameSlug: String? = null,
+        gameName: String? = null,
+    ): KickClipPage? {
+        val attemptedInitialUrls = mutableSetOf<String>()
+        initialUrls.forEach { initialUrl ->
+            if (!attemptedInitialUrls.add(initialUrl)) return@forEach
+            val visitedPageUrls = mutableSetOf<String>()
+            val collected = linkedMapOf<String, Clip>()
+            var currentUrl: String? = initialUrl
+            var pageCount = 0
+            var nextCursor: String? = null
+            while (!currentUrl.isNullOrBlank() && visitedPageUrls.add(currentUrl) && pageCount < maxPages && collected.size < limit) {
+                val page = loadClipPage(
+                    url = currentUrl,
+                    limit = limit,
+                    channelId = channelId,
+                    channelLogin = channelLogin,
+                    channelName = channelName,
+                    channelLogo = channelLogo,
+                    gameId = gameId,
+                    gameSlug = gameSlug,
+                    gameName = gameName,
+                ) ?: break
+                if (page.clips.isEmpty()) return KickClipPage(emptyList(), page.nextCursor)
+                page.clips.forEach { clip ->
+                    clip.id?.let { id ->
+                        if (collected[id] == null) {
+                            collected[id] = clip
+                        }
+                    }
+                }
+                nextCursor = page.nextCursor
+                val nextExplicit = page.nextPageUrl
+                currentUrl = when {
+                    !nextExplicit.isNullOrBlank() -> resolveKickPageUrl(nextExplicit)
+                    else -> buildNextPageUrl(currentUrl, pageCount + 2).takeIf { nextCandidate ->
+                        nextCandidate != currentUrl && !visitedPageUrls.contains(nextCandidate)
+                    }
+                }
+                if (page.clips.isEmpty()) {
+                    currentUrl = null
+                }
+                pageCount++
+            }
+            if (collected.isNotEmpty()) {
+                return KickClipPage(
+                    clips = collected.values.take(limit),
+                    nextCursor = nextCursor
+                )
+            }
+        }
+        return null
+    }
+
+    private suspend fun loadClipPage(
+        url: String,
+        limit: Int,
+        channelId: String? = null,
+        channelLogin: String? = null,
+        channelName: String? = null,
+        channelLogo: String? = null,
+        gameId: String? = null,
+        gameSlug: String? = null,
+        gameName: String? = null,
+    ): KickClipPageResult? {
+        val root = try {
+            json.parseToJsonElement(getRaw(url, isKickWeb = true))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return null
+        }
+        if (extractClipArrays(root).isEmpty()) return null
+        val parsed = parseClips(
+            roots = listOf(root),
+            channelId = channelId,
+            channelLogin = channelLogin,
+            channelName = channelName,
+            channelLogo = channelLogo,
+            gameId = gameId,
+            gameSlug = gameSlug,
+            gameName = gameName,
+            limit = limit
+        )
+        val nextCursor = (root as? JsonObject)?.let(::extractNextCursor)
+        val nextPageUrl = (root as? JsonObject)?.let { extractNextPageUrl(it, url) }
+        return KickClipPageResult(
+            clips = parsed,
+            nextCursor = nextCursor,
+            nextPageUrl = nextPageUrl
+        )
+    }
+
+    private fun extractNextPageUrl(root: JsonObject, currentUrl: String): String? {
+        return root.firstPrimitiveOrNull("next_page_url", "nextPageUrl")
+            ?: root.objOrNull("pagination")?.firstPrimitiveOrNull("next_page_url", "nextPageUrl", "next")
+            ?: root.objOrNull("meta")?.firstPrimitiveOrNull("next_page_url", "nextPageUrl", "next")
+            ?: root.objOrNull("links")?.firstPrimitiveOrNull("next", "next_page_url")
+            ?: root.objOrNull("data")?.firstPrimitiveOrNull("next_page_url", "nextPageUrl")
+            ?: root.objOrNull("data")?.objOrNull("pagination")?.firstPrimitiveOrNull("next_page_url", "nextPageUrl", "next")
+            ?: root.objOrNull("data")?.objOrNull("links")?.firstPrimitiveOrNull("next", "next_page_url")
+            ?: root.objOrNull("status")?.firstPrimitiveOrNull("next_page_url", "nextPageUrl")
+            ?: root.objOrNull("status")?.objOrNull("pagination")?.firstPrimitiveOrNull("next_page_url", "nextPageUrl", "next")
+            ?: root.objOrNull("status")?.objOrNull("links")?.firstPrimitiveOrNull("next", "next_page_url")
+            ?: extractCursorNextPageUrl(root, currentUrl)
+    }
+
+    private fun extractNextCursor(root: JsonObject): String? {
+        return root.firstPrimitiveOrNull("cursor", "next_cursor", "nextCursor")
+            ?: root.objOrNull("data")?.firstPrimitiveOrNull("cursor", "next_cursor", "nextCursor")
+            ?: root.objOrNull("status")?.firstPrimitiveOrNull("cursor", "next_cursor", "nextCursor")
+            ?: root.objOrNull("pagination")?.firstPrimitiveOrNull("cursor", "next_cursor", "nextCursor")
+    }
+
+    private fun extractCursorNextPageUrl(root: JsonObject, currentUrl: String): String? {
+        val cursor = root.firstPrimitiveOrNull("cursor", "next_cursor", "nextCursor")
+            ?: root.objOrNull("data")?.firstPrimitiveOrNull("cursor", "next_cursor", "nextCursor")
+            ?: root.objOrNull("status")?.firstPrimitiveOrNull("cursor", "next_cursor", "nextCursor")
+            ?: root.objOrNull("pagination")?.firstPrimitiveOrNull("cursor", "next_cursor", "nextCursor")
+        if (cursor.isNullOrBlank()) return null
+        val builder = currentUrl.toHttpUrlOrNull()?.newBuilder() ?: return null
+        builder.setQueryParameter("cursor", cursor)
+        return builder.build().toString()
+    }
+
+    private fun buildKickUrl(baseUrl: String, extraQuery: Map<String, String> = emptyMap()): String {
+        val builder = baseUrl.toHttpUrlOrNull()?.newBuilder() ?: return baseUrl
+        extraQuery.forEach { (key, value) ->
+            builder.setQueryParameter(key, value)
+        }
+        return builder.build().toString()
+    }
+
+    private fun buildPagedKickUrl(baseUrl: String, page: Int, limit: Int, extraQuery: Map<String, String> = emptyMap()): String {
+        val builder = baseUrl.toHttpUrlOrNull()?.newBuilder() ?: return baseUrl
+        builder.setQueryParameter("page", page.toString())
+        builder.setQueryParameter("limit", limit.toString())
+        extraQuery.forEach { (key, value) ->
+            builder.setQueryParameter(key, value)
+        }
+        return builder.build().toString()
+    }
+
+    private fun buildNextPageUrl(currentUrl: String, nextPage: Int): String? {
+        val builder = currentUrl.toHttpUrlOrNull()?.newBuilder() ?: return null
+        builder.setQueryParameter("page", nextPage.toString())
+        if (builder.build().queryParameter("limit").isNullOrBlank()) {
+            builder.setQueryParameter("limit", "100")
+        }
+        return builder.build().toString()
+    }
+
+    private fun resolveKickPageUrl(value: String): String {
+        return if (value.startsWith("http://", ignoreCase = true) || value.startsWith("https://", ignoreCase = true)) {
+            value
+        } else {
+            "https://kick.com${if (value.startsWith('/')) value else "/$value"}"
+        }
+    }
+
+    private fun parseVideos(
+        roots: List<JsonElement>,
+        channelId: String?,
+        channelLogin: String?,
+        channelName: String?,
+        channelLogo: String?,
+        limit: Int,
+    ): List<Video> {
+        val arrays = roots.asSequence().flatMap { root ->
+            extractVideoArrays(root).asSequence()
+        }
+        return arrays.flatMap { array -> array.asSequence() }
+            .mapNotNull { element ->
+                val item = element as? JsonObject ?: return@mapNotNull null
+                val id = item.primitiveOrNull("id")
+                    ?: item.primitiveOrNull("video_id")
+                    ?: item.primitiveOrNull("livestream_id")
+                    ?: return@mapNotNull null
+                val uuid = item.objOrNull("video")?.primitiveOrNull("uuid")
+                    ?: item.primitiveOrNull("uuid")
+                val slug = item.primitiveOrNull("slug")
+                val title = item.primitiveOrNull("session_title")
+                    ?: item.primitiveOrNull("title")
+                    ?: item.primitiveOrNull("name")
+                val createdAt = item.primitiveOrNull("created_at")
+                    ?: item.primitiveOrNull("start_time")
+                    ?: item.primitiveOrNull("published_at")
+                val thumbnail = extractImageUrl(item.objOrNull("thumbnail"))
+                    ?: item.primitiveOrNull("preview_thumbnail_url")
+                    ?: item.primitiveOrNull("thumbnail_url")
+                val viewCount = item.intOrNull("views")
+                    ?: item.intOrNull("view_count")
+                    ?: item.intOrNull("viewer_count")
+                val duration = videoDurationSeconds(item)
+                val category = item.arrayOrNull("categories")?.firstNotNullOfOrNull { categoryElement ->
+                    (categoryElement as? JsonObject)?.let { categoryObject ->
+                        Triple(
+                            categoryObject.primitiveOrNull("id"),
+                            categoryObject.primitiveOrNull("slug"),
+                            categoryObject.primitiveOrNull("name"),
+                        )
+                    }
+                } ?: item.objOrNull("category")?.let { categoryObject ->
+                    Triple(
+                        categoryObject.primitiveOrNull("id"),
+                        categoryObject.primitiveOrNull("slug"),
+                        categoryObject.primitiveOrNull("name"),
+                    )
+                }
+                val itemChannel = item.objOrNull("channel")
+                    ?: item.objOrNull("livestream")?.objOrNull("channel")
+                val itemUser = item.objOrNull("user")
+                    ?: itemChannel?.objOrNull("user")
+                val videoChannelId = item.primitiveOrNull("channel_id")
+                    ?: itemChannel?.primitiveOrNull("id")
+                    ?: channelId
+                val videoChannelLogin = item.primitiveOrNull("channel_slug")
+                    ?: itemChannel?.primitiveOrNull("slug")
+                    ?: itemChannel?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                    ?: itemUser?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                    ?: channelLogin
+                val videoChannelName = item.primitiveOrNull("channel_name")
+                    ?: itemChannel?.primitiveOrNull("username")
+                    ?: itemUser?.primitiveOrNull("username")
+                    ?: itemChannel?.primitiveOrNull("name")
+                    ?: channelName
+                    ?: videoChannelLogin
+                val videoChannelLogo = item.primitiveOrNull("channel_profile_pic")
+                    ?: itemChannel?.primitiveOrNull("profile_picture")
+                    ?: itemChannel?.primitiveOrNull("profile_pic")
+                    ?: itemChannel?.primitiveOrNull("profilepic")
+                    ?: itemChannel?.primitiveOrNull("profilePic")
+                    ?: itemUser?.primitiveOrNull("profile_pic")
+                    ?: itemUser?.primitiveOrNull("profile_picture")
+                    ?: itemUser?.primitiveOrNull("profilepic")
+                    ?: itemUser?.primitiveOrNull("profilePic")
+                    ?: channelLogo
+                val ingestVodId = item.objOrNull("livestream")?.primitiveOrNull("vod_id")
+                    ?: item.primitiveOrNull("vod_id")
+                Video(
+                    id = id,
+                    source = C.KICK,
+                    url = extractKickVideoUrl(item),
+                    channelId = videoChannelId,
+                    channelLogin = videoChannelLogin,
+                    channelName = videoChannelName,
+                    title = title,
+                    uploadDate = normalizeDate(createdAt),
+                    thumbnailUrl = thumbnail,
+                    viewCount = viewCount,
+                    type = "ARCHIVE",
+                    duration = duration,
+                    gameId = category?.first,
+                    gameSlug = category?.second,
+                    gameName = category?.third,
+                    profileImageUrl = videoChannelLogo,
+                    uuid = uuid,
+                    slug = slug,
+                    vodId = ingestVodId,
+                )
+            }
+            .distinctBy { it.id }
+            .sortedByDescending { it.uploadDate }
+            .take(limit)
+            .toList()
+    }
+
+    private fun parseClips(
+        roots: List<JsonElement>,
+        channelId: String? = null,
+        channelLogin: String? = null,
+        channelName: String? = null,
+        channelLogo: String? = null,
+        gameId: String? = null,
+        gameSlug: String? = null,
+        gameName: String? = null,
+        limit: Int,
+    ): List<Clip> {
+        val arrays = roots.asSequence().flatMap { root ->
+            extractClipArrays(root).asSequence()
+        }
+        return arrays.flatMap { array -> array.asSequence() }
+            .mapNotNull { element ->
+                val item = element as? JsonObject ?: return@mapNotNull null
+                val id = item.primitiveOrNull("slug")
+                    ?: item.primitiveOrNull("id")
+                    ?: item.primitiveOrNull("clip_id")
+                    ?: return@mapNotNull null
+                val title = item.primitiveOrNull("title")
+                    ?: item.primitiveOrNull("session_title")
+                    ?: item.primitiveOrNull("name")
+                val createdAt = item.primitiveOrNull("created_at")
+                    ?: item.primitiveOrNull("published_at")
+                    ?: item.objOrNull("clip")?.primitiveOrNull("created_at")
+                    ?: item.objOrNull("clip")?.primitiveOrNull("published_at")
+                    ?: item.objOrNull("video")?.primitiveOrNull("created_at")
+                    ?: item.objOrNull("video")?.primitiveOrNull("published_at")
+                val replayStartTime = item.clipReplayStartTime(createdAt)
+                val thumbnail = extractImageUrl(item.objOrNull("thumbnail"))
+                    ?: item.primitiveOrNull("thumbnail_url")
+                    ?: item.primitiveOrNull("preview_thumbnail_url")
+                val viewCount = item.intOrNull("views_count")
+                    ?: item.intOrNull("views")
+                    ?: item.intOrNull("view_count")
+                    ?: item.intOrNull("viewer_count")
+                val duration = item.intOrNull("duration_seconds")?.toDouble()
+                    ?: item.intOrNull("duration")?.toDouble()
+                    ?: item.intOrNull("clip_duration")?.toDouble()
+                val vodOffset = item.clipVodOffset()
+                val clipUrl = item.primitiveOrNull("playback_url")
+                    ?: item.primitiveOrNull("video_url")
+                    ?: item.primitiveOrNull("clip_url")
+                    ?: item.objOrNull("video")?.primitiveOrNull("url")
+                    ?: item.objOrNull("clip")?.primitiveOrNull("url")
+                val videoId = item.primitiveOrNull("video_id")
+                    ?: item.objOrNull("vod")?.primitiveOrNull("id")
+                    ?: item.objOrNull("video")?.primitiveOrNull("id")
+                val category = item.arrayOrNull("categories")?.firstNotNullOfOrNull { categoryElement ->
+                    (categoryElement as? JsonObject)?.let { categoryObject ->
+                        Triple(
+                            categoryObject.primitiveOrNull("id"),
+                            categoryObject.primitiveOrNull("slug"),
+                            categoryObject.primitiveOrNull("name"),
+                        )
+                    }
+                } ?: item.objOrNull("category")?.let { categoryObject ->
+                    Triple(
+                        categoryObject.primitiveOrNull("id"),
+                        categoryObject.primitiveOrNull("slug"),
+                        categoryObject.primitiveOrNull("name"),
+                    )
+                }
+                val itemChannel = item.objOrNull("channel")
+                val itemChannelUser = itemChannel?.objOrNull("user")
+                val clipChannelId = item.primitiveOrNull("channel_id")
+                    ?: itemChannel?.primitiveOrNull("id")
+                    ?: channelId
+                val clipChannelLogin = item.primitiveOrNull("channel_slug")
+                    ?: itemChannel?.primitiveOrNull("slug")
+                    ?: itemChannel?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                    ?: itemChannelUser?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                    ?: channelLogin
+                val clipChannelName = item.primitiveOrNull("channel_name")
+                    ?: itemChannel?.primitiveOrNull("username")
+                    ?: itemChannelUser?.primitiveOrNull("username")
+                    ?: itemChannel?.primitiveOrNull("name")
+                    ?: channelName
+                    ?: clipChannelLogin
+                val clipProfileImage = itemChannel?.primitiveOrNull("profile_picture")
+                    ?: itemChannel?.primitiveOrNull("profile_pic")
+                    ?: itemChannel?.primitiveOrNull("profile_image")
+                    ?: itemChannelUser?.primitiveOrNull("profile_image")
+                    ?: itemChannelUser?.primitiveOrNull("profile_pic")
+                    ?: itemChannelUser?.primitiveOrNull("profile_picture")
+                    ?: item.primitiveOrNull("channel_profile_pic")
+                    ?: channelLogo
+
+                val itemCreator = item.objOrNull("creator")
+                val clipCreatorId = item.primitiveOrNull("user_id")
+                    ?: itemCreator?.primitiveOrNull("id")
+                val clipCreatorLogin = itemCreator?.primitiveOrNull("slug")
+                    ?: itemCreator?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                val clipCreatorName = itemCreator?.primitiveOrNull("username")
+                    ?: itemCreator?.primitiveOrNull("name")
+                    ?: clipCreatorLogin
+                val clipCreatorProfileImage = itemCreator?.primitiveOrNull("profile_picture")
+                    ?: itemCreator?.primitiveOrNull("profile_pic")
+                    ?: itemCreator?.primitiveOrNull("profile_image")
+                Clip(
+                    id = id,
+                    channelId = clipChannelId,
+                    channelLogin = clipChannelLogin,
+                    channelName = clipChannelName,
+                    clipUrl = clipUrl,
+                    replayStartTime = normalizeDate(replayStartTime),
+                    videoId = videoId,
+                    vodOffset = vodOffset,
+                    gameId = category?.first ?: gameId,
+                    gameSlug = category?.second ?: gameSlug,
+                    gameName = category?.third ?: gameName,
+                    title = title,
+                    viewCount = viewCount,
+                    uploadDate = normalizeDate(createdAt),
+                    thumbnailUrl = thumbnail,
+                    duration = duration,
+                    profileImageUrl = clipProfileImage,
+                    creatorId = clipCreatorId,
+                    creatorLogin = clipCreatorLogin,
+                    creatorName = clipCreatorName,
+                    creatorProfileImageUrl = clipCreatorProfileImage,
+                )
+            }
+            .distinctBy { it.id }
+            .sortedWith(
+                compareByDescending<Clip> { it.viewCount ?: -1 }
+                    .thenByDescending { it.uploadDate }
+            )
+            .take(limit)
+            .toList()
+    }
+
+    private fun JsonObject.clipReplayStartTime(fallback: String?): String? =
+        primitiveOrNull("started_at")
+            ?: primitiveOrNull("start_time")
+            ?: primitiveOrNull("clip_start_time")
+            ?: objOrNull("clip")?.primitiveOrNull("started_at")
+            ?: objOrNull("clip")?.primitiveOrNull("start_time")
+            ?: objOrNull("video")?.primitiveOrNull("started_at")
+            ?: objOrNull("video")?.primitiveOrNull("start_time")
+            ?: fallback
+
+    private fun JsonObject.clipVodOffset(): Int? =
+        intOrNull("vod_starts_at")
+            ?: intOrNull("video_offset")
+            ?: intOrNull("vod_offset")
+            ?: objOrNull("video")?.intOrNull("offset")
+            ?: objOrNull("video")?.intOrNull("video_offset")
+
+    suspend fun getRecentMessages(channelOrChatroomId: String): KickMessagesData {
+        val raw = getRaw("https://kick.com/api/v2/channels/${urlEncode(channelOrChatroomId)}/messages")
+        val root = runCatching { json.parseToJsonElement(raw) }.getOrElse { error ->
+            throw error
+        }
+        return parseKickMessagesData(root, raw).also { parsed ->
+            if (parsed.messages.isEmpty() && isKickRecentChatDebugEnabled()) {
+                Log.w(
+                    "KickRecentChat",
+                    "empty recent source=$channelOrChatroomId body=${raw.take(600).replace('\n', ' ')}"
+                )
+            }
+        }
+    }
+
+    suspend fun getChatHistory(channelOrChatroomId: String, startTime: String, cursor: String? = null): KickMessagesData {
+        val query = if (!cursor.isNullOrBlank()) {
+            "cursor=${urlEncode(cursor)}"
+        } else {
+            "start_time=${urlEncode(startTime)}"
+        }
+        // The official app moved chat history to kick.com (40.31.0); web.kick.com is
+        // still live and stays primary for the website-session contract, with kick.com
+        // as a fallback in case the legacy host is retired.
+        val historyUrls = listOf(
+            "https://web.kick.com/api/v1/chat/${urlEncode(channelOrChatroomId)}/history?$query",
+            "https://kick.com/api/v1/chat/${urlEncode(channelOrChatroomId)}/history?$query",
+        )
+        var lastError: Throwable? = null
+        for (url in historyUrls) {
+            val raw = try {
+                getRaw(url, isKickWeb = true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                lastError = error
+                continue
+            }
+            val root = try {
+                json.parseToJsonElement(raw)
+            } catch (error: Exception) {
+                lastError = error
+                continue
+            }
+            return parseKickMessagesData(root, raw).also { parsed ->
+                if (parsed.messages.isEmpty() && isKickRecentChatDebugEnabled()) {
+                    Log.w(
+                        "KickRecentChat",
+                        "empty history source=$channelOrChatroomId start=$startTime cursor=${cursor ?: "-"} body=${raw.take(600).replace('\n', ' ')}"
+                    )
+                }
+            }
+        }
+        throw lastError ?: IOException("Kick chat history fetch failed")
+    }
+
+    suspend fun getLiveChatHistory(channelOrChatroomId: String): KickMessagesData {
+        val historyUrls = listOf(
+            "https://web.kick.com/api/v1/chat/${urlEncode(channelOrChatroomId)}/history",
+            "https://kick.com/api/v1/chat/${urlEncode(channelOrChatroomId)}/history",
+        )
+        var lastError: Throwable? = null
+        for (url in historyUrls) {
+            val raw = try {
+                getRaw(url, isKickWeb = true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                lastError = error
+                continue
+            }
+            val root = try {
+                json.parseToJsonElement(raw)
+            } catch (error: Exception) {
+                lastError = error
+                continue
+            }
+            val data = (root as? JsonObject)?.get("data")
+            if (root !is JsonArray && (root as? JsonObject)?.get("messages") !is JsonArray &&
+                data !is JsonArray && (data as? JsonObject)?.get("messages") !is JsonArray
+            ) {
+                lastError = IOException("Kick chat history response has no message list")
+                continue
+            }
+            return parseKickMessagesData(root, raw).also { parsed ->
+                if (parsed.messages.isEmpty() && isKickRecentChatDebugEnabled()) {
+                    Log.d(
+                        "KickRecentChat",
+                        "empty live history source=$channelOrChatroomId body=${raw.take(600).replace('\n', ' ')}"
+                    )
+                }
+            }
+        }
+        throw lastError ?: IOException("Kick live chat history fetch failed")
+    }
+
+    internal suspend fun resolveNumericChannelId(channelId: String?, channelLogin: String?): String? {
+        val login = channelLogin?.trim()?.takeIf { it.isNotBlank() }
+        val cached = login?.let { getCachedChannel(it)?.id?.toString() }
+        if (!cached.isNullOrBlank()) return cached
+        if (login != null) {
+            val fetched = runCatching { getChannel(login, prefetchBadgeCatalog = false) }.getOrNull()?.id?.toString()
+            if (!fetched.isNullOrBlank()) return fetched
+        }
+        return channelId?.trim()?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * Requires a logged-in web session. Bots are skipped — the consumer is
+     * @-mention autocomplete, which only wants human participants.
+     */
+    suspend fun getActiveChatters(channelId: String, channelLogin: String? = null): List<String> = withContext(Dispatchers.IO) {
+        val targetId = resolveNumericChannelId(channelId, channelLogin) ?: channelId
+        val raw = runCatching {
+            executeKickWebSessionRequest(
+                "https://web.kick.com/api/v1/channels/${urlEncode(targetId)}/chat/active-chatters"
+            )
+        }.getOrElse {
+            if (targetId != channelId && channelId.isNotBlank()) {
+                executeKickWebSessionRequest(
+                    "https://web.kick.com/api/v1/channels/${urlEncode(channelId)}/chat/active-chatters"
+                )
+            } else throw it
+        }
+        parseActiveChattersResponse(raw)
+    }
+
+    suspend fun getChannelViewerList(channelId: String?, channelLogin: String? = null): ChannelViewerList = withContext(Dispatchers.IO) {
+        val login = channelLogin?.trim()?.takeIf { it.isNotBlank() }
+        // The active-chatters endpoint is keyed by the numeric channel id, so ensure
+        // we resolve it from channelLogin if available (e.g. when channelId is broadcaster user id).
+        val cid = resolveNumericChannelId(channelId, login)
+        if (cid.isNullOrBlank()) {
+            val fallbackList = if (!login.isNullOrBlank()) listOf(login) else emptyList()
+            return@withContext ChannelViewerList(
+                broadcasters = fallbackList,
+                moderators = emptyList(),
+                vips = emptyList(),
+                viewers = emptyList(),
+                count = fallbackList.size,
+                ogs = emptyList(),
+            )
+        }
+
+        val fetch = suspend { targetCid: String ->
+            val url = "https://web.kick.com/api/v1/channels/${urlEncode(targetCid)}/chat/active-chatters"
+            runCatching {
+                executeKickWebSessionRequest(url)
+            }.getOrElse {
+                runCatching {
+                    getRaw(url, isKickWeb = true)
+                }.getOrNull()
+            }
+        }
+
+        var raw = fetch(cid)
+        if (raw.isNullOrBlank() && !channelId.isNullOrBlank() && channelId != cid) {
+            raw = fetch(channelId)
+        }
+
+        if (raw.isNullOrBlank()) {
+            val fallbackList = if (!login.isNullOrBlank()) listOf(login) else emptyList()
+            return@withContext ChannelViewerList(
+                broadcasters = fallbackList,
+                moderators = emptyList(),
+                vips = emptyList(),
+                viewers = emptyList(),
+                count = fallbackList.size,
+                ogs = emptyList(),
+            )
+        }
+
+        parseChannelViewerListResponse(raw, fallbackBroadcaster = login)
+    }
+
+    data class KickCentrifugoChatConnection(
+        val wsUrl: String?,
+        /** Client id sent in the connection request — must be reused when minting the connection token. */
+        val clientId: String,
+        /** Provider names the server reports for this channel (e.g. pusher, centrifugo). */
+        val providers: List<String>,
+    )
+
+    suspend fun getCentrifugoChatConnection(channelId: String?): KickCentrifugoChatConnection? {
+        val cid = channelId?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return runCatching {
+            val clientId = UUID.randomUUID().toString()
+            val url = "https://web.kick.com/api/v1/realtime/channels/${urlEncode(cid)}/chat/connection"
+            val payload = JSONObject().apply {
+                put("client", JSONObject().apply {
+                    put("id", clientId)
+                    put("type", "web")
+                })
+                put("capabilities", JSONObject().apply {
+                    put("accepted_providers", org.json.JSONArray().apply {
+                        put(JSONObject().apply { put("provider", "centrifugo") })
+                    })
+                })
+            }.toString()
+            val raw = executeKickWebSessionRequest(url, payload, post = true, requireAuth = false)
+            val root = JSONObject(raw)
+            val connections = root.optJSONObject("data")?.optJSONArray("connections")
+            var wsUrl: String? = null
+            val providers = mutableListOf<String>()
+            if (connections != null) {
+                for (i in 0 until connections.length()) {
+                    val conn = connections.optJSONObject(i) ?: continue
+                    val provider = conn.optString("provider")
+                    if (provider.isNotBlank()) providers += provider
+                    if (provider.equals("centrifugo", ignoreCase = true) && wsUrl.isNullOrBlank()) {
+                        wsUrl = conn.optJSONObject("credentials")?.optString("url")
+                    }
+                }
+            }
+            KickCentrifugoChatConnection(
+                wsUrl = wsUrl?.takeIf { it.isNotBlank() },
+                clientId = clientId,
+                providers = providers,
+            )
+        }.onFailure {
+            if (it is CancellationException) throw it
+            DiagnosticLogger.wIfForeground("KickCentrifugo", "failed to resolve Centrifugo chat connection: ${it.message}")
+        }.getOrNull()
+    }
+
+    suspend fun getCentrifugoToken(clientId: String? = null): String? {
+        return runCatching {
+            // The token must be minted for the same client id that was sent in the
+            // connection request, otherwise the Centrifugo server cannot bind it.
+            val boundClientId = clientId?.trim()?.takeIf { it.isNotBlank() }
+                ?: UUID.randomUUID().toString()
+            val url = "https://web.kick.com/api/v1/realtime/auth/connection"
+            val payload = JSONObject().apply {
+                put("client_id", boundClientId)
+            }.toString()
+            val raw = executeKickWebSessionRequest(url, payload, post = true, requireAuth = false)
+            val root = JSONObject(raw)
+            root.optJSONObject("data")?.optString("token")?.takeIf { it.isNotBlank() }
+        }.onFailure {
+            if (it is CancellationException) throw it
+            DiagnosticLogger.wIfForeground("KickCentrifugo", "failed to fetch Centrifugo token: ${it.message}")
+        }.getOrNull()
+    }
+
+    /** Best-effort per-subscription token (official app mints one per channel via realtime/auth/channel). */
+    suspend fun getCentrifugoChannelToken(channel: String): String? {
+        return runCatching {
+            val url = "https://web.kick.com/api/v1/realtime/auth/channel"
+            val payload = JSONObject().apply {
+                put("channel", channel)
+            }.toString()
+            val raw = executeKickWebSessionRequest(url, payload, post = true, requireAuth = false)
+            val root = JSONObject(raw)
+            root.optJSONObject("data")?.optString("token")?.takeIf { it.isNotBlank() }
+        }.onFailure {
+            if (it is CancellationException) throw it
+            DiagnosticLogger.wIfForeground("KickCentrifugo", "failed to fetch Centrifugo channel token: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun parseKickMessagesData(root: JsonElement, raw: String): KickMessagesData {
+        fun decodeMessagesArray(element: JsonElement?): List<KickMessage>? {
+            val array = element as? JsonArray ?: return null
+            return runCatching {
+                array.mapNotNull { item ->
+                    runCatching { json.decodeFromJsonElement(KickMessage.serializer(), item) }.getOrNull()
+                }
+            }.getOrNull()
+        }
+
+        val rootObject = root as? JsonObject
+        val dataElement = rootObject?.get("data")
+        val dataObject = dataElement as? JsonObject
+        val topLevelMessages = decodeMessagesArray(rootObject?.get("messages"))
+        val nestedMessages = decodeMessagesArray(dataObject?.get("messages"))
+        val directMessages = decodeMessagesArray(dataElement)
+        val rootArrayMessages = decodeMessagesArray(root)
+        val cursor = (dataObject?.get("cursor") as? JsonPrimitive)?.contentOrNull
+            ?: (rootObject?.get("cursor") as? JsonPrimitive)?.contentOrNull
+
+        return when {
+            rootArrayMessages != null -> KickMessagesData(messages = rootArrayMessages)
+            topLevelMessages != null -> KickMessagesData(messages = topLevelMessages, cursor = cursor)
+            nestedMessages != null -> KickMessagesData(messages = nestedMessages, cursor = cursor)
+            directMessages != null -> KickMessagesData(messages = directMessages, cursor = cursor)
+            else -> runCatching {
+                dataObject?.let { json.decodeFromJsonElement<KickMessagesData>(it) }
+                    ?: json.decodeFromString<KickMessagesEnvelope>(raw).data
+                    ?: KickMessagesData()
+            }.getOrElse {
+                KickMessagesData()
+            }
+        }
+    }
+
+    /**
+     * Resolve a Kick clip by slug/id from Kick web APIs (not Twitch GQL).
+     */
+    suspend fun getClip(clipIdOrSlug: String): Clip? = withContext(Dispatchers.IO) {
+        val id = clipIdOrSlug.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+        val encoded = urlEncode(id)
+        val candidates = listOf(
+            "https://web.kick.com/api/v1/clips/$encoded",
+            "https://kick.com/api/v2/clips/$encoded",
+            "https://kick.com/api/v1/clips/$encoded",
+        )
+        for (url in candidates) {
+            val root = runCatching { json.parseToJsonElement(getRaw(url, isKickWeb = true)) }.getOrNull() ?: continue
+            parseClips(roots = listOf(root), limit = 1).firstOrNull()?.let { return@withContext it }
+            val obj = root as? JsonObject ?: continue
+            val data = obj.objOrNull("data") ?: obj.objOrNull("clip") ?: obj
+            val clipUrl = data.primitiveOrNull("playback_url")
+                ?: data.primitiveOrNull("video_url")
+                ?: data.primitiveOrNull("clip_url")
+                ?: data.objOrNull("video")?.primitiveOrNull("url")
+                ?: data.objOrNull("clip")?.primitiveOrNull("url")
+            val category = data.objOrNull("category")
+            if (!clipUrl.isNullOrBlank() || !data.primitiveOrNull("id").isNullOrBlank() || !data.primitiveOrNull("slug").isNullOrBlank()) {
+                val rawCreatedAt = data.primitiveOrNull("created_at")
+                    ?: data.primitiveOrNull("published_at")
+                val itemChannel = data.objOrNull("channel")
+                val itemCreator = data.objOrNull("creator")
+                val clipChannelId = data.primitiveOrNull("channel_id")
+                    ?: itemChannel?.primitiveOrNull("id")
+                val clipChannelLogin = data.primitiveOrNull("channel_slug")
+                    ?: itemChannel?.primitiveOrNull("slug")
+                    ?: itemChannel?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                val clipChannelName = data.primitiveOrNull("channel_name")
+                    ?: itemChannel?.primitiveOrNull("username")
+                    ?: itemChannel?.objOrNull("user")?.primitiveOrNull("username")
+                    ?: itemChannel?.primitiveOrNull("name")
+                    ?: clipChannelLogin
+                val clipProfileImage = itemChannel?.primitiveOrNull("profile_picture")
+                    ?: itemChannel?.primitiveOrNull("profile_pic")
+                    ?: itemChannel?.primitiveOrNull("profile_image")
+                    ?: itemChannel?.objOrNull("user")?.primitiveOrNull("profile_pic")
+                    ?: itemChannel?.objOrNull("user")?.primitiveOrNull("profile_picture")
+                val clipCreatorId = data.primitiveOrNull("user_id")
+                    ?: itemCreator?.primitiveOrNull("id")
+                val clipCreatorLogin = itemCreator?.primitiveOrNull("slug")
+                    ?: itemCreator?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                val clipCreatorName = itemCreator?.primitiveOrNull("username")
+                    ?: itemCreator?.primitiveOrNull("name")
+                    ?: clipCreatorLogin
+                val clipCreatorProfileImage = itemCreator?.primitiveOrNull("profile_picture")
+                    ?: itemCreator?.primitiveOrNull("profile_pic")
+                    ?: itemCreator?.primitiveOrNull("profile_image")
+
+                return@withContext Clip(
+                    id = data.primitiveOrNull("slug") ?: data.primitiveOrNull("id") ?: id,
+                    channelId = clipChannelId,
+                    channelLogin = clipChannelLogin,
+                    channelName = clipChannelName,
+                    clipUrl = clipUrl,
+                    replayStartTime = normalizeDate(data.clipReplayStartTime(rawCreatedAt)),
+                    videoId = data.primitiveOrNull("video_id")
+                        ?: data.objOrNull("vod")?.primitiveOrNull("id")
+                        ?: data.objOrNull("video")?.primitiveOrNull("id"),
+                    title = data.primitiveOrNull("title"),
+                    viewCount = data.intOrNull("views_count") ?: data.intOrNull("views") ?: data.intOrNull("view_count"),
+                    uploadDate = normalizeDate(rawCreatedAt),
+                    duration = data.intOrNull("duration")?.toDouble() ?: data.intOrNull("duration_seconds")?.toDouble(),
+                    vodOffset = data.clipVodOffset(),
+                    thumbnailUrl = extractImageUrl(data.objOrNull("thumbnail"))
+                        ?: data.primitiveOrNull("thumbnail_url"),
+                    profileImageUrl = clipProfileImage,
+                    gameId = category?.primitiveOrNull("id"),
+                    gameSlug = category?.primitiveOrNull("slug"),
+                    gameName = category?.primitiveOrNull("name"),
+                    creatorId = clipCreatorId,
+                    creatorLogin = clipCreatorLogin,
+                    creatorName = clipCreatorName,
+                    creatorProfileImageUrl = clipCreatorProfileImage,
+                )
+            }
+        }
+        null
+    }
+
+    data class KickClipQuality(
+        val name: String,
+        val codec: String?,
+        val bitrate: Int? = null,
+        val url: String,
+    )
+
+    data class KickClipPlayback(
+        val sourceUrl: String?,
+        val qualities: List<KickClipQuality> = emptyList(),
+    )
+
+    /**
+     * Resolve Kick clip playback from Kick web APIs: clips are hosted as a
+     * self-contained playlist/asset on clips.kick.com. They do not have multi-quality ladders.
+     */
+    suspend fun getClipPlayback(clipIdOrSlug: String): KickClipPlayback? = withContext(Dispatchers.IO) {
+        val clip = getClip(clipIdOrSlug) ?: return@withContext null
+        val sourceUrl = clip.clipUrl?.takeIf { it.isNotBlank() } ?: return@withContext null
+        KickClipPlayback(sourceUrl, emptyList())
+    }
+
+    /**
+     * Resolve Kick's prepared clip MP4 via the authenticated download endpoint
+     * (the same one the web Download button uses, without watermark/outro).
+     * Returns null when logged out, when the session is rejected, or when the
+     * response carries no MP4 — callers fall back to the source HLS download.
+     */
+    suspend fun getClipDownloadUrl(clipIdOrSlug: String): String? = withContext(Dispatchers.IO) {
+        val id = clipIdOrSlug.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+        clipDownloadUrlCache[id]?.let { return@withContext it }
+        val raw = runCatching {
+            executeKickWebSessionRequest("https://kick.com/api/v2/clips/${urlEncode(id)}/download")
+        }.getOrNull() ?: return@withContext null
+        val root = runCatching { json.parseToJsonElement(raw) }.getOrNull()
+        // Preferred: an explicit .mp4. Otherwise the endpoint's own download
+        // URL as-is — it need not carry an extension (signed links).
+        val candidate = root?.let { findMp4Url(it) }
+            ?: (root as? JsonObject)?.let { obj ->
+                listOf("download_url", "url", "video_url").firstNotNullOfOrNull { key ->
+                    (obj[key] as? JsonPrimitive)?.contentOrNull
+                        ?.takeIf { it.startsWith("http", ignoreCase = true) }
+                }
+            }
+        if (candidate == null) {
+            val keys = (root as? JsonObject)?.keys?.joinToString(",") ?: root?.javaClass?.simpleName
+            DiagnosticLogger.i(tag, "clip download endpoint returned no usable URL (keys=$keys)")
+            return@withContext null
+        }
+        DiagnosticLogger.i(tag, "clip download endpoint url shape: ${redactedUrlShape(candidate)}")
+        if (!isDownloadableFileUrl(candidate)) {
+            DiagnosticLogger.i(tag, "clip download endpoint url rejected by HEAD check")
+            return@withContext null
+        }
+        DiagnosticLogger.i(tag, "clip download endpoint resolved a prepared file")
+        clipDownloadUrlCache[id] = candidate
+        candidate
+    }
+
+    private fun redactedUrlShape(url: String): String {
+        return runCatching {
+            val uri = Uri.parse(url)
+            val path = uri.path?.takeLast(40).orEmpty()
+            val params = uri.queryParameterNames.joinToString(",")
+            "${uri.host}$path[$params]"
+        }.getOrDefault("<unparseable>")
+    }
+
+    private fun isDownloadableFileUrl(url: String): Boolean {
+        // Reject login pages / HTML shells, accept everything else: the
+        // download endpoint's own URL is authoritative for the file itself.
+        // An inconclusive HEAD (exception, no content type) still accepts —
+        // the worker follows redirects and the file plays or it doesn't.
+        return runCatching {
+            okHttpClient.newCall(Request.Builder().url(url).head().build()).execute().use { response ->
+                if (!response.isSuccessful) return false
+                val contentType = response.header("Content-Type").orEmpty()
+                contentType.isBlank() ||
+                        !contentType.startsWith("text/", ignoreCase = true) ||
+                        contentType.contains("mp4", ignoreCase = true)
+            }
+        }.getOrDefault(true)
+    }
+
+    private fun findMp4Url(element: JsonElement): String? {
+        when (element) {
+            is JsonPrimitive -> {
+                val text = element.contentOrNull ?: return null
+                if (text.startsWith("http", ignoreCase = true) &&
+                    text.substringBefore('?').endsWith(".mp4", ignoreCase = true)
+                ) {
+                    return text
+                }
+            }
+            is JsonObject -> {
+                // Prefer explicit download/url fields before a blind scan.
+                val preferred = element.entries
+                    .sortedBy { (key, _) ->
+                        when {
+                            key.contains("download", ignoreCase = true) -> 0
+                            key.contains("video", ignoreCase = true) -> 1
+                            key.contains("url", ignoreCase = true) -> 2
+                            else -> 3
+                        }
+                    }
+                for ((_, value) in preferred) {
+                    findMp4Url(value)?.let { return it }
+                }
+            }
+            is JsonArray -> {
+                for (value in element) {
+                    findMp4Url(value)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Resolve a Kick VOD/video by id from Kick web APIs (not Twitch GQL).
+     */
+    suspend fun getVideoById(
+        videoId: String,
+        channelSlugOrId: String? = null,
+        channelId: String? = null,
+    ): Video? = withContext(Dispatchers.IO) {
+        val id = videoId.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+        val encoded = urlEncode(id)
+        val trimmedChannel = channelSlugOrId?.trim()?.takeIf { it.isNotBlank() }
+        val explicitChannelId = channelId?.trim()?.takeIf { it.isNotBlank() && it.all { ch -> ch.isDigit() } }
+        val isNumericChannel = trimmedChannel?.all { it.isDigit() } == true
+        val channelLoginFallback = if (isNumericChannel) null else trimmedChannel
+        val resolvedChannelId = explicitChannelId ?: when {
+            isNumericChannel -> trimmedChannel
+            trimmedChannel != null -> runCatching {
+                getChannel(trimmedChannel, prefetchBadgeCatalog = false).id?.toString()
+            }.getOrNull()
+            else -> null
+        }
+        val candidates = buildList {
+            resolvedChannelId?.let { add("https://web.kick.com/api/v1/channels/${urlEncode(it)}/videos/$encoded") }
+            add("https://web.kick.com/api/v1/videos/$encoded")
+            add("https://web.kick.com/api/v1/video/$encoded")
+            add("https://kick.com/api/v1/video/$encoded")
+            add("https://kick.com/api/v2/video/$encoded")
+            add("https://kick.com/api/v1/videos/$encoded")
+            add("https://kick.com/api/v2/videos/$encoded")
+        }
+        for (url in candidates) {
+            val root = runCatching { json.parseToJsonElement(getRaw(url, isKickWeb = true)) }.getOrNull() ?: continue
+            parseVideos(
+                roots = listOf(root),
+                channelId = resolvedChannelId,
+                channelLogin = channelLoginFallback,
+                channelName = null,
+                channelLogo = null,
+                limit = 1,
+            ).firstOrNull()?.takeIf { !it.url.isNullOrBlank() }?.let { return@withContext it }
+            val obj = (root as? JsonObject)?.objOrNull("data") ?: root as? JsonObject ?: continue
+            val resolvedUrl = extractKickVideoUrl(obj)
+            if (resolvedUrl.isNullOrBlank()) continue
+            val resolvedId = obj.primitiveOrNull("id") ?: obj.primitiveOrNull("video_id") ?: id
+            val livestream = obj.objOrNull("livestream")
+            val channel = obj.objOrNull("channel") ?: livestream?.objOrNull("channel")
+            val user = channel?.objOrNull("user") ?: obj.objOrNull("user")
+            val channelLoginResolved = channel?.primitiveOrNull("slug")
+                ?: user?.primitiveOrNull("username")?.lowercase(Locale.ROOT)
+                ?: obj.primitiveOrNull("channel_slug")
+                ?: channelLoginFallback
+            val channelNameResolved = user?.primitiveOrNull("username")
+                ?: channel?.primitiveOrNull("name")
+                ?: channel?.primitiveOrNull("username")
+                ?: obj.primitiveOrNull("channel_name")
+                ?: channelLoginResolved
+            val channelLogoResolved = user?.primitiveOrNull("profile_pic")
+                ?: user?.primitiveOrNull("profile_picture")
+                ?: channel?.primitiveOrNull("profile_picture")
+                ?: channel?.primitiveOrNull("profile_pic")
+            val category = obj.objOrNull("category")
+                ?: livestream?.objOrNull("category")
+                ?: obj.arrayOrNull("categories")?.firstNotNullOfOrNull { it as? JsonObject }
+                ?: livestream?.arrayOrNull("categories")?.firstNotNullOfOrNull { it as? JsonObject }
+            return@withContext Video(
+                id = resolvedId,
+                source = C.KICK,
+                url = resolvedUrl,
+                channelId = channel?.primitiveOrNull("id") ?: obj.primitiveOrNull("channel_id") ?: livestream?.primitiveOrNull("channel_id") ?: resolvedChannelId,
+                channelLogin = channelLoginResolved,
+                channelName = channelNameResolved,
+                title = obj.primitiveOrNull("session_title")
+                    ?: obj.primitiveOrNull("title")
+                    ?: livestream?.primitiveOrNull("session_title")
+                    ?: livestream?.primitiveOrNull("title"),
+                uploadDate = normalizeDate(obj.primitiveOrNull("created_at") ?: obj.primitiveOrNull("start_time") ?: livestream?.primitiveOrNull("start_time") ?: livestream?.primitiveOrNull("created_at")),
+                thumbnailUrl = extractImageUrl(obj.objOrNull("thumbnail"))
+                    ?: extractImageUrl(livestream?.objOrNull("thumbnail"))
+                    ?: obj.primitiveOrNull("thumbnail_url")
+                    ?: obj.primitiveOrNull("preview_thumbnail_url"),
+                viewCount = obj.intOrNull("views") ?: obj.intOrNull("view_count") ?: obj.intOrNull("viewer_count") ?: livestream?.intOrNull("viewer_count"),
+                type = "ARCHIVE",
+                duration = videoDurationSeconds(obj) ?: livestream?.let(::videoDurationSeconds),
+                gameId = category?.primitiveOrNull("id"),
+                gameSlug = category?.primitiveOrNull("slug"),
+                gameName = category?.primitiveOrNull("name"),
+                profileImageUrl = channelLogoResolved,
+                uuid = obj.objOrNull("video")?.primitiveOrNull("uuid") ?: obj.primitiveOrNull("uuid") ?: resolvedId.takeIf { KickSubOnlyVodUtils.isUuidShaped(it) },
+                slug = obj.primitiveOrNull("slug") ?: livestream?.primitiveOrNull("slug"),
+                vodId = obj.primitiveOrNull("vod_id") ?: livestream?.primitiveOrNull("vod_id") ?: resolvedId.takeIf { KickSubOnlyVodUtils.isUuidShaped(it) },
+            )
+        }
+        null
+    }
+
+    // Subscriber-only replays withhold playback_url on every web API, but the IVS
+    // recording behind them is unauthenticated (see KickSubOnlyVodUtils). Resolution
+    // is cached per video: a hit for a day, a miss for 10 minutes so a later retry
+    // can still recover (e.g. after a Kick CDN change) without re-probing on every
+    // player reopen.
+    private val vodFallbackDebugTag = "KickVodFallback"
+    private val subOnlyVodResolveCache = ConcurrentHashMap<String, Pair<Long, String?>>()
+    private val subOnlyVodResolvedTtlMs = 24L * 60L * 60L * 1000L
+    private val subOnlyVodMissedTtlMs = 10L * 60L * 1000L
+    private val subOnlyVodProbeClient by lazy {
+        okHttpClient.newBuilder()
+            .callTimeout(6L, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private fun logVodFallback(stage: String, detail: String) {
+        if (isKickFeatureDebugEnabled()) {
+            Log.d(vodFallbackDebugTag, "stage=$stage $detail")
+        }
+    }
+
+    /**
+     * Best-effort playback source for subscriber-only Kick replays: reconstructs the
+     * unauthenticated IVS HLS master playlist URL from the VOD's thumbnail path and
+     * probes the known IVS minute buckets around the stream start. Returns null when
+     * the recording cannot be located.
+     */
+    suspend fun resolveSubOnlyVodPlaybackUrl(
+        videoId: String,
+        channelId: String? = null,
+        channelLogin: String? = null,
+        listedVideo: Video? = null,
+    ): String? = withContext(Dispatchers.IO) {
+        val id = videoId.trim().takeIf { it.isNotBlank() } ?: return@withContext null
+        val now = System.currentTimeMillis()
+        subOnlyVodResolveCache[id]?.let { (cachedAt, cachedUrl) ->
+            val ttl = if (cachedUrl != null) subOnlyVodResolvedTtlMs else subOnlyVodMissedTtlMs
+            if (now - cachedAt < ttl) {
+                logVodFallback("cache", "videoId=$id resolved=${cachedUrl != null}")
+                return@withContext cachedUrl
+            }
+        }
+        val resolved = runCatching { resolveSubOnlyVodSourceInternal(id, channelId, channelLogin, listedVideo) }
+            .getOrElse { error ->
+                if (error is CancellationException) throw error
+                logVodFallback("error", "videoId=$id message=${error.message}")
+                null
+            }
+        subOnlyVodResolveCache[id] = now to resolved
+        resolved
+    }
+
+    private suspend fun resolveSubOnlyVodSourceInternal(
+        videoId: String,
+        channelId: String?,
+        channelLogin: String?,
+        listedVideo: Video?,
+    ): String? {
+        var thumbnailUrl = listedVideo?.thumbnailUrl
+        var startMillis = KickSubOnlyVodUtils.parseStartMillis(listedVideo?.uploadDate)
+        var resolvedChannelId = channelId?.trim()?.takeIf { it.isNotBlank() }
+        val recordingIds = mutableListOf<String?>(videoId)
+
+        if (resolvedChannelId == null && !channelLogin.isNullOrBlank()) {
+            resolvedChannelId = runCatching { getChannel(channelLogin, prefetchBadgeCatalog = false).id?.toString() }.getOrNull()
+        }
+
+        // The metadata endpoints key off the VOD slug and stay reachable for
+        // subscriber-only replays; they only run when the channel listing could not
+        // supply a usable thumbnail or start time.
+        if (thumbnailUrl.isNullOrBlank() || startMillis == null) {
+            val endpoints = buildList {
+                resolvedChannelId?.let { add("https://web.kick.com/api/v1/channels/${urlEncode(it)}/videos/${urlEncode(videoId)}") }
+                add("https://web.kick.com/api/v1/videos/${urlEncode(videoId)}")
+                add("https://web.kick.com/api/v1/video/${urlEncode(videoId)}")
+            }
+            for (endpoint in endpoints) {
+                val data = runCatching {
+                    val root = json.parseToJsonElement(getRaw(endpoint, isKickWeb = true))
+                    (root as? JsonObject)?.objOrNull("data") ?: root as? JsonObject
+                }.getOrNull() ?: continue
+                if (thumbnailUrl.isNullOrBlank()) {
+                    thumbnailUrl = data.objOrNull("thumbnail")?.let(::extractImageUrl)
+                        ?: data.primitiveOrNull("thumbnail_url")
+                        ?: data.primitiveOrNull("preview_thumbnail_url")
+                        ?: thumbnailUrl
+                }
+                if (startMillis == null) {
+                    startMillis = KickSubOnlyVodUtils.parseStartMillis(
+                        data.primitiveOrNull("start_time") ?: data.primitiveOrNull("created_at")
+                    )
+                }
+                recordingIds.add(data.primitiveOrNull("uuid"))
+                recordingIds.add(data.primitiveOrNull("id"))
+                data.objOrNull("channel")?.primitiveOrNull("id")?.let { resolvedChannelId = it }
+                if (!thumbnailUrl.isNullOrBlank() && startMillis != null) break
+            }
+        }
+        logVodFallback(
+            "metadata",
+            "videoId=$videoId channelId=$resolvedChannelId thumbnail=${!thumbnailUrl.isNullOrBlank()} startMillis=$startMillis"
+        )
+
+        val start = startMillis ?: run {
+            logVodFallback("no_start_time", "videoId=$videoId")
+            return null
+        }
+        val paths = KickSubOnlyVodUtils.extractIvsPaths(thumbnailUrl, resolvedChannelId, recordingIds)
+        if (paths.isEmpty()) {
+            logVodFallback("no_candidates", "videoId=$videoId")
+            return null
+        }
+        for (offsetMinutes in KickSubOnlyVodUtils.minuteOffsets) {
+            val urls = paths.flatMap { path ->
+                KickSubOnlyVodUtils.buildMasterPlaylistUrls(KickSubOnlyVodUtils.ivsBaseUrls, path, start, offsetMinutes)
+            }
+            val hit = probeIvsMasterPlaylists(urls)
+            if (hit != null) {
+                logVodFallback("resolved", "videoId=$videoId offset=$offsetMinutes url=$hit")
+                return hit
+            }
+        }
+        logVodFallback("miss", "videoId=$videoId pathCount=${paths.size}")
+        return null
+    }
+
+    private suspend fun probeIvsMasterPlaylists(urls: List<String>): String? = coroutineScope {
+        val jobs = urls.map { url ->
+            async {
+                runCatching {
+                    subOnlyVodProbeClient.newCall(
+                        Request.Builder()
+                            .url(url)
+                            .header("User-Agent", kickWebUserAgent)
+                            .get()
+                            .build()
+                    ).execute().use { response ->
+                        if (response.isSuccessful) {
+                            val body = response.body.string()
+                            if (body.startsWith("#EXTM3U", ignoreCase = true)) {
+                                val variant = body.lineSequence()
+                                    .map { it.trim() }
+                                    .firstOrNull { it.isNotBlank() && !it.startsWith("#") && it.substringBefore('?').endsWith(".m3u8", ignoreCase = true) }
+                                if (variant != null) {
+                                    val variantUrl = resolvePlaylistUrl(url, variant)
+                                    subOnlyVodProbeClient.newCall(
+                                        Request.Builder()
+                                            .url(variantUrl)
+                                            .header("User-Agent", kickWebUserAgent)
+                                            .get()
+                                            .build()
+                                    ).execute().use { variantResp ->
+                                        if (variantResp.isSuccessful && variantResp.body.string().startsWith("#EXTM3U", ignoreCase = true)) {
+                                            url
+                                        } else {
+                                            logVodFallback("probe", "variant rejected code=${variantResp.code} url=$variantUrl")
+                                            null
+                                        }
+                                    }
+                                } else {
+                                    url
+                                }
+                            } else {
+                                null
+                            }
+                        } else {
+                            if (response.code != 404) {
+                                logVodFallback("probe", "unexpected code=${response.code} url=$url")
+                            }
+                            null
+                        }
+                    }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    logVodFallback("probe", "failed message=${error.message} url=$url")
+                    null
+                }
+            }
+        }
+        var found: String? = null
+        for (job in jobs) {
+            val result = job.await()
+            if (result != null) {
+                found = result
+                break
+            }
+        }
+        if (found != null) {
+            jobs.forEach { if (it.isActive) it.cancel() }
+        }
+        found
+    }
+
+    suspend fun getClipPlaylistStartTimeMs(clipUrl: String): Long? = withContext(Dispatchers.IO) {
+        val normalizedUrl = clipUrl.trim()
+        if (normalizedUrl.isBlank()) return@withContext null
+        val playlistUrl = when {
+            normalizedUrl.endsWith(".m3u8", ignoreCase = true) -> normalizedUrl
+            normalizedUrl.endsWith("/") -> "${normalizedUrl}playlist.m3u8"
+            else -> "$normalizedUrl/playlist.m3u8"
+        }
+        val playlistText = loadPlaylistText(playlistUrl) ?: return@withContext null
+        val mediaPlaylistText = if (playlistText.lineSequence().none { it.startsWith("#EXTINF:", ignoreCase = true) }) {
+            playlistText.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotBlank() && !it.startsWith("#") && it.substringBefore('?').endsWith(".m3u8", ignoreCase = true) }
+                ?.let { variantUrl -> loadPlaylistText(resolvePlaylistUrl(playlistUrl, variantUrl)) }
+                ?: playlistText
+        } else {
+            playlistText
+        }
+        val firstProgramDateTime = mediaPlaylistText
+            .lineSequence()
+            .firstOrNull { it.startsWith("#EXT-X-PROGRAM-DATE-TIME:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: return@withContext null
+        return@withContext runCatching {
+            normalizeDate(firstProgramDateTime)?.let { normalized ->
+                KickApiHelper.parseIso8601DateUTC(normalized)
+            }
+        }.getOrNull()
+    }
+
+    private fun loadPlaylistText(playlistUrl: String): String? {
+        okHttpClient.newCall(
+            Request.Builder()
+                .url(playlistUrl)
+                .header("User-Agent", "Mozilla/5.0 (Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36")
+                .header("Accept", "application/x-mpegURL,text/plain,*/*")
+                .build()
+        ).execute().use { response ->
+            if (!response.isSuccessful) {
+                return null
+            }
+            return response.body.string()
+        }
+    }
+
+    private fun resolvePlaylistUrl(baseUrl: String, url: String): String {
+        return runCatching { URI(baseUrl).resolve(url).toString() }.getOrElse { url }
+    }
+
+    suspend fun sendChatMessage(
+        accessToken: String,
+        broadcasterUserId: Long,
+        content: String,
+        replyToMessageId: String? = null,
+        chatroomId: String? = null,
+    ): KickChatSendResponse = withContext(Dispatchers.IO) {
+        if (AuthStateHelper.isKickGoogleSession(context)) {
+            val resolvedChatroomId = chatroomId?.trim()?.takeIf { it.isNotBlank() }
+                ?: resolveDedicatedChatroomCandidates(broadcasterUserId.toString()).firstOrNull()
+                ?: broadcasterUserId.toString()
+            return@withContext sendKickMobileChatMessage(
+                bearerToken = accessToken,
+                chatroomId = resolvedChatroomId,
+                content = content,
+                replyToMessageId = replyToMessageId,
+            )
+        }
+        val response = kickOfficialApiClient.postChatMessage(
+            accessToken = accessToken,
+            request = KickOfficialPostChatMessageRequest(
+                broadcasterUserId = broadcasterUserId,
+                content = content,
+                replyToMessageId = replyToMessageId,
+                type = "user",
+            )
+        )
+        return@withContext when {
+            response == null -> KickChatSendResponse()
+            response is JsonObject && response["data"] != null -> json.decodeFromJsonElement(response)
+            else -> KickChatSendResponse(
+                data = json.decodeFromJsonElement(response)
+            )
+        }
+    }
+
+    suspend fun sendKickMobileChatMessage(
+        bearerToken: String,
+        chatroomId: String,
+        content: String,
+        replyToMessageId: String? = null,
+    ): KickChatSendResponse = withContext(Dispatchers.IO) {
+        val payload = JSONObject().apply {
+            put("chatroomId", chatroomId.toLongOrNull() ?: chatroomId)
+            put("content", content.trim())
+            put("type", "message")
+            if (!replyToMessageId.isNullOrBlank()) {
+                put("metadata", JSONObject().apply {
+                    put("original_message", JSONObject().apply {
+                        put("id", replyToMessageId)
+                    })
+                })
+            }
+        }.toString()
+        val request = createKickMobileRequestBuilder("https://kick.com/api/v2/messages/send/$chatroomId", bearerToken)
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody("application/json".toMediaTypeOrNull()))
+            .build()
+        okHttpClient.newCall(request).execute().use { response ->
+            val responseBody = response.body.string()
+            if (!response.isSuccessful) {
+                if (response.code == 401 || (response.code == 403 && responseBody.contains("not authenticated", ignoreCase = true))) {
+                    throw KickAuthRequestException.HttpFailure(401)
+                }
+                throw IOException(parseKickMobileError(response.code, responseBody))
+            }
+            val root = runCatching { JSONObject(responseBody) }.getOrNull()
+            val dataObj = root?.optJSONObject("data")
+            val messageId = dataObj?.optString("id")?.takeIf { it.isNotBlank() }
+                ?: dataObj?.optString("message_id")?.takeIf { it.isNotBlank() }
+            KickChatSendResponse(
+                data = KickChatSendData(
+                    isSent = true,
+                    messageId = messageId,
+                ),
+                status = root?.optString("status"),
+                message = root?.optString("message"),
+            )
+        }
+    }
+
+    fun toStream(item: KickLivestream, gameId: String? = null, gameSlug: String? = null, gameName: String? = null): Stream {
+        val category = item.categories?.firstOrNull()
+        val resolvedSlug = gameSlug ?: category?.slug
+        val resolvedId = gameId ?: category?.id?.toString()
+        val resolvedName = gameName ?: category?.name
+        cacheCategorySlug(resolvedId, resolvedName, resolvedSlug)
+        item.categories?.forEach { cat ->
+            cacheCategoryTags(cat.id?.toString(), cat.slug, cat.name, cat.tags)
+        }
+        val channelLogin = item.channel?.slug ?: item.channel?.user?.username?.lowercase(Locale.ROOT)
+        val channelId = item.channel?.id?.toString() ?: item.channelId?.toString()
+        val eventTitle = channelId?.let { getCachedChannelEventTitle(it) }
+        val combinedTags = buildList {
+            eventTitle?.takeIf { it.isNotBlank() }?.let(::add)
+            item.language?.takeIf { it.isNotBlank() }?.let(::add)
+            if (item.isMature == true) add("18+")
+            item.tags?.filter { it.isNotBlank() }?.let(::addAll)
+        }.distinct().ifEmpty { null }
+        return Stream(
+            id = item.id?.toString(),
+            source = C.KICK,
+            channelId = channelId,
+            channelLogin = channelLogin,
+            channelName = item.channel?.user?.username ?: item.channel?.slug ?: channelLogin,
+            playbackUrl = item.channel?.playbackUrl,
+            gameId = resolvedId,
+            gameSlug = resolvedSlug,
+            gameName = resolvedName,
+            title = item.title,
+            viewerCount = item.viewerCount,
+            startedAt = normalizeDate(item.createdAt),
+            thumbnailUrl = item.thumbnail?.imageUrl,
+            profileImageUrl = item.channel?.user?.profileImage,
+            tags = combinedTags,
+            eventTitle = eventTitle,
+        )
+    }
+
+    fun toStream(channel: KickChannelResponse, livestreamOverride: KickChannelLivestream? = null): Stream {
+        val livestream = livestreamOverride ?: channel.livestream
+        val fallback = channel.livestream?.takeIf {
+            livestream?.id == null || it.id == null || livestream.id == it.id
+        }
+        val category = livestream?.category ?: fallback?.category
+        val catId = category?.id?.toString()
+        val catSlug = category?.slug
+        val catName = category?.name
+        cacheCategorySlug(catId, catName, catSlug)
+        category?.let { cat ->
+            cacheCategoryTags(cat.id?.toString(), cat.slug, cat.name, cat.tags)
+        }
+        // Canonical key must be the broadcaster user id so the polling fallback road shares
+        // dedupe rows and notification ids with the public-API road and the FCM/chat event road.
+        val canonicalChannelId = (channel.userId ?: channel.user?.id ?: channel.id)?.toString()
+        val eventTitle = channel.id?.toString()?.let { getCachedChannelEventTitle(it) }
+            ?: canonicalChannelId?.let { getCachedChannelEventTitle(it) }
+        val combinedTags = buildList {
+            eventTitle?.takeIf { it.isNotBlank() }?.let(::add)
+            (livestream?.language ?: fallback?.language)?.takeIf { it.isNotBlank() }?.let(::add)
+            if ((livestream?.isMature ?: fallback?.isMature) == true) add("18+")
+            (livestream?.tags ?: fallback?.tags)?.filter { it.isNotBlank() }?.let(::addAll)
+        }.distinct().ifEmpty { null }
+        return Stream(
+            id = (livestream?.id ?: fallback?.id)?.toString(),
+            source = C.KICK,
+            channelId = canonicalChannelId,
+            channelLogin = channel.slug,
+            channelName = channel.user?.username ?: channel.slug,
+            playbackUrl = livestream?.playbackUrl ?: fallback?.playbackUrl
+                ?: channel.playbackUrl?.takeIf { livestream != null },
+            gameId = catId,
+            gameSlug = catSlug,
+            gameName = catName,
+            title = livestream?.title ?: fallback?.title,
+            viewerCount = livestream?.viewerCount ?: fallback?.viewerCount,
+            startedAt = normalizeDate(livestream?.createdAt ?: fallback?.createdAt),
+            thumbnailUrl = livestream?.thumbnail?.imageUrl ?: fallback?.thumbnail?.imageUrl,
+            profileImageUrl = channel.user?.profileImage,
+            tags = combinedTags,
+            eventTitle = eventTitle,
+        )
+    }
+
+    fun toUser(channel: KickChannelResponse, createdAt: String? = channel.user?.createdAt): User {
+        val lastBroadcastIso = channel.livestream?.createdAt?.let { normalizeDate(it) }
+            ?: channel.previousLivestreams?.firstOrNull()?.createdAt?.let { normalizeDate(it) }
+        return User(
+            channelId = channel.id?.toString(),
+            channelLogin = channel.slug,
+            channelName = channel.user?.username ?: channel.slug,
+            profileImageUrl = channel.user?.profileImage,
+            followersCount = channel.followersCount,
+            bannerImageURL = channel.bannerUrl,
+            createdAt = createdAt?.let(::normalizeDate),
+            lastBroadcast = lastBroadcastIso,
+            isLive = channel.livestream != null
+        )
+    }
+
+    fun toGame(item: KickSubcategory): Game {
+        cacheCategorySlug(item.id?.toString(), item.name, item.slug)
+        cacheCategoryTags(item.id?.toString(), item.slug, item.name, item.tags)
+        return KickWebsiteSearchMapper.toGame(item)
+    }
+
+    fun toUser(item: KickSearchChannel): User {
+        return KickWebsiteSearchMapper.toUser(item)
+    }
+
+    private fun officialChatEventToKickMessage(event: KickOfficialChatMessageSentEvent): KickMessage {
+        return KickMessage(
+            id = event.messageId,
+            chatroomId = event.chatroomId,
+            content = event.content,
+            createdAt = event.createdAt,
+            replyTo = event.repliesTo?.let(::encodeOfficialReplyInfo),
+            replyToMessage = event.repliesTo?.let(::encodeOfficialReplyInfo),
+            replyToMessageId = event.repliesTo?.messageId,
+            sender = event.sender?.let(::toKickMessageSender),
+        )
+    }
+
+    private fun officialGiftEventToKickMessage(event: KickOfficialChannelSubscriptionGiftsEvent): KickMessage {
+        val gifter = event.gifter ?: event.subscriber
+        val firstGiftee = event.giftees.firstOrNull()
+        return KickMessage(
+            id = "kick_subscription_gifts:${gifter?.userId ?: "unknown"}:${event.createdAt ?: "0"}",
+            createdAt = event.createdAt,
+            type = "subscription_gifts",
+            sender = gifter?.let(::toKickMessageSender),
+            targetUser = firstGiftee?.let(::encodeOfficialEventUser),
+            metadata = buildJsonObject {
+                put("event", JsonPrimitive("channel.subscription.gifts"))
+                put("gifted_count", JsonPrimitive(event.giftees.size.coerceAtLeast(1)))
+            },
+        )
+    }
+
+    private fun KickOfficialChannelSubscriptionGiftsEvent.toGiftTrainSnapshot(): KickGiftTrainSnapshot {
+        val gifter = gifter ?: subscriber
+        val gifteeNames = giftees.mapNotNull { it.username?.takeIf(String::isNotBlank) ?: it.channelSlug?.takeIf(String::isNotBlank) }
+        return KickGiftTrainSnapshot(
+            gifterName = gifter?.username?.takeIf(String::isNotBlank) ?: gifter?.channelSlug?.takeIf(String::isNotBlank),
+            giftees = gifteeNames,
+            gifterColor = gifter?.identity?.usernameColor,
+        )
+    }
+
+    private fun officialModerationEventToKickMessage(event: KickOfficialModerationBannedEvent): KickMessage {
+        val createdAt = event.metadata?.createdAt?.let(::normalizeDate)?.let(KickApiHelper::parseIso8601DateUTC)
+        val expiresAt = event.metadata?.expiresAt?.let(::normalizeDate)?.let(KickApiHelper::parseIso8601DateUTC)
+        val durationSeconds = if (createdAt != null && expiresAt != null && expiresAt > createdAt) {
+            ((expiresAt - createdAt) / 1000L).coerceAtLeast(0L)
+        } else {
+            null
+        }
+        return KickMessage(
+            id = "kick_moderation:${event.bannedUser?.userId ?: "unknown"}:${event.metadata?.createdAt ?: "0"}",
+            createdAt = event.metadata?.createdAt,
+            type = "moderation_banned",
+            sender = event.moderator?.let(::toKickMessageSender),
+            targetUser = event.bannedUser?.let(::encodeOfficialEventUser),
+            metadata = buildJsonObject {
+                put("event", JsonPrimitive("moderation.banned"))
+                event.metadata?.reason?.takeIf { it.isNotBlank() }?.let { put("reason", JsonPrimitive(it)) }
+                durationSeconds?.let { put("duration_seconds", JsonPrimitive(it)) }
+                put("permanent", JsonPrimitive(durationSeconds == null))
+            },
+        )
+    }
+
+    private fun toKickMessageSender(user: KickOfficialEventUser): KickMessageSender {
+        return KickMessageSender(
+            id = user.userId,
+            slug = user.channelSlug,
+            username = user.username,
+            isVerified = user.isVerified,
+            verified = user.isVerified,
+            identity = user.identity?.let { identity ->
+                KickMessageIdentity(
+                    color = identity.usernameColor,
+                    badges = identity.badges.map(::toKickMessageBadge)
+                )
+            }
+        )
+    }
+
+    private fun toKickMessageBadge(badge: KickOfficialEventBadge): KickMessageBadge {
+        return KickMessageBadge(
+            type = badge.type,
+            text = badge.text,
+            count = badge.count,
+        )
+    }
+
+    private fun encodeOfficialReplyInfo(replyInfo: com.github.andreyasadchy.xtra.model.kick.KickOfficialReplyInfo): JsonObject {
+        return buildJsonObject {
+            replyInfo.messageId?.let { put("id", JsonPrimitive(it)) }
+            replyInfo.messageId?.let { put("message_id", JsonPrimitive(it)) }
+            replyInfo.content?.let { put("content", JsonPrimitive(it)) }
+            replyInfo.sender?.let { put("sender", encodeOfficialEventUser(it)) }
+        }
+    }
+
+    private fun encodeOfficialEventUser(user: KickOfficialEventUser): JsonObject {
+        return buildJsonObject {
+            user.userId?.let { put("id", JsonPrimitive(it)) }
+            user.channelSlug?.takeIf { it.isNotBlank() }?.let { put("slug", JsonPrimitive(it)) }
+            user.username?.takeIf { it.isNotBlank() }?.let { put("username", JsonPrimitive(it)) }
+        }
+    }
+
+    private fun createKickNoticeMessage(message: String, createdAt: String? = null): ChatMessage {
+        return ChatMessage(
+            id = "kick_notice:${message.hashCode()}:${createdAt.orEmpty()}",
+            systemMsg = message,
+            msgId = "kick_usernotice",
+            timestamp = normalizeDate(createdAt)?.let(KickApiHelper::parseIso8601DateUTC),
+            fullMsg = message,
+        )
+    }
+
+    private fun buildKickKicksDonationMessage(
+        senderName: String,
+        senderColor: String?,
+        senderUserId: String? = null,
+        senderUserLogin: String? = null,
+        amount: Long,
+        recipientName: String? = null,
+        donorMessage: String? = null,
+        createdAt: String?,
+        rawPayload: String,
+    ): ChatMessage {
+        val fallbackNotice = if (!recipientName.isNullOrBlank()) {
+            context.getString(R.string.kick_kicks_gifted_notice, senderName, amount, recipientName)
+        } else {
+            context.getString(R.string.kick_kicks_gifted_notice_without_recipient, senderName, amount)
+        }
+        val (cleanedMessage, extractedEmotes) = donorMessage?.takeIf(String::isNotBlank)?.let(::extractContentAndEmotes) ?: (null to null)
+        return ChatMessage(
+            id = "kick_kicks:${senderUserId ?: senderName}:${createdAt.orEmpty()}:${amount}",
+            userId = senderUserId,
+            userLogin = senderUserLogin,
+            userName = senderName,
+            color = senderColor,
+            message = cleanedMessage,
+            emotes = extractedEmotes,
+            systemMsg = fallbackNotice,
+            msgId = "kick_usernotice",
+            fullMsg = rawPayload,
+            timestamp = normalizeDate(createdAt)?.let(KickApiHelper::parseIso8601DateUTC),
+            kicksDonation = KicksDonation(
+                amount = amount,
+                message = cleanedMessage,
+                recipientName = recipientName,
+                senderName = senderName,
+                senderColor = senderColor,
+            ),
+        )
+    }
+
+    private fun buildKickSubscriptionGiftMessages(
+        gifterName: String,
+        gifterColor: String?,
+        gifterUserId: String? = null,
+        gifterUserLogin: String? = null,
+        gifteeNames: List<String>,
+        giftCount: Int,
+        createdAt: String?,
+        rawPayload: String,
+    ): Pair<ChatMessage, List<ChatMessage>> {
+        val count = giftCount.coerceAtLeast(gifteeNames.size.coerceAtLeast(1))
+        val fallbackNotice = when {
+            count > 1 -> context.getString(R.string.kick_gifted_subs, gifterName, count)
+            gifteeNames.isNotEmpty() -> context.getString(R.string.kick_gifted_sub_to, gifterName, gifteeNames.first())
+            else -> context.getString(R.string.kick_gifted_sub, gifterName)
+        }
+        val baseTime = normalizeDate(createdAt)?.let(KickApiHelper::parseIso8601DateUTC) ?: System.currentTimeMillis()
+
+        val communityMsg = ChatMessage(
+            id = "kick_gifted_community:${gifterUserId ?: gifterName}:${createdAt.orEmpty()}:${count}",
+            userId = gifterUserId,
+            userLogin = gifterUserLogin,
+            userName = gifterName,
+            color = gifterColor,
+            systemMsg = fallbackNotice,
+            msgId = "kick_usernotice",
+            fullMsg = rawPayload,
+            timestamp = baseTime,
+            giftedSubInfo = GiftedSubInfo(
+                gifterName = gifterName,
+                gifterColor = gifterColor,
+                count = count,
+                gifteeNames = gifteeNames,
+                isCommunityGift = true,
+            ),
+        )
+
+        val maxIndividualCards = 10
+        val individualCards = gifteeNames.take(maxIndividualCards).mapIndexed { index, giftee ->
+            ChatMessage(
+                id = "kick_gifted_individual:${gifterUserId ?: gifterName}:${giftee}:${createdAt.orEmpty()}:${index}",
+                userId = gifterUserId,
+                userLogin = gifterUserLogin,
+                userName = gifterName,
+                color = gifterColor,
+                systemMsg = context.getString(R.string.kick_gifted_sub_to, gifterName, giftee),
+                msgId = "kick_usernotice",
+                fullMsg = rawPayload,
+                timestamp = baseTime + index + 1L,
+                giftedSubInfo = GiftedSubInfo(
+                    gifterName = gifterName,
+                    gifterColor = gifterColor,
+                    count = 1,
+                    gifteeName = giftee,
+                    isCommunityGift = false,
+                ),
+            )
+        }
+
+        val allMessages = if (count > 1 && individualCards.isNotEmpty()) {
+            listOf(communityMsg) + individualCards
+        } else if (count == 1 && gifteeNames.isNotEmpty()) {
+            individualCards
+        } else {
+            listOf(communityMsg)
+        }
+
+        return communityMsg to allMessages
+    }
+
+    fun toChatMessage(
+        message: KickMessage,
+        eventName: String? = null,
+        chatScopeId: String? = null,
+    ): ChatMessage {
+        val moderationType = resolveKickModerationType(message, eventName)
+        val deletedMessageObject = message.deletedMessage.asJsonObjectOrNull()
+        val targetUser = extractKickTargetUser(message)
+        val actorUser = extractKickModeratorUser(message)
+        val rawContent = message.content ?: message.message ?: message.text ?: message.body ?: extractKickMessageContent(deletedMessageObject)
+        val (content, extractedEmotes) = extractContentAndEmotes(rawContent)
+        val identityBadges = selectedKickIdentityBadges(message.sender?.identity)
+        val syntheticBadges = syntheticKickBadgesFromSender(message.sender)
+        val allBadges = mergeKickMessageBadges(
+            existingBadges = identityBadges,
+            syntheticBadges = syntheticBadges,
+            resolveType = ::resolveKickBadgeType,
+            normalizeType = ::normalizeKickBadgeType,
+        )
+        val effectiveChatScopeId = (chatScopeId?.trim()?.takeIf { it.isNotBlank() }
+            ?: message.chatroomId?.toString()
+            ?: message.chatId?.toString())?.let(::normalizeKickBadgeScope)
+        val dedupedBadges = LinkedHashMap<String, Pair<KickBadgeSource, Badge>>()
+        allBadges.forEach { badge ->
+            val type = resolveKickBadgeType(badge) ?: return@forEach
+            val normalizedType = normalizeKickBadgeType(type)
+            val channelSpecificBadge = isKickChannelSpecificBadgeType(normalizedType)
+            val version = resolveKickBadgeVersion(badge)
+            val directImageUrl = badge.badgeImageUrl
+                ?: extractImageUrl(badge.badgeImage)
+                ?: badge.imageUrl
+                ?: extractImageUrl(badge.image)
+                ?: badge.iconUrl
+                ?: extractImageUrl(badge.icon)
+                ?: badge.badgeUrl
+                ?: badge.src
+                ?: badge.url
+            if (!directImageUrl.isNullOrBlank()) {
+                kickBadgeTypeCandidates(type).forEach { candidate ->
+                    if (isKickChannelSpecificBadgeType(candidate)) {
+                        if (effectiveChatScopeId != null) {
+                            cacheKickBadgeUrlIfAbsent("kick:chat:$effectiveChatScopeId:$candidate:default", directImageUrl)
+                        } else {
+                            cacheKickBadgeUrlIfAbsent("kick:$candidate:default", directImageUrl)
+                        }
+                    } else {
+                        kickBadgeUrls["kick:$candidate:$version"] = directImageUrl
+                        cacheKickBadgeUrlIfAbsent("kick:$candidate:default", directImageUrl)
+                    }
+                }
+            }
+            val catalogImageUrl = resolveKickBadgeUrl(type, version, effectiveChatScopeId)
+            val inlineImageUrl = if (directImageUrl.isNullOrBlank() && catalogImageUrl.isNullOrBlank()) {
+                resolveKickInlineBadgeUrl(normalizedType, version)
+            } else {
+                null
+            }
+            val selection = selectKickBadgeUrl(
+                isChannelSpecific = channelSpecificBadge,
+                directImageUrl = directImageUrl,
+                catalogImageUrl = catalogImageUrl,
+                inlineImageUrl = inlineImageUrl
+            )
+            val usedInlineFallback = selection.source == KickBadgeUrlSourcePreference.INLINE_FALLBACK
+            val source = when (selection.source) {
+                KickBadgeUrlSourcePreference.MESSAGE_DIRECT -> KickBadgeSource.MESSAGE_DIRECT
+                KickBadgeUrlSourcePreference.CATALOG_CACHE -> KickBadgeSource.CATALOG_CACHE
+                KickBadgeUrlSourcePreference.INLINE_FALLBACK -> KickBadgeSource.CATALOG_CACHE
+                null -> null
+            } ?: return@forEach
+            recordKickBadgeSource(source)
+            val resolvedImageUrl = selection.imageUrl
+            if (resolvedImageUrl.isNullOrBlank() && isKickBadgeDebugEnabled()) {
+                Log.w(
+                    tag,
+                    "Missing kick badge URL. type=$type normalized=$normalizedType version=$version text=${badge.text} rawUrlCandidates=${listOf(badge.badgeImageUrl, badge.badgeImage, badge.imageUrl, badge.image, badge.iconUrl, badge.icon, badge.badgeUrl, badge.src, badge.url)}"
+                )
+            }
+            if (resolvedImageUrl.isNullOrBlank()) {
+                return@forEach
+            }
+            if (isKickBadgeDebugEnabled() && normalizedType in setOf("moderator", "vip", "verified", "og", "founder", "sub_gifter", "subscriber", "broadcaster", "staff")) {
+                Log.d(
+                    badgeDebugTag,
+                    "messageBadge type=$type normalized=$normalizedType version=$version source=${source.name} inlineFallback=$usedInlineFallback resolved=true"
+                )
+            }
+            val displayText = badge.text?.takeIf { it.isNotBlank() } ?: type.replace('_', ' ').uppercase(Locale.ROOT)
+            val resolvedBadge = Badge(
+                setId = "kick:$normalizedType",
+                version = version,
+                title = displayText,
+                url1x = resolvedImageUrl,
+                url2x = resolvedImageUrl,
+                url3x = resolvedImageUrl,
+                url4x = resolvedImageUrl,
+            )
+            val dedupeKey = "${resolvedBadge.setId}|${resolvedBadge.version}"
+            val existing = dedupedBadges[dedupeKey]
+            if (existing == null || source.priority > existing.first.priority) {
+                dedupedBadges[dedupeKey] = source to resolvedBadge
+            }
+        }
+        val badges = dedupedBadges.values.map { it.second }.takeIf { it.isNotEmpty() }
+        val reply = extractKickReply(message)
+        val targetLogin = targetUser?.login
+        val targetName = targetUser?.name
+        val targetUserId = targetUser?.id
+        val actorLogin = actorUser?.login ?: message.sender?.slug ?: message.sender?.username?.lowercase(Locale.ROOT)
+        val actorName = actorUser?.name ?: message.sender?.username
+        val actorUserId = actorUser?.id ?: message.sender?.id?.toString() ?: message.userId?.toString()
+        val targetDisplayName = targetName ?: targetLogin
+        val actorDisplayName = actorName ?: actorLogin
+        val moderationInlineMsg = when (moderationType) {
+            KickModerationType.TIMEOUT -> {
+                val durationSeconds = extractKickModerationDurationSeconds(message, eventName)
+                if (targetDisplayName != null && durationSeconds != null) {
+                    if (actorDisplayName != null) {
+                        "$targetDisplayName was timed out by $actorDisplayName for ${KickApiHelper.getDurationFromSeconds(context, durationSeconds.toString())}"
+                    } else {
+                        "$targetDisplayName was timed out for ${KickApiHelper.getDurationFromSeconds(context, durationSeconds.toString())}"
+                    }
+                } else if (targetDisplayName != null) {
+                    if (actorDisplayName != null) {
+                        "$targetDisplayName was timed out by $actorDisplayName"
+                    } else {
+                        "$targetDisplayName was timed out"
+                    }
+                } else {
+                    null
+                }
+            }
+            KickModerationType.BAN -> targetDisplayName?.let {
+                if (actorDisplayName != null) {
+                    "$it was banned by $actorDisplayName"
+                } else {
+                    "$it was banned"
+                }
+            }
+            KickModerationType.UNBAN -> targetDisplayName?.let {
+                if (actorDisplayName != null) {
+                    "$it was unbanned by $actorDisplayName"
+                } else {
+                    "$it was unbanned"
+                }
+            }
+            KickModerationType.UNTIMEOUT -> targetDisplayName?.let {
+                if (actorDisplayName != null) {
+                    "$it was untimed out by $actorDisplayName"
+                } else {
+                    "$it was untimed out"
+                }
+            }
+            else -> null
+        }
+        val moderationSystemMsg = when (moderationType) {
+            KickModerationType.CLEAR_CHAT -> ContextCompat.getString(context, R.string.chat_clear)
+            KickModerationType.TIMEOUT,
+            KickModerationType.BAN,
+            KickModerationType.UNBAN,
+            KickModerationType.UNTIMEOUT -> moderationInlineMsg
+            else -> null
+        }
+        val systemMsg = moderationSystemMsg ?: extractKickSubscriptionNotice(message, eventName, targetUser)
+        val effectiveUserId = if (moderationSystemMsg != null) {
+            null
+        } else if (moderationInlineMsg != null) {
+            actorUserId
+        } else {
+            message.sender?.id?.toString() ?: message.userId?.toString() ?: targetUserId
+        }
+        val effectiveUserLogin = if (moderationSystemMsg != null) {
+            null
+        } else if (moderationInlineMsg != null) {
+            actorLogin
+        } else {
+            message.sender?.slug ?: message.sender?.username?.lowercase(Locale.ROOT) ?: targetLogin
+        }
+        val effectiveUserName = if (moderationSystemMsg != null) {
+            null
+        } else if (moderationInlineMsg != null) {
+            actorName
+        } else {
+            message.sender?.username ?: targetName
+        }
+        val effectiveMessage = when {
+            moderationType == KickModerationType.DELETE_MESSAGE -> content
+            moderationSystemMsg != null -> null
+            moderationInlineMsg != null -> moderationInlineMsg
+            else -> content?.takeIf { systemMsg == null }
+        }
+        return ChatMessage(
+            id = message.id,
+            userId = effectiveUserId,
+            userLogin = effectiveUserLogin,
+            userName = effectiveUserName,
+            message = effectiveMessage,
+            color = message.sender?.identity?.color,
+            badges = badges,
+            emotes = extractedEmotes,
+            systemMsg = systemMsg,
+            msgId = when (moderationType) {
+                KickModerationType.DELETE_MESSAGE -> "kick_clearmsg"
+                KickModerationType.CLEAR_CHAT,
+                KickModerationType.TIMEOUT,
+                KickModerationType.BAN,
+                KickModerationType.UNBAN,
+                KickModerationType.UNTIMEOUT -> if (moderationInlineMsg != null) null else "kick_moderation"
+                KickModerationType.NONE -> null
+            },
+            reply = reply,
+            timestamp = normalizeDate(message.createdAt)?.let { KickApiHelper.parseIso8601DateUTC(it) },
+            fullMsg = rawContent ?: content ?: message.type ?: eventName
+        )
+    }
+
+    fun getKickModerationTargetUserInfo(message: KickMessage): Triple<String?, String?, String?> {
+        val user = extractKickTargetUser(message)
+        return Triple(user?.id, user?.login, user?.name)
+    }
+
+    private fun resolveKickBadgeType(badge: KickMessageBadge): String? {
+        return kickMessageBadgeType(badge)
+    }
+
+    private fun resolveKickBadgeVersion(badge: KickMessageBadge): String {
+        return kickMessageBadgeVersion(badge)
+    }
+
+    private fun syntheticKickBadgesFromSender(
+        sender: KickMessageSender?,
+    ): List<KickMessageBadge> {
+        if (sender == null) return emptyList()
+        val synthetic = mutableListOf<KickMessageBadge>()
+
+        fun addSynthetic(badge: KickMessageBadge) {
+            synthetic += badge
+        }
+
+        sender.role?.takeIf { it.isNotBlank() }?.let { role ->
+            addSynthetic(KickMessageBadge(
+                type = role,
+                text = role.replace('_', ' ').replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+            ))
+        }
+        if (sender.isVerified == true || sender.verified == true) {
+            addSynthetic(KickMessageBadge(type = "verified", text = "Verified"))
+        }
+        if (sender.isSuperAdmin == true) {
+            addSynthetic(KickMessageBadge(type = "staff", text = "Staff"))
+        }
+        sender.followerBadges.orEmpty().forEach { followerBadge ->
+            followerBadge.takeIf { it.isNotBlank() }?.let { label ->
+                addSynthetic(KickMessageBadge(type = label, text = label))
+            }
+        }
+        if (sender.isFounder == true) {
+            addSynthetic(KickMessageBadge(
+                type = "founder",
+                text = "Founder",
+                count = sender.monthsSubscribed
+            ))
+        }
+        sender.quantityGifted?.takeIf { it > 0 }?.let { giftedCount ->
+            addSynthetic(KickMessageBadge(
+                type = "sub_gifter",
+                text = "Sub Gifter",
+                count = giftedCount
+            ))
+        }
+        return synthetic
+    }
+
+    fun isKickSingleMessageDelete(message: KickMessage, eventName: String? = null): Boolean {
+        return resolveKickModerationType(message, eventName) == KickModerationType.DELETE_MESSAGE
+    }
+
+    fun extractTargetMessageIdFromRawJson(rawPayload: String): String? {
+        val root = runCatching { JSONObject(rawPayload) }.getOrNull() ?: return null
+        fun findIdInObject(obj: JSONObject?): String? {
+            if (obj == null) return null
+            for (key in moderationTargetIdKeys) {
+                val candidate = obj.optString(key).takeIf { it.isNotBlank() }
+                if (candidate != null) return candidate
+            }
+            return null
+        }
+
+        findIdInObject(root)?.let { return it }
+
+        for (key in moderationNestedObjectKeys) {
+            val nested = root.optJSONObject(key)
+            if (nested != null) {
+                findIdInObject(nested)?.let { return it }
+                if (key in setOf("message", "target_message", "deleted_message")) {
+                    val id = nested.optString("id").takeIf { it.isNotBlank() }
+                        ?: nested.optString("uuid").takeIf { it.isNotBlank() }
+                    if (id != null) return id
+                }
+            }
+        }
+
+        val dataStr = root.optString("data").takeIf { it.isNotBlank() }
+        if (dataStr != null && dataStr.startsWith("{")) {
+            val dataObj = runCatching { JSONObject(dataStr) }.getOrNull()
+            if (dataObj != null) {
+                findIdInObject(dataObj)?.let { return it }
+                for (key in listOf("message", "target_message", "deleted_message")) {
+                    val nested = dataObj.optJSONObject(key)
+                    if (nested != null) {
+                        findIdInObject(nested)?.let { return it }
+                        val id = nested.optString("id").takeIf { it.isNotBlank() }
+                            ?: nested.optString("uuid").takeIf { it.isNotBlank() }
+                        if (id != null) return id
+                    }
+                }
+            }
+        }
+
+        return null
+    }
+
+    fun getKickModerationTargetMessageId(message: KickMessage, rawPayload: String? = null): String? {
+        val metadata = message.metadata.asJsonObjectOrNull()
+        val deletedMessage = message.deletedMessage.asJsonObjectOrNull()
+        val rawTargetId = rawPayload?.let(::extractTargetMessageIdFromRawJson)
+        return firstNonBlank(
+            rawTargetId,
+            message.targetMessageId,
+            message.messageId,
+            message.targetId,
+            message.deletedMessageId,
+            deletedMessage?.firstPrimitiveOrNull("id", "message_id", "target_message_id", "uuid", "target_id"),
+            metadata?.firstPrimitiveOrNull("target_message_id", "message_id", "deleted_message_id", "target_id"),
+            metadata?.firstObjectOrNull("target_message")?.firstPrimitiveOrNull("id", "message_id", "uuid", "target_id"),
+            metadata?.firstObjectOrNull("deleted_message")?.firstPrimitiveOrNull("id", "message_id", "uuid", "target_id"),
+            metadata?.firstObjectOrNull("message")?.firstPrimitiveOrNull("id", "message_id", "uuid", "target_id"),
+            // Kick MessageDeletedEvent can place the deleted chat message id directly on the event object itself.
+            message.id
+        )
+    }
+
+    private fun extractKickReply(message: KickMessage): Reply? {
+        val metadata = message.metadata.asJsonObjectOrNull()
+        val hasReplyMetadata = metadata?.let {
+            it.firstObjectOrNull("reply", "reply_to", "reply_to_message", "parent_message", "replied_to_message", "original_message", "reply_parent", "thread_parent") != null ||
+                it.firstPrimitiveOrNull("thread_parent_id", "parent_message_id", "reply_to_message_id") != null
+        } == true
+        val hasExplicitReplyFields = message.replyToMessage != null ||
+            message.replyTo != null ||
+            !message.replyToMessageId.isNullOrBlank() ||
+            !message.parentMessageId.isNullOrBlank()
+        val isReplyType = message.type.equals("reply", ignoreCase = true)
+        if (!isReplyType && !hasExplicitReplyFields && !hasReplyMetadata) {
+            return null
+        }
+        val replyObject = listOfNotNull(
+            message.replyToMessage.asJsonObjectOrNull(),
+            message.replyTo.asJsonObjectOrNull(),
+            metadata?.firstObjectOrNull("reply", "reply_to", "reply_to_message", "parent_message", "replied_to_message", "original_message"),
+            metadata?.firstObjectOrNull("reply_parent", "thread_parent")
+        ).firstOrNull()
+        val threadParentId = firstNonBlank(
+            message.replyToMessageId,
+            message.parentMessageId,
+            replyObject?.firstPrimitiveOrNull("thread_parent_id", "thread_id", "parent_message_id", "reply_to_message_id", "id", "message_id", "uuid"),
+            metadata?.firstPrimitiveOrNull("thread_parent_id", "thread_id", "parent_message_id", "reply_to_message_id"),
+            metadata?.firstObjectOrNull("thread_parent")?.firstPrimitiveOrNull("id", "message_id", "uuid"),
+            metadata?.firstObjectOrNull("parent_message")?.firstPrimitiveOrNull("id", "message_id", "uuid"),
+            message.threadParentId,
+            message.threadId
+        ) ?: return null
+        val senderObject = replyObject?.firstObjectOrNull("sender", "user")
+            ?: metadata?.firstObjectOrNull("original_sender", "sender", "user")
+            ?: message.replyToMessage.asJsonObjectOrNull()?.firstObjectOrNull("sender", "user")
+            ?: message.replyTo.asJsonObjectOrNull()?.firstObjectOrNull("sender", "user")
+            ?: replyObject
+        val replyUser = extractUserFromObject(senderObject)
+        val userLogin = replyUser?.login
+            ?: senderObject?.firstPrimitiveOrNull("user_login", "username", "slug", "login")
+            ?: metadata?.firstPrimitiveOrNull("original_sender_username", "original_sender_slug", "original_user_login")
+        val userName = replyUser?.name
+            ?: senderObject?.firstPrimitiveOrNull("display_name", "user_name", "name")
+            ?: metadata?.firstPrimitiveOrNull("original_sender_name", "original_display_name", "original_sender_username")
+            ?: userLogin
+
+        val rawReplyContent = extractKickRawContent(replyObject)
+        val (replyContent, replyEmotes) = extractContentAndEmotes(rawReplyContent)
+        return Reply(
+            threadParentId = threadParentId,
+            userLogin = userLogin,
+            userName = userName,
+            message = replyContent,
+            emotes = replyEmotes
+        )
+    }
+
+    private fun extractKickTargetUser(message: KickMessage): KickResolvedUser? {
+        val metadata = message.metadata.asJsonObjectOrNull()
+        val candidates = listOfNotNull(
+            message.user.asJsonObjectOrNull(),
+            message.targetUser.asJsonObjectOrNull(),
+            message.target.asJsonObjectOrNull(),
+            message.deletedMessage.asJsonObjectOrNull()?.firstObjectOrNull("sender", "user", "target_user"),
+            metadata?.firstObjectOrNull("target_user", "target", "user", "subject", "banned_user", "timed_out_user", "affected_user", "recipient", "member"),
+            metadata?.firstObjectOrNull("deleted_message")?.firstObjectOrNull("sender", "user", "target_user"),
+            metadata?.firstObjectOrNull("ban")?.firstObjectOrNull("user", "target_user", "banned_user"),
+            metadata?.firstObjectOrNull("timeout")?.firstObjectOrNull("user", "target_user", "timed_out_user")
+        )
+        candidates.firstNotNullOfOrNull(::extractUserFromObject)?.let { return it }
+
+        val id = firstNonBlank(
+            findPrimitiveRecursive(message.metadata, setOf("target_user_id", "banned_user_id", "timed_out_user_id", "affected_user_id", "user_id")),
+            findPrimitiveRecursive(message.targetUser, setOf("target_user_id", "banned_user_id", "timed_out_user_id", "affected_user_id", "user_id")),
+            findPrimitiveRecursive(message.target, setOf("target_user_id", "banned_user_id", "timed_out_user_id", "affected_user_id", "user_id"))
+        )
+        val login = firstNonBlank(
+            findPrimitiveRecursive(message.metadata, setOf("target_user_login", "target_login", "banned_user_login", "timed_out_user_login", "affected_user_login", "user_login", "login", "slug")),
+            findPrimitiveRecursive(message.metadata, setOf("target_user_username", "target_username", "banned_user_username", "timed_out_user_username", "affected_user_username", "username"))?.lowercase(Locale.ROOT),
+            findPrimitiveRecursive(message.targetUser, setOf("target_user_login", "target_login", "banned_user_login", "timed_out_user_login", "affected_user_login", "user_login", "login", "slug")),
+            findPrimitiveRecursive(message.target, setOf("target_user_login", "target_login", "banned_user_login", "timed_out_user_login", "affected_user_login", "user_login", "login", "slug"))
+        )
+        val name = firstNonBlank(
+            findPrimitiveRecursive(message.metadata, setOf("target_user_name", "target_name", "banned_user_name", "banned_user_username", "timed_out_user_name", "timed_out_user_username", "affected_user_name", "affected_user_username", "display_name", "username", "name")),
+            findPrimitiveRecursive(message.targetUser, setOf("target_user_name", "target_name", "banned_user_name", "timed_out_user_name", "affected_user_name", "display_name", "username", "name")),
+            findPrimitiveRecursive(message.target, setOf("target_user_name", "target_name", "banned_user_name", "timed_out_user_name", "affected_user_name", "display_name", "username", "name"))
+        )
+        return if (id.isNullOrBlank() && login.isNullOrBlank() && name.isNullOrBlank()) {
+            null
+        } else {
+            KickResolvedUser(id = id, login = login, name = name)
+        }
+    }
+
+    private fun extractKickModeratorUser(message: KickMessage): KickResolvedUser? {
+        val metadata = message.metadata.asJsonObjectOrNull()
+        val candidates = listOfNotNull(
+            message.bannedBy.asJsonObjectOrNull(),
+            message.unbannedBy.asJsonObjectOrNull(),
+            message.timedOutBy.asJsonObjectOrNull(),
+            message.sender?.let {
+                buildJsonObject {
+                    it.id?.let { id -> put("id", JsonPrimitive(id)) }
+                    it.slug?.let { slug -> put("slug", JsonPrimitive(slug)) }
+                    it.username?.let { username -> put("username", JsonPrimitive(username)) }
+                }
+            }.takeIf { it?.isNotEmpty() == true },
+            metadata?.firstObjectOrNull("banned_by", "unbanned_by", "timed_out_by", "moderated_by", "actor", "moderator"),
+            message.target.asJsonObjectOrNull()?.firstObjectOrNull("banned_by", "unbanned_by", "timed_out_by", "moderated_by", "actor", "moderator"),
+            message.targetUser.asJsonObjectOrNull()?.firstObjectOrNull("banned_by", "unbanned_by", "timed_out_by", "moderated_by", "actor", "moderator")
+        )
+        return candidates.firstNotNullOfOrNull(::extractUserFromObject)
+    }
+
+    private fun extractUserFromObject(obj: JsonObject?): KickResolvedUser? {
+        obj ?: return null
+        val nestedUser = obj.firstObjectOrNull("user", "sender")
+        val source = nestedUser ?: obj
+        val id = source.firstPrimitiveOrNull("id", "user_id", "target_user_id")
+        val login = source.firstPrimitiveOrNull("slug", "login", "user_login")
+            ?: source.firstPrimitiveOrNull("username")?.lowercase(Locale.ROOT)
+        val name = source.firstPrimitiveOrNull("username", "display_name", "user_name", "name")
+        if (id.isNullOrBlank() && login.isNullOrBlank() && name.isNullOrBlank()) {
+            return null
+        }
+        return KickResolvedUser(id = id, login = login, name = name)
+    }
+
+    private fun extractContentAndEmotes(rawContent: String?): Pair<String?, List<ChatEmote>?> {
+        if (rawContent.isNullOrEmpty() || !rawContent.contains("[emote:")) {
+            return rawContent to null
+        }
+        val extractedEmotes = mutableListOf<ChatEmote>()
+        val sb = StringBuilder(rawContent.length + 8)
+        var lastIndex = 0
+        var currentCodePointCount = 0
+        emoteRegex.findAll(rawContent).forEach { matchResult ->
+            val start = matchResult.range.first
+            val end = matchResult.range.last + 1
+            if (start > lastIndex) {
+                val segment = rawContent.substring(lastIndex, start)
+                sb.append(segment)
+                currentCodePointCount += segment.codePointCount(0, segment.length)
+            }
+            val id = matchResult.groups[1]?.value ?: ""
+            val name = matchResult.groups[2]?.value ?: ""
+
+            if (sb.isNotEmpty() && !sb.last().isWhitespace()) {
+                sb.append(' ')
+                currentCodePointCount += 1
+            }
+
+            val emoteBegin = currentCodePointCount
+            val nameCodePoints = name.codePointCount(0, name.length)
+            val emoteEnd = emoteBegin + nameCodePoints - 1
+            val url = "https://files.kick.com/emotes/$id/fullsize"
+            extractedEmotes.add(
+                ChatEmote(
+                    id = id,
+                    name = name,
+                    url1x = url,
+                    url2x = url,
+                    url3x = url,
+                    url4x = url,
+                    begin = emoteBegin,
+                    end = emoteEnd
+                )
+            )
+            sb.append(name)
+            currentCodePointCount += nameCodePoints
+
+            if (end < rawContent.length && !rawContent[end].isWhitespace()) {
+                sb.append(' ')
+                currentCodePointCount += 1
+            }
+
+            lastIndex = end
+        }
+        if (lastIndex < rawContent.length) {
+            sb.append(rawContent.substring(lastIndex))
+        }
+        val processedContent = sb.toString()
+        return processedContent to extractedEmotes.takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractKickRawContent(obj: JsonObject?): String? {
+        obj ?: return null
+        return firstNonBlank(
+            obj.firstPrimitiveOrNull("content", "message", "text", "body"),
+            obj.firstObjectOrNull("message")?.firstPrimitiveOrNull("content", "message", "text", "body"),
+            obj.firstObjectOrNull("content")?.firstPrimitiveOrNull("text", "body", "message")
+        )
+    }
+
+    private fun extractKickMessageContent(obj: JsonObject?): String? {
+        val raw = extractKickRawContent(obj) ?: return null
+        return extractContentAndEmotes(raw).first
+    }
+
+    private fun extractKickModerationDurationSeconds(message: KickMessage, eventName: String? = null): Long? {
+        val metadata = message.metadata.asJsonObjectOrNull()
+        val durationObject = message.duration.asJsonObjectOrNull()
+        val explicitSeconds = listOfNotNull(
+            message.durationSeconds,
+            durationObject?.firstLongOrNull("seconds", "duration", "duration_seconds"),
+            metadata?.firstLongOrNull("duration_seconds", "duration", "seconds"),
+            metadata?.firstLongOrNull("timeout", "timeout_seconds", "expires_in", "ban_duration", "length"),
+            metadata?.firstObjectOrNull("duration")?.firstLongOrNull("seconds", "duration"),
+            metadata?.firstObjectOrNull("timeout")?.firstLongOrNull("seconds", "duration", "duration_seconds", "expires_in"),
+            metadata?.firstObjectOrNull("ban")?.firstLongOrNull("seconds", "duration", "duration_seconds", "expires_in"),
+            findLongRecursive(message.metadata, setOf("duration_seconds", "timeout_seconds", "expires_in", "ban_duration", "length", "seconds")),
+            findLongRecursive(message.target, setOf("duration_seconds", "timeout_seconds", "expires_in", "ban_duration", "length", "seconds")),
+            findLongRecursive(message.targetUser, setOf("duration_seconds", "timeout_seconds", "expires_in", "ban_duration", "length", "seconds"))
+        ).firstOrNull { it >= 0L }
+        if (explicitSeconds != null) {
+            return explicitSeconds
+        }
+        val rawDuration = message.duration.asLongOrNull()
+        val normalizedEvent = eventName?.lowercase(Locale.ROOT).orEmpty()
+        return when {
+            rawDuration == null || rawDuration < 0L -> null
+            normalizedEvent.contains("userbannedevent") -> rawDuration * 60L
+            else -> rawDuration
+        }
+    }
+
+    private fun extractKickSubscriptionNotice(message: KickMessage, eventName: String?, targetUser: KickResolvedUser?): String? {
+        val metadata = message.metadata.asJsonObjectOrNull()
+        val normalized = buildList {
+            eventName?.let(::add)
+            message.type?.let(::add)
+            metadata?.firstPrimitiveOrNull("type", "event", "action", "name")?.let(::add)
+        }
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .joinToString("|")
+        if (normalized.isBlank()) {
+            return null
+        }
+        val senderName = message.sender?.username ?: message.sender?.slug ?: message.userId?.toString()
+        if (senderName.isNullOrBlank()) {
+            return null
+        }
+        if (normalized.contains("gift") && normalized.contains("sub")) {
+            val giftCount = extractKickGiftCount(message)
+            val targetName = targetUser?.name ?: targetUser?.login
+            return when {
+                giftCount != null && giftCount > 1L -> {
+                    ContextCompat.getString(context, R.string.kick_gifted_subs).format(senderName, giftCount)
+                }
+                !targetName.isNullOrBlank() -> {
+                    ContextCompat.getString(context, R.string.kick_gifted_sub_to).format(senderName, targetName)
+                }
+                else -> {
+                    ContextCompat.getString(context, R.string.kick_gifted_sub).format(senderName)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractKickGiftCount(message: KickMessage): Long? {
+        val metadata = message.metadata.asJsonObjectOrNull()
+        return listOfNotNull(
+            metadata?.firstLongOrNull("gifted_count", "gifts_count", "gift_count", "count", "quantity", "amount", "total"),
+            metadata?.firstObjectOrNull("gift", "gifts", "subscription", "subscriptions")?.firstLongOrNull("count", "quantity", "amount", "total"),
+            message.target.asJsonObjectOrNull()?.firstLongOrNull("count", "quantity", "amount", "total"),
+            message.targetUser.asJsonObjectOrNull()?.firstLongOrNull("count", "quantity", "amount", "total")
+        ).firstOrNull { it > 0L }
+    }
+
+    private fun resolveKickModerationType(message: KickMessage, eventName: String?): KickModerationType {
+        val metadata = message.metadata.asJsonObjectOrNull()
+        val permanent = listOfNotNull(
+            (message.target as? JsonObject)?.get("permanent") as? JsonPrimitive,
+            (message.targetUser as? JsonObject)?.get("permanent") as? JsonPrimitive,
+            metadata?.get("permanent") as? JsonPrimitive
+        ).firstNotNullOfOrNull {
+            it.contentOrNull?.trim()?.lowercase(Locale.ROOT)?.let { value ->
+                when (value) {
+                    "true" -> true
+                    "false" -> false
+                    else -> null
+                }
+            }
+        }
+        val hasFiniteDuration = extractKickModerationDurationSeconds(message)?.let { it > 0L } == true
+        val normalized = buildList {
+            eventName?.let(::add)
+            message.type?.let(::add)
+            metadata?.firstPrimitiveOrNull("type", "event", "action", "name")?.let(::add)
+        }
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }
+            .joinToString("|")
+        if (normalized.isBlank()) {
+            return KickModerationType.NONE
+        }
+        return when {
+            listOf("deleted", "delete", "clearmsg", "message_removed", "message_deleted").any { normalized.contains(it) } -> KickModerationType.DELETE_MESSAGE
+            listOf("clear_chat", "chat_cleared", "messages_cleared", "clearchat").any { normalized.contains(it) } -> KickModerationType.CLEAR_CHAT
+            listOf("untimeout", "timed_in", "timeout_removed").any { normalized.contains(it) } -> KickModerationType.UNTIMEOUT
+            listOf("unban", "ban_removed").any { normalized.contains(it) } -> KickModerationType.UNBAN
+            (normalized.contains("userbannedevent") || normalized.contains("banned")) && (permanent == false || hasFiniteDuration) -> KickModerationType.TIMEOUT
+            (normalized.contains("userunbannedevent") || normalized.contains("unbanned")) && permanent == false -> KickModerationType.UNTIMEOUT
+            listOf("timeout", "timed_out").any { normalized.contains(it) } -> KickModerationType.TIMEOUT
+            listOf("banned", "ban").any { normalized.contains(it) } -> KickModerationType.BAN
+            else -> KickModerationType.NONE
+        }
+    }
+
+    private fun firstNonBlank(vararg values: String?): String? {
+        return values.firstOrNull { !it.isNullOrBlank() }?.trim()
+    }
+
+    fun matchesQuery(item: KickLivestream, query: String): Boolean {
+        val value = query.trim().lowercase(Locale.ROOT)
+        if (value.isBlank()) return true
+        return item.title?.contains(value, true) == true ||
+                item.channel?.slug?.contains(value, true) == true ||
+                item.channel?.user?.username?.contains(value, true) == true ||
+                item.categories?.any { category ->
+                    category.name?.contains(value, true) == true || category.slug?.contains(value, true) == true
+                } == true
+    }
+
+    fun matchesQuery(item: KickSubcategory, query: String): Boolean {
+        val value = query.trim().lowercase(Locale.ROOT)
+        if (value.isBlank()) return true
+        return item.name?.contains(value, true) == true || item.slug?.contains(value, true) == true
+    }
+
+    fun getPlayableUrl(channel: KickChannelResponse): String? {
+        return channel.livestream?.playbackUrl ?: channel.playbackUrl?.takeIf { channel.livestream != null }
+    }
+
+    suspend fun getChannelPlaybackUrl(channelSlug: String): String? {
+        val normalizedSlug = channelSlug.trim().lowercase(Locale.ROOT)
+        if (normalizedSlug.isBlank()) return null
+        val url = "https://kick.com/api/v2/channels/${urlEncode(normalizedSlug)}/playback-url"
+        val raw = try {
+            executeKickWebSessionRequest(url)
+        } catch (t: Throwable) {
+            runCatching {
+                getRaw(url, isKickWeb = true)
+            }.getOrNull()
+        } ?: return null
+        return parsePlaybackUrlResponse(raw)
+    }
+
+    fun isDailyRewardsEnabled(): Boolean {
+        return context.prefs().getBoolean(C.KICK_DAILY_REWARDS_ENABLED, true)
+    }
+
+    private fun playbackCacheKey(channelSlug: String): String =
+        accountCacheKey() + "|" + channelSlug.trim().lowercase(Locale.ROOT)
+
+    fun getCachedPlaybackUrl(channelSlug: String): String? {
+        if (channelSlug.isBlank()) return null
+        val key = playbackCacheKey(channelSlug)
+        val cached = playbackUrlCache[key] ?: return null
+        if (System.currentTimeMillis() - cached.first < PLAYBACK_URL_CACHE_TTL_MS) {
+            return cached.second
+        }
+        playbackUrlCache.remove(key)
+        return null
+    }
+
+    fun cachePlaybackUrl(channelSlug: String, url: String) {
+        if (channelSlug.isBlank() || url.isBlank()) return
+        val key = playbackCacheKey(channelSlug)
+        playbackUrlCache[key] = System.currentTimeMillis() to url
+    }
+
+    fun evictPlaybackUrl(channelSlug: String) {
+        if (channelSlug.isBlank()) return
+        val key = playbackCacheKey(channelSlug)
+        playbackUrlCache.remove(key)
+    }
+
+    fun prefetchPlaybackUrl(channelSlug: String) {
+        val normalizedSlug = channelSlug.trim().lowercase(Locale.ROOT)
+        if (normalizedSlug.isBlank() || getCachedPlaybackUrl(normalizedSlug) != null) return
+        badgeCacheScope.launch {
+            runCatching {
+                getPlaybackUrl(normalizedSlug, forceRefresh = false)
+            }
+        }
+    }
+
+    suspend fun getPlaybackUrl(channelSlug: String, forceRefresh: Boolean = false): String? = coroutineScope {
+        val normalizedSlug = channelSlug.trim().lowercase(Locale.ROOT)
+        if (normalizedSlug.isBlank()) return@coroutineScope null
+
+        if (!forceRefresh) {
+            getCachedPlaybackUrl(normalizedSlug)?.let { return@coroutineScope it }
+        }
+
+        val isRewardsEligible = isDailyRewardsEnabled() && hasUsableKickWebsiteSession()
+
+        val authenticatedUrlDeferred = if (isRewardsEligible) {
+            async {
+                runCatching { getChannelPlaybackUrl(normalizedSlug) }.getOrNull()
+            }
+        } else null
+
+        val livestreamDeferred = async {
+            runCatching { getChannelLivestream(normalizedSlug, forceRefresh = forceRefresh) }
+        }
+
+        val livestreamResult = livestreamDeferred.await()
+        val livestream = livestreamResult.getOrNull()
+
+        if (livestream != null) {
+            if (authenticatedUrlDeferred != null) {
+                val authenticatedUrl = authenticatedUrlDeferred.await()
+                if (!authenticatedUrl.isNullOrBlank()) {
+                    cachePlaybackUrl(normalizedSlug, authenticatedUrl)
+                    return@coroutineScope authenticatedUrl
+                }
+            }
+            val fallbackUrl = livestream.playbackUrl?.takeIf { it.isNotBlank() }
+            if (fallbackUrl != null) {
+                cachePlaybackUrl(normalizedSlug, fallbackUrl)
+            }
+            return@coroutineScope fallbackUrl
+        }
+
+        authenticatedUrlDeferred?.cancel()
+
+        if (livestreamResult.isSuccess) {
+            // Kick answered with no active stream — the channel is offline.
+            // The channel-level playback_url is a stale token that 403/404s forever.
+            evictPlaybackUrl(normalizedSlug)
+            return@coroutineScope null
+        }
+
+        val livestreamException = livestreamResult.exceptionOrNull()
+        if (livestreamException is CancellationException) throw livestreamException
+
+        // Livestream request itself failed — fall back to the channel endpoint.
+        val channelResult = runCatching { getChannel(normalizedSlug, forceRefresh = forceRefresh) }
+        val channelException = channelResult.exceptionOrNull()
+        if (channelException is CancellationException) throw channelException
+
+        val channel = channelResult.getOrNull()
+        val playableUrl = channel?.let { getPlayableUrl(it) }
+        if (playableUrl != null) {
+            cachePlaybackUrl(normalizedSlug, playableUrl)
+            return@coroutineScope playableUrl
+        }
+
+        // If both resolution attempts failed due to network / IO exceptions, propagate the
+        // network failure so callers can distinguish between an offline stream and a network drop.
+        if (livestreamResult.isFailure && channelResult.isFailure) {
+            val networkException = livestreamException ?: channelException
+            if (networkException is IOException) {
+                throw networkException
+            }
+        }
+        return@coroutineScope null
+    }
+
+    suspend fun pingCurrentViewers(livestreamId: String): String? {
+        val normalizedId = livestreamId.trim()
+        if (normalizedId.isBlank()) return null
+        val url = "https://kick.com/current-viewers?ids[]=${urlEncode(normalizedId)}"
+        return runCatching {
+            executeKickWebSessionRequest(url)
+        }.getOrElse {
+            runCatching {
+                getRaw(url, isKickWeb = true)
+            }.getOrNull()
+        }
+    }
+
+    companion object {
+        internal fun videoDurationSeconds(video: JsonObject): String? {
+            val seconds = video.firstLongOrNull("duration_seconds", "length_seconds")
+            val duration = seconds ?: video.firstLongOrNull("duration")?.takeIf { it >= 0L }?.div(1000L)
+            return duration?.takeIf { it >= 0L }?.toString()
+        }
+
+        private const val PLAYBACK_URL_CACHE_TTL_MS = 120_000L
+
+        /** Fixed client token the official app sends as X-CLIENT-TOKEN on the viewer socket token fetch. */
+        private val KICK_VIEWER_CLIENT_TOKEN = BuildConfig.KICK_VIEWER_CLIENT_TOKEN
+
+        internal fun extractKickVideoUrl(item: JsonObject): String? {
+            val directUrl = item.primitiveOrNull("playback_url")
+                ?: item.primitiveOrNull("recording_url")
+                ?: item.primitiveOrNull("playlist_url")
+                ?: item.primitiveOrNull("hls_url")
+                ?: item.primitiveOrNull("video_url")
+                ?: item.primitiveOrNull("source")
+                ?: item.objOrNull("source")?.primitiveOrNull("url")
+                ?: item.objOrNull("video")?.primitiveOrNull("url")
+                ?: item.objOrNull("video")?.primitiveOrNull("recording_url")
+                ?: item.objOrNull("video")?.primitiveOrNull("playback_url")
+                ?: item.objOrNull("livestream")?.primitiveOrNull("playback_url")
+                ?: item.objOrNull("livestream")?.primitiveOrNull("recording_url")
+                ?: item.objOrNull("livestream")?.primitiveOrNull("source")
+            return normalizeKickVideoUrl(directUrl)
+        }
+
+        internal fun normalizeKickVideoUrl(url: String?): String? {
+            val normalizedUrl = url?.trim().takeUnless { it.isNullOrBlank() } ?: return null
+            return when {
+                normalizedUrl.endsWith(".m3u8", ignoreCase = true) -> normalizedUrl
+                normalizedUrl.contains("kick.com", ignoreCase = true) &&
+                        (normalizedUrl.contains("hls", ignoreCase = true) ||
+                                normalizedUrl.contains("stream", ignoreCase = true)) -> {
+                    if (normalizedUrl.endsWith("/")) {
+                        "${normalizedUrl}playlist.m3u8"
+                    } else {
+                        "$normalizedUrl/playlist.m3u8"
+                    }
+                }
+                else -> normalizedUrl
+            }
+        }
+
+        fun parseActiveChattersResponse(rawJson: String): List<String> {
+            if (rawJson.isBlank()) return emptyList()
+            val root = runCatching { Json.Default.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+                ?: return emptyList()
+            val data = root["data"] as? JsonObject ?: return emptyList()
+            val names = ArrayList<String>()
+            for (group in listOf("chatters", "moderators", "vips", "ogs")) {
+                val entries = data[group] as? JsonArray ?: continue
+                for (entry in entries) {
+                    val username = (entry as? JsonObject)?.get("username") as? JsonPrimitive ?: continue
+                    val name = username.contentOrNull
+                    if (!name.isNullOrBlank()) names.add(name)
+                }
+            }
+            return names
+        }
+
+        fun parseChannelViewerListResponse(
+            rawJson: String,
+            fallbackBroadcaster: String? = null,
+        ): ChannelViewerList {
+            val fallbackList = if (!fallbackBroadcaster.isNullOrBlank()) listOf(fallbackBroadcaster) else emptyList()
+            if (rawJson.isBlank()) {
+                return ChannelViewerList(
+                    broadcasters = fallbackList,
+                    moderators = emptyList(),
+                    vips = emptyList(),
+                    viewers = emptyList(),
+                    count = fallbackList.size,
+                    ogs = emptyList(),
+                )
+            }
+            val root = runCatching { Json.Default.parseToJsonElement(rawJson).jsonObject }.getOrNull()
+                ?: return ChannelViewerList(
+                    broadcasters = fallbackList,
+                    moderators = emptyList(),
+                    vips = emptyList(),
+                    viewers = emptyList(),
+                    count = fallbackList.size,
+                    ogs = emptyList(),
+                )
+            val data = root["data"] as? JsonObject ?: root
+
+            fun extractNames(element: JsonElement?): List<String> {
+                val names = LinkedHashSet<String>()
+                when (element) {
+                    is JsonArray -> {
+                        for (item in element) {
+                            when (item) {
+                                is JsonObject -> {
+                                    val u = (item["username"] as? JsonPrimitive)?.contentOrNull
+                                        ?: (item["slug"] as? JsonPrimitive)?.contentOrNull
+                                        ?: (item["name"] as? JsonPrimitive)?.contentOrNull
+                                    if (!u.isNullOrBlank()) names.add(u)
+                                }
+                                is JsonPrimitive -> {
+                                    item.contentOrNull?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+                                }
+                                else -> Unit
+                            }
+                        }
+                    }
+                    is JsonObject -> {
+                        val u = (element["username"] as? JsonPrimitive)?.contentOrNull
+                            ?: (element["slug"] as? JsonPrimitive)?.contentOrNull
+                        if (!u.isNullOrBlank()) names.add(u)
+                    }
+                    is JsonPrimitive -> {
+                        element.contentOrNull?.takeIf { it.isNotBlank() }?.let { names.add(it) }
+                    }
+                    else -> Unit
+                }
+                return names.toList()
+            }
+
+            val broadcasters = LinkedHashSet<String>()
+            broadcasters.addAll(extractNames(data["broadcaster"] ?: data["broadcasters"]))
+            if (broadcasters.isEmpty() && !fallbackBroadcaster.isNullOrBlank()) {
+                broadcasters.add(fallbackBroadcaster)
+            }
+
+            val seen = java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER)
+            seen.addAll(broadcasters)
+
+            val moderators = extractNames(data["moderators"]).filter { seen.add(it) }
+            val vips = extractNames(data["vips"]).filter { seen.add(it) }
+            val ogs = extractNames(data["ogs"]).filter { seen.add(it) }
+            val viewers = extractNames(data["chatters"] ?: data["viewers"]).filter { seen.add(it) }
+
+            val parsedCount = (data["total_count"] as? JsonPrimitive)?.intOrNull
+                ?: (data["count"] as? JsonPrimitive)?.intOrNull
+                ?: (data["total"] as? JsonPrimitive)?.intOrNull
+                ?: (data["chatter_count"] as? JsonPrimitive)?.intOrNull
+                ?: (root["total_count"] as? JsonPrimitive)?.intOrNull
+                ?: (root["count"] as? JsonPrimitive)?.intOrNull
+            val totalCount = parsedCount ?: seen.size
+
+            return ChannelViewerList(
+                broadcasters = broadcasters.toList(),
+                moderators = moderators,
+                vips = vips,
+                viewers = viewers,
+                count = totalCount,
+                ogs = ogs,
+            )
+        }
+
+        fun parsePlaybackUrlResponse(rawJson: String): String? {
+            if (rawJson.isBlank()) return null
+            return runCatching {
+                val root = JSONObject(rawJson)
+                fun candidate(value: String?): String? {
+                    val trimmed = value?.trim().orEmpty()
+                    return if (trimmed.isNotBlank() && trimmed != "null" && (trimmed.startsWith("http://") || trimmed.startsWith("https://"))) {
+                        trimmed
+                    } else {
+                        null
+                    }
+                }
+                val dataObj = root.optJSONObject("data")
+                candidate(root.optString("playback_url"))
+                    ?: candidate(dataObj?.optString("playback_url"))
+                    ?: candidate(root.optString("url"))
+                    ?: candidate(dataObj?.optString("url"))
+                    ?: candidate(root.optString("playlist_url"))
+                    ?: candidate(dataObj?.optString("playlist_url"))
+                    ?: candidate(root.optString("hls_url"))
+                    ?: candidate(dataObj?.optString("hls_url"))
+                    ?: candidate(root.optString("playbackUrl"))
+                    ?: candidate(dataObj?.optString("playbackUrl"))
+                    ?: candidate(root.optString("data"))
+            }.getOrNull()
+        }
+    }
+
+    fun getChatroomId(channel: KickChannelResponse): String? {
+        return channel.chatroom?.id?.toString()
+    }
+
+    private fun extractKickChannelScopeIds(channel: KickChannelResponse): List<String> {
+        return listOfNotNull(
+            channel.chatroom?.id?.let { "chatroom:$it" },
+            channel.id?.let { "channel:$it" },
+            channel.slug?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }?.let { "login:$it" },
+            (channel.userId ?: channel.user?.id)?.let { "user:$it" },
+        ).distinct()
+    }
+
+    private fun normalizeKickBadgeScope(scope: String): String {
+        val normalized = scope.trim().lowercase(Locale.ROOT)
+        return when {
+            ':' in normalized -> normalized
+            normalized.toLongOrNull() != null -> "chatroom:$normalized"
+            else -> "login:$normalized"
+        }
+    }
+
+    internal fun cacheKickBadgeUrls(channel: KickChannelResponse): Boolean {
+        var changed = false
+        val scopeIds = extractKickChannelScopeIds(channel)
+        val channelBadges = buildList {
+            addAll(channel.subscriberBadges.orEmpty())
+            addAll(channel.founderBadges.orEmpty())
+            addAll(channel.badges.orEmpty())
+            addAll(channel.chatroom?.subscriberBadges.orEmpty())
+            addAll(channel.chatroom?.founderBadges.orEmpty())
+            addAll(channel.chatroom?.badges.orEmpty())
+        }
+        channelBadges.forEach { badge ->
+            val type = badge.type?.trim()?.takeIf { it.isNotBlank() }
+                ?: badge.name?.trim()?.takeIf { it.isNotBlank() }
+                ?: badge.slug?.trim()?.takeIf { it.isNotBlank() }
+                ?: badge.badgeType?.trim()?.takeIf { it.isNotBlank() }
+                ?: badge.text?.trim()?.takeIf { it.isNotBlank() }
+                ?: if (badge.months != null) "subscriber" else return@forEach
+            val version = (badge.count ?: badge.months ?: badge.level ?: badge.tier ?: badge.version ?: 1).toString()
+            val imageUrl = badge.badgeImageUrl
+                ?: extractImageUrl(badge.badgeImage)
+                ?: badge.imageUrl
+                ?: extractImageUrl(badge.image)
+                ?: badge.iconUrl
+                ?: extractImageUrl(badge.icon)
+                ?: badge.src
+                ?: badge.url
+                ?: return@forEach
+            kickBadgeTypeCandidates(type).forEach { candidate ->
+                if (isKickChannelSpecificBadgeType(candidate) && scopeIds.isNotEmpty()) {
+                    scopeIds.forEach { scopeId ->
+                        val scopedKey = "kick:chat:$scopeId:$candidate:$version"
+                        if (kickBadgeUrls.put(scopedKey, imageUrl) != imageUrl) {
+                            changed = true
+                        }
+                        if (cacheKickBadgeUrlIfAbsent("kick:chat:$scopeId:$candidate:default", imageUrl)) {
+                            changed = true
+                        }
+                    }
+                } else {
+                    val key = "kick:$candidate:$version"
+                    if (kickBadgeUrls.put(key, imageUrl) != imageUrl) {
+                        changed = true
+                    }
+                    if (cacheKickBadgeUrlIfAbsent("kick:$candidate:default", imageUrl)) {
+                        changed = true
+                    }
+                }
+                if (isKickBadgeDebugEnabled() && candidate in setOf("moderator", "vip", "verified", "og", "founder", "sub_gifter", "broadcaster", "staff")) {
+                    Log.d(badgeDebugTag, "cacheBadge candidate=$candidate version=$version hasUrl=${imageUrl.isNotBlank()} chatScope=${scopeIds.joinToString(",")}")
+                }
+            }
+        }
+        return changed
+    }
+
+    internal fun resolveKickBadgeUrl(type: String, version: String, chatScopeId: String? = null): String? {
+        val channelSpecific = isKickChannelSpecificBadgeType(type)
+        val normalizedScopeId = chatScopeId?.takeIf { it.isNotBlank() }?.let(::normalizeKickBadgeScope)
+        kickBadgeTypeCandidates(type).forEach { candidate ->
+            if (normalizedScopeId != null) {
+                kickBadgeUrls["kick:chat:$normalizedScopeId:$candidate:$version"]?.takeIf { !isFallbackBadgeUrl(it) }?.let { return it }
+                if (channelSpecific) {
+                    resolveClosestChannelScopedBadgeUrl(normalizedScopeId, candidate, version)?.let { return it }
+                }
+                kickBadgeUrls["kick:chat:$normalizedScopeId:$candidate:default"]?.takeIf { !isFallbackBadgeUrl(it) }?.let { return it }
+            }
+            if (channelSpecific && normalizedScopeId != null) {
+                return@forEach
+            }
+            kickBadgeUrls["kick:$candidate:$version"]?.takeIf { !isFallbackBadgeUrl(it) }?.let { return it }
+            kickBadgeUrls["kick:$candidate:1"]?.takeIf { !isFallbackBadgeUrl(it) }?.let { return it }
+            kickBadgeUrls["kick:$candidate:default"]?.takeIf { !isFallbackBadgeUrl(it) }?.let { return it }
+        }
+        return null
+    }
+
+    private fun isFallbackBadgeUrl(url: String): Boolean {
+        return url.startsWith(kickLegacyBadgeFallbackBaseUrl, ignoreCase = true)
+    }
+
+    private fun hasAuthoritativeKickBadge(type: String): Boolean {
+        return try {
+            kickBadgeTypeCandidates(type).any { candidate ->
+                kickBadgeUrls.entries.any { (key, url) ->
+                    (key.startsWith("kick:$candidate:") || key.contains(":$candidate:")) && !url.isNullOrBlank() && !isFallbackBadgeUrl(url)
+                }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isKickChannelSpecificBadgeType(type: String): Boolean {
+        return try {
+            normalizeKickBadgeType(type) in kickChannelSpecificBadgeTypes
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun resolveClosestChannelScopedBadgeUrl(chatScopeId: String, candidate: String, requestedVersion: String): String? {
+        val requested = requestedVersion.toIntOrNull() ?: return null
+        val prefix = "kick:chat:$chatScopeId:$candidate:"
+        val scoped = kickBadgeUrls.entries
+            .asSequence()
+            .filter { (key, url) -> key.startsWith(prefix) && !url.isNullOrBlank() && !isFallbackBadgeUrl(url) }
+            .mapNotNull { (key, url) ->
+                val tier = key.removePrefix(prefix).toIntOrNull() ?: return@mapNotNull null
+                tier to url
+            }
+            .toList()
+        if (scoped.isEmpty()) return null
+        val lowerOrEqual = scoped.filter { (tier, _) -> tier <= requested }.maxByOrNull { (tier, _) -> tier }
+        if (lowerOrEqual != null) return lowerOrEqual.second
+        return scoped.minByOrNull { (tier, _) -> tier }?.second
+    }
+
+    private fun unresolvedKickCanonicalBadgeTypes(): List<String> {
+        return try {
+            kickCanonicalBadgeTypes.filterNot(::hasAuthoritativeKickBadge)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    internal fun resolveKickInlineBadgeUrl(normalizedType: String, version: String? = null): String? {
+        val dataUri = KickInlineBadgeData.forBadge(normalizedType, version) ?: return null
+        val cacheKey = if (version != null) "$normalizedType:$version" else normalizedType
+        return kickInlineBadgeSanitizedCache.computeIfAbsent(cacheKey) {
+            sanitizeKickInlineBadgeDataUri(dataUri)
+        }
+    }
+
+    private fun sanitizeKickInlineBadgeDataUri(dataUri: String): String {
+        val prefix = "data:image/svg+xml;base64,"
+        if (!dataUri.startsWith(prefix)) {
+            return dataUri
+        }
+        val encoded = dataUri.removePrefix(prefix)
+        val decodedSvg = runCatching {
+            String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
+        }.getOrNull() ?: return dataUri
+        val sanitizedSvg = decodedSvg
+            .replace("clipPath=", "clip-path=")
+            .replace("stopColor=", "stop-color=")
+            .replace("stopOpacity=", "stop-opacity=")
+            .replace("fillOpacity=", "fill-opacity=")
+            .replace("strokeOpacity=", "stroke-opacity=")
+            .replace("strokeWidth=", "stroke-width=")
+            .replace("fillRule=", "fill-rule=")
+            .replace("clipRule=", "clip-rule=")
+            .replace("colorInterpolationFilters=", "color-interpolation-filters=")
+        if (sanitizedSvg == decodedSvg) {
+            return dataUri
+        }
+        val reEncoded = Base64.encodeToString(sanitizedSvg.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        return prefix + reEncoded
+    }
+
+    private fun recordKickBadgeSource(source: KickBadgeSource) {
+        val updated = synchronized(kickBadgeSourceStats) {
+            val next = (kickBadgeSourceStats[source] ?: 0) + 1
+            kickBadgeSourceStats[source] = next
+            next
+        }
+        if (isKickBadgeDebugEnabled() && updated % 50 == 0) {
+            val snapshot = synchronized(kickBadgeSourceStats) {
+                kickBadgeSourceStats.entries.joinToString(",") { "${it.key.name}=${it.value}" }
+            }
+            Log.d(badgeDebugTag, "badge source counters $snapshot")
+        }
+    }
+
+    private fun kickBadgeTypeCandidates(type: String): List<String> {
+        val normalized = try {
+            normalizeKickBadgeType(type)
+        } catch (_: Exception) {
+            type.trim().lowercase(Locale.ROOT).replace('-', '_').replace(' ', '_').trim('_').ifBlank { "unknown" }
+        }
+        return linkedSetOf<String>().apply {
+            add(normalized)
+            when (normalized) {
+                "subscriber" -> {
+                    add("sub")
+                    add("subscription")
+                    add("subscribers")
+                }
+                "founder" -> {
+                    add("founders")
+                    add("founding")
+                }
+                "sub_gifter" -> {
+                    add("gifter")
+                    add("gift_sub")
+                    add("gift_subscriber")
+                    add("subscriber_gifter")
+                    add("subscription_gifter")
+                    add("subgift")
+                    add("sub_gift")
+                }
+                "moderator" -> {
+                    add("mod")
+                    add("mods")
+                    add("channel_moderator")
+                    add("chat_moderator")
+                }
+                "broadcaster" -> {
+                    add("host")
+                    add("channel_host")
+                    add("streamer")
+                    add("owner")
+                }
+                "verified" -> {
+                    add("verification")
+                    add("verified_user")
+                    add("is_verified")
+                }
+                "vip" -> {
+                    add("vips")
+                    add("channel_vip")
+                }
+                "staff" -> {
+                    add("admin")
+                    add("super_admin")
+                    add("kick_staff")
+                }
+                "og" -> {
+                    add("original")
+                }
+            }
+        }.toList()
+    }
+
+    private fun normalizeKickBadgeType(type: String): String {
+        val normalized = try {
+            type.trim()
+                .lowercase(Locale.ROOT)
+                .replace('-', '_')
+                .replace(' ', '_')
+                .removePrefix("badge_")
+                .replace(BADGE_SUFFIX_BADGES_REGEX, "")
+                .replace(BADGE_SUFFIX_BADGE_DIGITS_REGEX, "")
+                .replace(BADGE_SUFFIX_V_DIGITS_REGEX, "")
+                .replace(BADGE_SUFFIX_DIGITS_REGEX, "")
+                .trim('_')
+        } catch (_: Exception) {
+            type.trim().lowercase(Locale.ROOT).replace('-', '_').replace(' ', '_').trim('_')
+        }
+        return when (normalized) {
+            "sub", "subscription", "subscribers" -> "subscriber"
+            "subgift", "sub_gift", "gift_sub", "gift_subscriber", "subscriber_gifter", "subscription_gifter", "gifter" -> "sub_gifter"
+            "mod", "mods", "channel_moderator", "chat_moderator" -> "moderator"
+            "host", "channel_host", "streamer", "owner" -> "broadcaster"
+            "verification", "verified_user", "is_verified" -> "verified"
+            "vips", "channel_vip" -> "vip"
+            "kick_staff", "admin", "super_admin" -> "staff"
+            "founders", "founding" -> "founder"
+            "og", "original" -> "og"
+            else -> when {
+                normalized.contains("moderator") -> "moderator"
+                normalized.contains("broadcaster") || normalized.contains("host") || normalized.contains("streamer") -> "broadcaster"
+                normalized.contains("staff") || normalized.contains("admin") -> "staff"
+                normalized.contains("vip") -> "vip"
+                normalized.contains("verified") -> "verified"
+                normalized.contains("founder") -> "founder"
+                normalized.contains("gift") && normalized.contains("sub") -> "sub_gifter"
+                normalized.contains("gifter") -> "sub_gifter"
+                normalized.contains("sub") -> "subscriber"
+                else -> normalized
+            }
+        }
+    }
+
+    internal suspend fun prefetchKickBadgeCatalog(channel: KickChannelResponse) {
+        val slug = channel.slug?.trim()?.takeIf { it.isNotBlank() } ?: return
+        val scopeIds = extractKickChannelScopeIds(channel)
+        // Kick's API only resolves the slug-based endpoints below. The numeric
+        // channel-id paths and chatroom-id paths (api/v1|v2/chatrooms/{id},
+        // api/v2/channels/{id}/..., api/v2/channels/{slug}/badges) do not exist
+        // and only produce 404/405 noise, so they are no longer requested.
+        val encodedSlug = urlEncode(slug)
+        val chatroomUrl = "https://kick.com/api/v2/channels/$encodedSlug/chatroom"
+        val primaryUrls = listOf(
+            "https://kick.com/api/v2/channels/$encodedSlug/info",
+            chatroomUrl
+        )
+        // The v1 documents mirror the same payloads as their v2 counterparts; only pay
+        // for them when the v2 responses contributed no badge entries at all.
+        val legacyMirrorUrls = listOf(
+            "https://kick.com/api/v1/$encodedSlug/chatroom",
+            "https://kick.com/api/v1/channels/$encodedSlug"
+        )
+        var matchedTotal = 0
+        suspend fun fetchCatalogUrl(url: String) {
+            runCatching {
+                if (url == chatroomUrl) getChannelChatroomRaw(slug) else getRaw(url)
+            }
+                .onSuccess { body ->
+                    runCatching { json.parseToJsonElement(body) }
+                        .onSuccess { element ->
+                            val matched = cacheKickBadgeUrlsFromJson(element, scopeIds)
+                            matchedTotal += matched
+                            if (isKickBadgeDebugEnabled() && matched > 0) {
+                                Log.d(badgeDebugTag, "prefetch catalog matched $matched entries from $url")
+                            }
+                        }
+                }
+                .onFailure {
+                    if (isKickBadgeDebugEnabled()) {
+                        Log.d(badgeDebugTag, "prefetch catalog skip $url: ${it.message}")
+                    }
+                }
+        }
+        primaryUrls.forEach { fetchCatalogUrl(it) }
+        if (matchedTotal == 0) {
+            legacyMirrorUrls.forEach { fetchCatalogUrl(it) }
+        }
+    }
+
+    private suspend fun prefetchKickBadgeCatalogFromWeb(
+        channel: KickChannelResponse,
+        unresolvedTargetTypes: Set<String>,
+    ): Int {
+        if (unresolvedTargetTypes.isEmpty()) return 0
+        var contributed = 0
+        val scopeIds = extractKickChannelScopeIds(channel)
+        val pageSlugs = linkedSetOf<String>().apply {
+            channel.slug?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
+            add("kick")
+        }
+        pageSlugs.forEach { slug ->
+            val pageUrl = "https://kick.com/${urlEncode(slug)}"
+            val html = getRawWithBackoff(pageUrl, isKickWeb = true) ?: return@forEach
+            val snapshot = runCatching {
+                KickFeatureParsingUtils.extractKickWebBadgeSnapshot(html, pageUrl)
+            }.getOrElse { error ->
+                if (isKickBadgeDebugEnabled()) {
+                    Log.w(badgeDebugTag, "web badge snapshot parse failed for $pageUrl: ${error.message}")
+                }
+                return@forEach
+            }
+            snapshot.jsonPayloads.forEach { payload ->
+                contributed += cacheKickBadgeUrlsFromJson(payload, scopeIds)
+            }
+            if (unresolvedKickCanonicalBadgeTypes().none { it in unresolvedTargetTypes }) {
+                return@forEach
+            }
+            snapshot.chunkUrls
+                .asSequence()
+                .distinct()
+                .take(18)
+                .forEach { chunkUrl ->
+                    val body = kickChunkBodyCache[chunkUrl]
+                        ?: getRawWithBackoff(chunkUrl, isKickWeb = true)?.also { fetched ->
+                            if (kickChunkBodyCache.size < 64) {
+                                kickChunkBodyCache[chunkUrl] = fetched
+                            }
+                        }
+                        ?: return@forEach
+                    val extracted = runCatching {
+                        KickFeatureParsingUtils.extractKickGlobalBadgeUrlsFromChunk(body)
+                    }.getOrElse { error ->
+                        if (isKickBadgeDebugEnabled()) {
+                            Log.w(badgeDebugTag, "web badge chunk parse failed for $chunkUrl: ${error.message}")
+                        }
+                        emptyMap()
+                    }
+                    extracted.forEach { (type, imageUrl) ->
+                        if (type !in unresolvedTargetTypes) return@forEach
+                        contributed += cacheKickExtractedBadgeUrl(type, "1", imageUrl)
+                    }
+                }
+            if (unresolvedKickCanonicalBadgeTypes().none { it in unresolvedTargetTypes }) {
+                return@forEach
+            }
+        }
+        if (contributed > 0) {
+            schedulePersistBadgeCache()
+        }
+        return contributed
+    }
+
+    /**
+     * Caches badge URLs from a Kick API/HTML JSON payload and returns how many badge
+     * entries the payload *contributed* — either newly inserted or matching an already
+     * cached URL for that key. Counting matches (not only inserts) keeps the v1-mirror
+     * fallback gating truthful once the cache is warm: a warm cache would otherwise
+     * report 0 contributions and re-fetch both legacy mirrors on every TTL-expired pass.
+     */
+    private fun cacheKickBadgeUrlsFromJson(root: JsonElement, scopeIds: List<String> = emptyList()): Int {
+        var contributed = 0
+        var added = 0
+
+        fun stringValue(obj: JsonObject, keys: List<String>): String? {
+            keys.forEach { key ->
+                (obj[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+            return null
+        }
+
+        fun intValue(obj: JsonObject, keys: List<String>): Int? {
+            keys.forEach { key ->
+                val primitive = obj[key] as? JsonPrimitive ?: return@forEach
+                primitive.intOrNull?.let { return it }
+                primitive.contentOrNull?.toIntOrNull()?.let { return it }
+            }
+            return null
+        }
+
+        fun walk(element: JsonElement, path: List<String>) {
+            when (element) {
+                is JsonObject -> {
+                    val pathHasBadge = path.any { it.contains("badge") }
+                    val objectHasBadgeKeys = element.keys.any { it.contains("badge", true) }
+                    if (pathHasBadge || objectHasBadgeKeys) {
+                        val type = stringValue(element, listOf("type", "name", "slug", "badge_type", "text"))
+                            ?: inferKickBadgeTypeFromJsonPath(path)
+                        val version = (intValue(element, listOf("count", "months", "level", "tier", "version")) ?: 1).toString()
+                        val imageUrl = stringValue(element, listOf("badge_image_url", "badge_url", "image_url", "icon_url", "url", "src"))
+                            ?: extractImageUrl(element["badge_image"])
+                            ?: extractImageUrl(element["image"])
+                            ?: extractImageUrl(element["icon"])
+                            ?: extractImageUrl(element["badge"])
+                        if (!type.isNullOrBlank() && !imageUrl.isNullOrBlank()) {
+                            kickBadgeTypeCandidates(type).forEach { candidate ->
+                                if (isKickChannelSpecificBadgeType(candidate) && scopeIds.isNotEmpty()) {
+                                    scopeIds.forEach { scopeId ->
+                                        val key = "kick:chat:$scopeId:$candidate:$version"
+                                        val previous = kickBadgeUrls.put(key, imageUrl)
+                                        contributed += 1
+                                        if (previous == null || previous != imageUrl) {
+                                            added += 1
+                                        }
+                                        cacheKickBadgeUrlIfAbsent("kick:chat:$scopeId:$candidate:default", imageUrl)
+                                    }
+                                } else {
+                                    val key = "kick:$candidate:$version"
+                                    val previous = kickBadgeUrls.put(key, imageUrl)
+                                    contributed += 1
+                                    if (previous == null || previous != imageUrl) {
+                                        added += 1
+                                    }
+                                    cacheKickBadgeUrlIfAbsent("kick:$candidate:default", imageUrl)
+                                }
+                            }
+                        }
+                    }
+                    element.forEach { (key, value) ->
+                        walk(value, path + key.lowercase(Locale.ROOT))
+                    }
+                }
+                is JsonArray -> element.forEach { child -> walk(child, path) }
+                else -> Unit
+            }
+        }
+
+        walk(root, emptyList())
+        if (added > 0) {
+            schedulePersistBadgeCache()
+        }
+        return contributed
+    }
+
+    private fun extractImageUrl(element: JsonElement?): String? {
+        return when (element) {
+            null -> null
+            is JsonPrimitive -> element.contentOrNull?.takeIf { it.isNotBlank() }
+            is JsonObject -> {
+                listOf(
+                    "4x", "4", "3x", "3", "2x", "2", "1x", "1",
+                    "fullsize", "medium", "small", "large", "thumbnail", "thumb", "original",
+                    "src", "url", "image_url", "badge_image_url", "icon", "icon_url"
+                ).forEach { key ->
+                    val value = (element[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                    if (!value.isNullOrBlank()) {
+                        return value
+                    }
+                }
+                listOf("srcset", "responsive").forEach { key ->
+                    val value = (element[key] as? JsonPrimitive)?.contentOrNull
+                        ?.let(::extractUrlFromImageSet)
+                    if (!value.isNullOrBlank()) {
+                        return value
+                    }
+                }
+                element.values.forEach { value ->
+                    extractImageUrl(value)?.let { return it }
+                }
+                null
+            }
+            is JsonArray -> {
+                element.forEach { value ->
+                    extractImageUrl(value)?.let { return it }
+                }
+                null
+            }
+        }
+    }
+
+    private fun cacheKickBadgeUrlIfAbsent(key: String, imageUrl: String): Boolean {
+        synchronized(kickBadgeUrls) {
+            if (kickBadgeUrls.containsKey(key)) {
+                return false
+            }
+            kickBadgeUrls[key] = imageUrl
+            return true
+        }
+    }
+
+    private fun cacheKickExtractedBadgeUrl(type: String, version: String, imageUrl: String): Int {
+        if (imageUrl.isBlank() || isFallbackBadgeUrl(imageUrl)) {
+            return 0
+        }
+        var changed = 0
+        kickBadgeTypeCandidates(type).forEach { candidate ->
+            val versionKey = "kick:$candidate:$version"
+            val existingVersion = kickBadgeUrls[versionKey]
+            if (existingVersion.isNullOrBlank() || isFallbackBadgeUrl(existingVersion)) {
+                if (kickBadgeUrls.put(versionKey, imageUrl) != imageUrl) {
+                    changed += 1
+                }
+            }
+            val defaultKey = "kick:$candidate:default"
+            val existingDefault = kickBadgeUrls[defaultKey]
+            if (existingDefault.isNullOrBlank() || isFallbackBadgeUrl(existingDefault)) {
+                if (kickBadgeUrls.put(defaultKey, imageUrl) != imageUrl) {
+                    changed += 1
+                }
+            }
+        }
+        return changed
+    }
+
+    internal fun parseChannelLivestream(root: JsonElement): KickChannelLivestream? {
+        val payload = when (root) {
+            is JsonObject -> root.objOrNull("data")
+                ?: root.firstObjectOrNull("livestream", "stream")
+                ?: root
+            else -> null
+        } ?: return null
+
+        fun JsonObject.readTags(): List<String>? =
+            (arrayOrNull("tags") ?: arrayOrNull("custom_tags"))?.mapNotNull {
+                (it as? JsonPrimitive)?.takeIf { tag -> tag.isString }?.contentOrNull
+                    ?.trim()?.takeIf { tag -> tag.isNotBlank() }
+            }?.distinct()
+
+        val categoryObject = payload.firstObjectOrNull("category", "subcategory")
+            ?: payload.arrayOrNull("categories")?.firstOrNull()?.asJsonObjectOrNull()
+        val category = categoryObject?.let {
+            KickCategory(
+                id = it.firstLongOrNull("id"),
+                name = it.firstPrimitiveOrNull("name", "title"),
+                slug = it.firstPrimitiveOrNull("slug"),
+                tags = it.readTags(),
+            )
+        }
+
+        val thumbnail = payload.objOrNull("thumbnail")?.let {
+            KickThumbnail(
+                src = it.primitiveOrNull("src"),
+                url = it.firstPrimitiveOrNull("url", "image_url", "thumbnail_url", "preview_thumbnail_url"),
+                srcset = it.primitiveOrNull("srcset"),
+                responsive = it.primitiveOrNull("responsive"),
+            )
+        } ?: payload.firstPrimitiveOrNull("thumbnail_url", "preview_thumbnail_url", "poster", "poster_url")?.let {
+            KickThumbnail(url = it)
+        }
+
+        return KickChannelLivestream(
+            id = payload.firstLongOrNull("id", "livestream_id"),
+            createdAt = payload.firstPrimitiveOrNull("created_at", "start_time", "started_at"),
+            title = payload.firstPrimitiveOrNull("session_title", "title", "name"),
+            viewerCount = payload.intOrNull("viewer_count")
+                ?: payload.intOrNull("viewers")
+                ?: payload.intOrNull("viewers_count"),
+            playbackUrl = payload.firstPrimitiveOrNull("playback_url", "playlist_url", "hls_url"),
+            thumbnail = thumbnail,
+            category = category,
+            tags = payload.readTags(),
+            language = payload.firstPrimitiveOrNull("language", "language_code"),
+            isMature = payload.firstBooleanOrNull("is_mature"),
+        )
+    }
+
+    private fun extractUrlFromImageSet(value: String): String? {
+        return value.split(',')
+            .asSequence()
+            .map { candidate -> candidate.trim().substringBefore(' ').trim() }
+            .firstOrNull { candidate -> candidate.isNotBlank() }
+    }
+
+    private fun maybeRefreshKickBadgeCatalogInBackground(channel: KickChannelResponse) {
+        val channelCacheKey = channel.id?.toString() ?: channel.slug.orEmpty()
+        if (channelCacheKey.isBlank()) return
+        if (!kickBadgeCatalogRefreshInProgress.add(channelCacheKey)) return
+        badgeCacheScope.launch {
+            try {
+                // A channel opened before the persisted gate timestamps finished restoring
+                // would bypass the TTL check below and redo the whole prefetch; wait for
+                // the restore, then decide with the restored timestamps in place.
+                badgeCacheRestoreBarrier.await()
+                val now = System.currentTimeMillis()
+                if (now - (kickBadgeCatalogRefreshAt[channelCacheKey] ?: 0L) < kickBadgeCacheTtlMs) return@launch
+                // Write-ahead the gate before any work and persist it: recording the
+                // timestamps only after completion meant a force-stop mid-prefetch lost
+                // them and the next start paid for everything again.
+                markBadgeCatalogRefreshGate(channelCacheKey)
+                prefetchKickBadgeCatalog(channel)
+                val unresolvedBeforeWeb = unresolvedKickCanonicalBadgeTypes().toSet()
+                if (unresolvedBeforeWeb.isNotEmpty()) {
+                    val webRefreshKey = "web:$channelCacheKey"
+                    if (now - (kickBadgeCatalogRefreshAt[webRefreshKey] ?: 0L) >= kickWebBadgeScrapeTtlMs) {
+                        markBadgeCatalogRefreshGate(webRefreshKey)
+                        val webAdded = prefetchKickBadgeCatalogFromWeb(channel, unresolvedBeforeWeb)
+                        if (isKickBadgeDebugEnabled()) {
+                            val unresolvedAfterWeb = unresolvedKickCanonicalBadgeTypes().toSet()
+                            Log.d(
+                                badgeDebugTag,
+                                "web badge prefetch channel=$channelCacheKey unresolvedBefore=${unresolvedBeforeWeb.joinToString(",")} unresolvedAfter=${unresolvedAfterWeb.joinToString(",")} contributed=$webAdded"
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                // Release the gate so the next channel view retries instead of waiting
+                // out the full TTL after a failed prefetch. The web scrape gate must be
+                // released too — it was written by markBadgeCatalogRefreshGate before the
+                // scrape started and would otherwise stay stuck for the full scrape TTL.
+                kickBadgeCatalogRefreshAt.remove(channelCacheKey)
+                kickBadgeCatalogRefreshAt.remove("web:$channelCacheKey")
+                schedulePersistBadgeCache()
+                if (isKickBadgeDebugEnabled()) {
+                    Log.w(badgeDebugTag, "prefetch catalog failed for channel=$channelCacheKey: ${e.message}")
+                }
+            } finally {
+                kickBadgeCatalogRefreshInProgress.remove(channelCacheKey)
+            }
+        }
+    }
+
+    private fun maybeRefreshKickBadgeCatalogOnAppOpenInBackground() {
+        // With the persisted catalog complete there is nothing this scrape can add;
+        // it only runs as a self-healing pass while badge types are missing
+        val unresolvedTypes = try {
+            unresolvedKickCanonicalBadgeTypes().toSet()
+        } catch (e: Exception) {
+            if (isKickBadgeDebugEnabled()) {
+                Log.w(badgeDebugTag, "app-open unresolved check failed: ${e.message}")
+            }
+            return
+        }
+        if (unresolvedTypes.isEmpty()) return
+        val refreshKey = "app_open_web"
+        // The TTL timestamp was written below but never read, so the only guard was the
+        // in-flight set — meaning every cold start re-scraped kick.com's HTML plus up to 18
+        // Next.js chunks. Mirrors the TTL check in maybeRefreshKickBadgeCatalogInBackground.
+        val lastRefresh = kickBadgeCatalogRefreshAt[refreshKey] ?: 0L
+        if (System.currentTimeMillis() - lastRefresh < kickWebBadgeScrapeTtlMs) return
+        if (!kickBadgeCatalogRefreshInProgress.add(refreshKey)) return
+        badgeCacheScope.launch {
+            try {
+                // Write-ahead: persist the gate before scraping so a force-stop mid-scrape
+                // cannot lose it and make every cold start re-scrape the HTML plus chunks.
+                markBadgeCatalogRefreshGate(refreshKey)
+                val channel = KickChannelResponse(slug = "kick")
+                val webAdded = prefetchKickBadgeCatalogFromWeb(channel, unresolvedTypes)
+                if (isKickBadgeDebugEnabled()) {
+                    Log.d(badgeDebugTag, "app-open web badge refresh contributed=$webAdded")
+                }
+            } catch (e: Exception) {
+                kickBadgeCatalogRefreshAt.remove(refreshKey)
+                schedulePersistBadgeCache()
+                if (isKickBadgeDebugEnabled()) {
+                    Log.w(badgeDebugTag, "app-open web badge refresh failed: ${e.message}")
+                }
+            } finally {
+                kickBadgeCatalogRefreshInProgress.remove(refreshKey)
+            }
+        }
+    }
+
+    // Records a throttle timestamp immediately and schedules its persist. The gates must
+    // be durable before the scrape they authorize starts, otherwise a force-stop
+    // mid-scrape erases them and the next cold start repeats the whole scrape.
+    private fun markBadgeCatalogRefreshGate(key: String) {
+        kickBadgeCatalogRefreshAt[key] = System.currentTimeMillis()
+        schedulePersistBadgeCache()
+    }
+
+    private fun schedulePersistBadgeCache() {
+        if (badgePersistScheduled) return
+        badgePersistScheduled = true
+        badgeCacheScope.launch {
+            try {
+                delay(kickBadgeCachePersistDebounceMs)
+                persistKickBadgeCacheToDisk()
+            } finally {
+                badgePersistScheduled = false
+            }
+        }
+    }
+
+    private fun persistKickBadgeCacheToDisk() {
+        val snapshotUrls = kickBadgeUrls.toMap()
+        val snapshotRefresh = kickBadgeCatalogRefreshAt.toMap()
+        val payload = buildJsonObject {
+            put("entries", buildJsonObject {
+                snapshotUrls.forEach { (key, value) ->
+                    put(key, JsonPrimitive(value))
+                }
+            })
+            put("refreshed", buildJsonObject {
+                snapshotRefresh.forEach { (key, value) ->
+                    put(key, JsonPrimitive(value))
+                }
+            })
+        }.toString()
+        context.prefs().edit().putString(kickBadgeCacheKey, payload).apply()
+    }
+
+    private fun restoreKickBadgeCacheFromDisk() {
+        val raw = context.prefs().getString(kickBadgeCacheKey, null) ?: return
+        runCatching {
+            json.parseToJsonElement(raw).jsonObject
+        }.onSuccess { root ->
+            val entries = root["entries"] as? JsonObject
+            entries?.forEach { (key, value) ->
+                val url = (value as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@forEach
+                if (isFallbackBadgeUrl(url)) return@forEach
+                kickBadgeUrls[key] = url
+            }
+            val refreshed = root["refreshed"] as? JsonObject
+            refreshed?.forEach { (key, value) ->
+                val ts = (value as? JsonPrimitive)?.longOrNull ?: (value as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: return@forEach
+                if (ts > 0L) {
+                    kickBadgeCatalogRefreshAt[key] = ts
+                }
+            }
+        }.onFailure {
+            if (isKickBadgeDebugEnabled()) {
+                Log.w(badgeDebugTag, "restore badge cache failed: ${it.message}")
+            }
+        }
+    }
+
+    private suspend inline fun <reified T> get(url: String, isKickWeb: Boolean = false): T = withContext(Dispatchers.IO) {
+        okHttpClient.newCall(
+            createRequestBuilder(url, isKickWeb).build()
+        ).useCancellable { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Kick request failed (${response.code}) for $url")
+            }
+            val body = response.body.string()
+            json.decodeFromString<T>(body)
+        }
+    }
+
+    private suspend fun getRaw(url: String, isKickWeb: Boolean = false): String = withContext(Dispatchers.IO) {
+        okHttpClient.newCall(
+            createRequestBuilder(url, isKickWeb).build()
+        ).useCancellable { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Kick request failed (${response.code}) for $url")
+            }
+            // Kick issues XSRF-TOKEN / auth cookies via Set-Cookie on web responses. Our OkHttp
+            // client has its own cookie handling and does NOT write back into the WebView's
+            // CookieManager, so without this the XSRF-TOKEN cookie never lands in the jar —
+            // and session-gated endpoints (e.g. /points, /me) reject the request (401). Harvest
+            // and persist them so the next kick.com web call carries the full session.
+            if (isKickWeb) {
+                persistWebResponseCookies(response.headers("Set-Cookie"))
+            }
+            response.body.string()
+        }
+    }
+
+    internal suspend fun executeKickWebSessionRequest(
+        url: String,
+        body: String? = null,
+        post: Boolean = body != null,
+        extraHeaders: Map<String, String> = emptyMap(),
+        method: String = if (post) "POST" else "GET",
+        requireAuth: Boolean = true,
+    ): String {
+        val cookies = getKickCookieHeader()
+        val sessionBearer = cookies?.let { AuthStateHelper.extractKickSessionToken(it) }?.let { "Bearer $it" }
+            ?: cookies?.let { extractKickWebAuthToken(it) }?.let { "Bearer $it" }
+        val oauthBearer = AuthStateHelper.getKickBearerToken(context)
+        val bearer = sessionBearer ?: oauthBearer
+        if (requireAuth && bearer == null) {
+            throw IOException("Kick login is required.")
+        }
+        val engine = try {
+            cronetEngine.value
+        } catch (t: Throwable) {
+            DiagnosticLogger.w(tag, "Failed to resolve CronetEngine, falling back to OkHttp", t)
+            null
+        } ?: return executeKickWebSessionRequestWithOkHttp(url, body, post, extraHeaders, method)
+        DiagnosticLogger.i(tag, "executeKickWebSessionRequest [Cronet] $method $url")
+        return try {
+            val response = withTimeout(15_000L) {
+                suspendCancellableCoroutine { continuation ->
+                    val builder = engine.newUrlRequestBuilder(
+                        url,
+                        getByteArrayCronetCallback(continuation),
+                        cronetExecutor,
+                    )
+                        .addHeader("User-Agent", kickWebUserAgent)
+                        .addHeader("Accept", "application/json, text/plain, */*")
+                        .addHeader("Origin", "https://kick.com")
+                        .addHeader("Referer", buildKickWebReferer(url))
+                        .addHeader("x-app-platform", "web")
+                    if (bearer != null) {
+                        builder.addHeader("Authorization", bearer)
+                    }
+                    extraHeaders.forEach { (name, value) -> builder.addHeader(name, value) }
+                    if (cookies != null) {
+                        builder.addHeader("Cookie", cookies)
+                        extractKickXsrfToken(cookies)?.let { builder.addHeader("X-XSRF-TOKEN", it) }
+                    }
+                    if (method != "GET") {
+                        builder.setHttpMethod(method)
+                        if (post || body != null || method == "POST") {
+                            builder
+                                .addHeader("Content-Type", "application/json")
+                                .setUploadDataProvider(UploadDataProviders.create(body.orEmpty().toByteArray()), cronetExecutor)
+                        }
+                    }
+                    val request = builder.build()
+                    continuation.invokeOnCancellation { request.cancel() }
+                    request.start()
+                }
+            }
+            val raw = String(response.second, Charsets.UTF_8)
+            DiagnosticLogger.i(tag, "executeKickWebSessionRequest [Cronet] $method $url status=${response.first.httpStatusCode}")
+            if (response.first.httpStatusCode !in 200..299) {
+                throw KickWebResponseException(response.first.httpStatusCode, raw, "Kick request failed (${response.first.httpStatusCode}) for $url")
+            }
+            raw
+        } catch (e: TimeoutCancellationException) {
+            // withTimeout's own timeout surfaces as TimeoutCancellationException, which is a
+            // stalled Cronet request rather than a caller cancellation: fall back to OkHttp
+            // instead of rethrowing it as if the download had been cancelled.
+            Log.w(tag, "Cronet web session request timed out for $url, falling back to OkHttp: ${e.message}")
+            executeKickWebSessionRequestWithOkHttp(url, body, post, extraHeaders, method)
+        } catch (e: CancellationException) {
+            // A real caller cancellation must propagate untouched so the scope stays cancelled.
+            throw e
+        } catch (e: KickWebResponseException) {
+            // A 4xx is the server's final answer for these credentials and headers —
+            // OkHttp would send the same request and get the same error, so rethrow
+            // instead of doubling every client failure (e.g. 401s) across transports.
+            if (e.statusCode in 400..499) {
+                throw e
+            }
+            Log.w(tag, "Cronet web session request failed for $url (${e.statusCode}), falling back to OkHttp: ${e.message}")
+            executeKickWebSessionRequestWithOkHttp(url, body, post, extraHeaders, method)
+        } catch (e: Exception) {
+            Log.w(tag, "Cronet web session request failed for $url, falling back to OkHttp: ${e.message}")
+            executeKickWebSessionRequestWithOkHttp(url, body, post, extraHeaders, method)
+        }
+    }
+
+    private suspend fun executeKickWebSessionRequestWithOkHttp(
+        url: String,
+        body: String?,
+        post: Boolean,
+        extraHeaders: Map<String, String> = emptyMap(),
+        method: String = if (post) "POST" else "GET",
+    ): String {
+        DiagnosticLogger.i(tag, "executeKickWebSessionRequestWithOkHttp $method $url")
+        return withContext(Dispatchers.IO) {
+            val builder = createRequestBuilder(url, isKickWeb = true)
+            extraHeaders.forEach { (name, value) -> builder.header(name, value) }
+            when {
+                method != "GET" && (post || body != null || method == "POST") -> {
+                    builder.header("Content-Type", "application/json")
+                        .method(method, body.orEmpty().toRequestBody("application/json".toMediaTypeOrNull()))
+                }
+                method != "GET" -> builder.method(method, null)
+            }
+            okHttpClient.newCall(builder.build()).useCancellable { response ->
+                DiagnosticLogger.i(tag, "executeKickWebSessionRequestWithOkHttp $method $url status=${response.code}")
+                val bodyString = response.body.string()
+                if (!response.isSuccessful) {
+                    throw KickWebResponseException(response.code, bodyString, "Kick request failed (${response.code}) for $url")
+                }
+                bodyString
+            }
+        }
+    }
+
+    private fun persistWebResponseCookies(setCookies: List<String>) {
+        if (setCookies.isEmpty()) return
+        val cookieManager = CookieManager.getInstance()
+        setCookies.forEach { raw ->
+            val entry = raw
+                .substringBefore(';')
+                .trim()
+                .takeIf { it.contains('=') && it.isNotBlank() }
+                ?: return@forEach
+            val name = entry.substringBefore('=').trim()
+            if (name.isBlank() || name.equals("path", true)) return@forEach
+            try {
+                cookieManager.setCookie("https://kick.com", raw)
+            } catch (_: Exception) {
+                // best-effort; a failed write here should never break the response
+            }
+        }
+    }
+
+    private suspend fun getRawWithBackoff(url: String, isKickWeb: Boolean = false, maxAttempts: Int = 3): String? {
+        var backoffMs = 400L
+        repeat(maxAttempts) { attempt ->
+            val result = runCatching { getRaw(url, isKickWeb = isKickWeb) }
+            result.getOrNull()?.let { return it }
+            if (attempt == maxAttempts - 1) {
+                return null
+            }
+            delay(backoffMs)
+            backoffMs = (backoffMs * 2L).coerceAtMost(2_000L)
+        }
+        return null
+    }
+
+    private suspend fun requireKickAccessToken(networkLibrary: String?): String {
+        val headers = getKickPublicApiHeadersWithRefresh(networkLibrary)
+        return headers[C.HEADER_TOKEN]
+            ?.removePrefix("Bearer ")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+            ?: throw IOException("Kick login is required.")
+    }
+
+    private fun createRequestBuilder(url: String, isKickWeb: Boolean = false): Request.Builder {
+        return Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Android) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Mobile Safari/537.36")
+            .header("Accept", "application/json")
+            .apply {
+                if (isKickWeb) {
+                    header("User-Agent", kickWebUserAgent)
+                    header("sec-ch-ua", "\"Chromium\";v=\"$kickWebChromiumMajor\", \"Not=A?Brand\";v=\"24\", \"Google Chrome\";v=\"$kickWebChromiumMajor\"")
+                    header("sec-ch-ua-mobile", "?1")
+                    header("sec-ch-ua-platform", "\"Android\"")
+                    header("Origin", "https://kick.com")
+                    header("Referer", buildKickWebReferer(url))
+                    header("Accept", "application/json, text/plain, */*")
+                    header("x-app-platform", "web")
+                    getKickCookieHeader()?.let { cookies ->
+                        header("Cookie", cookies)
+                        // Kick's private web endpoints require the composite bearer from the
+                        // session_token cookie. OAuth access tokens are only a fallback when the
+                        // WebView has no usable website session.
+                        val bearer = AuthStateHelper.extractKickSessionToken(cookies)?.let { "Bearer $it" }
+                            ?: AuthStateHelper.getKickBearerToken(context)
+                            ?: extractKickWebAuthToken(cookies)?.let { "Bearer $it" }
+                        bearer?.let { header("Authorization", it) }
+                        extractKickXsrfToken(cookies)?.let { xsrfToken ->
+                            header("X-XSRF-TOKEN", xsrfToken)
+                        }
+                    } ?: AuthStateHelper.getKickBearerToken(context)?.let { bearer ->
+                        header("Authorization", bearer.trim().let { if (it.startsWith("Bearer ", true)) it else "Bearer $it" })
+                    }
+                }
+            }
+    }
+
+    private fun getKickCookieHeader(): String? {
+        val cookieManager = CookieManager.getInstance()
+        val headers = sequenceOf("https://kick.com", "https://web.kick.com")
+            .mapNotNull { url -> cookieManager.getCookie(url)?.takeIf { it.isNotBlank() } }
+            .toList()
+        return AuthStateHelper.selectKickWebsiteCookieHeader(*headers.toTypedArray())
+    }
+
+    private fun hasKickWebsiteSessionCookie(): Boolean {
+        return hasUsableKickWebsiteSession()
+    }
+
+    private fun extractKickXsrfToken(cookieHeader: String): String? {
+        return cookieHeader
+            .split(';')
+            .asSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("XSRF-TOKEN=", ignoreCase = true) }
+            ?.substringAfter('=')
+            ?.takeIf { it.isNotBlank() }
+            ?.let { token ->
+                runCatching { URLDecoder.decode(token, Charsets.UTF_8.name()) }.getOrDefault(token)
+            }
+    }
+
+    private fun extractKickWebAuthToken(cookieHeader: String): String? {
+        val rawCookieValue = cookieHeader
+            .split(';')
+            .asSequence()
+            .map { it.trim() }
+            .firstOrNull { it.startsWith("auth-token=", ignoreCase = true) }
+            ?.substringAfter('=')
+            ?.takeIf { it.isNotBlank() }
+            ?: AuthStateHelper.extractKickSessionToken(cookieHeader)
+            ?: return null
+        val decoded = runCatching { URLDecoder.decode(rawCookieValue, Charsets.UTF_8.name()) }.getOrDefault(rawCookieValue)
+        return decoded.takeIf { it.isNotBlank() }
+    }
+
+    private val KICK_CHANNEL_API_REFERER_REGEX = Regex("""https://kick\.com/api/v\d+/channels/([^/?]+)/""")
+    private val ROOM_STATE_KEY_NORMALIZE_REGEX = Regex("[^a-z0-9]")
+    private val WHITESPACE_COLLAPSE_REGEX = Regex("\\s+")
+
+    private fun buildKickWebReferer(url: String): String {
+        val channelSlug = KICK_CHANNEL_API_REFERER_REGEX
+            .find(url)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.takeIf { it.isNotBlank() }
+        return when {
+            url.contains("/followed-page") -> "https://kick.com/following/channels"
+            !channelSlug.isNullOrBlank() -> "https://kick.com/$channelSlug"
+            else -> "https://kick.com/"
+        }
+    }
+
+    private fun generateKickTransactionId(): String {
+        val alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+        val timestamp = System.currentTimeMillis()
+        val chars = CharArray(26)
+        var value = timestamp
+        for (index in 9 downTo 0) {
+            chars[index] = alphabet[(value % 32L).toInt()]
+            value /= 32L
+        }
+        for (index in 10 until 26) {
+            chars[index] = alphabet[kickUlidRandom.nextInt(32)]
+        }
+        return String(chars)
+    }
+
+    internal fun normalizeDate(input: String?): String? {
+        if (input.isNullOrBlank()) return null
+        return when {
+            input.contains('T') -> if (input.endsWith("Z") || input.contains("+")) input else "${input}Z"
+            else -> input.replace(' ', 'T') + "Z"
+        }
+    }
+
+    private fun urlEncode(value: String): String {
+        return URLEncoder.encode(value, Charsets.UTF_8.name())
+    }
+
+    private fun JsonElement?.asJsonObjectOrNull(): JsonObject? {
+        return when (this) {
+            is JsonObject -> this
+            is JsonPrimitive -> contentOrNull
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                }
+            else -> null
+        }
+    }
+
+    private fun RoomState.toDebugString(): String {
+        return "emote=${emote ?: "null"},followers=${followers ?: "null"},unique=${unique ?: "null"},slow=${slow ?: "null"},subs=${subs ?: "null"}"
+    }
+
+    private fun Map<String, JsonPrimitive>.toDebugString(): String {
+        return entries.joinToString(separator = ",") { (key, value) ->
+            "$key=${value.contentOrNull ?: value.toString()}"
+        }
+    }
+
+    private fun MutableMap<String, JsonPrimitive>.putIfPrimitiveAbsent(canonical: String, value: JsonElement?) {
+        if (canonical in this || value !is JsonPrimitive) return
+        this[canonical] = value
+    }
+
+    private fun parseKickRoomState(root: JsonElement?): RoomState? {
+        if (root == null) return null
+
+        val values = linkedMapOf<String, JsonPrimitive>()
+        val toggleModeKeys = setOf(
+            "emote_mode",
+            "follower_mode",
+            "slow_mode",
+            "subscriber_mode",
+            "unique_chat_mode",
+        )
+        val targetKeys = mapOf(
+            "emote_mode" to "emote_mode",
+            "emotemode" to "emote_mode",
+            "emotes_mode" to "emote_mode",
+            "emotesmode" to "emote_mode",
+            "emoteonly" to "emote_mode",
+            "follower_mode" to "follower_mode",
+            "followermode" to "follower_mode",
+            "followers_mode" to "follower_mode",
+            "followersmode" to "follower_mode",
+            "follower_mode_duration_minutes" to "follower_mode_duration_minutes",
+            "followermodedurationminutes" to "follower_mode_duration_minutes",
+            "followers_only_min_duration" to "follower_mode_duration_minutes",
+            "following_min_duration" to "follower_mode_duration_minutes",
+            "followingminduration" to "follower_mode_duration_minutes",
+            "min_duration" to "follower_mode_duration_minutes",
+            "minduration" to "follower_mode_duration_minutes",
+            "slow_mode" to "slow_mode",
+            "slowmode" to "slow_mode",
+            "slow_mode_wait_time_seconds" to "slow_mode_wait_time_seconds",
+            "slowmodewaittimeseconds" to "slow_mode_wait_time_seconds",
+            "slow_mode_wait_time" to "slow_mode_wait_time_seconds",
+            "message_interval" to "slow_mode_wait_time_seconds",
+            "messageinterval" to "slow_mode_wait_time_seconds",
+            "subscriber_mode" to "subscriber_mode",
+            "subscribermode" to "subscriber_mode",
+            "subscribers_mode" to "subscriber_mode",
+            "subscribersmode" to "subscriber_mode",
+            "subs_only" to "subscriber_mode",
+            "submode" to "subscriber_mode",
+            "unique_chat_mode" to "unique_chat_mode",
+            "uniquechatmode" to "unique_chat_mode",
+            "r9k" to "unique_chat_mode",
+            "emote-only" to "emote_mode",
+            "followers-only" to "follower_mode",
+            "subs-only" to "subscriber_mode",
+        )
+
+        fun normalize(key: String): String {
+            return key.lowercase(Locale.ROOT).replace(ROOM_STATE_KEY_NORMALIZE_REGEX, "")
+        }
+
+        fun captureCanonicalValue(canonical: String, value: JsonElement) {
+            when (value) {
+                is JsonPrimitive -> values.putIfPrimitiveAbsent(canonical, value)
+                is JsonObject -> {
+                    if (canonical in toggleModeKeys) {
+                        values.putIfPrimitiveAbsent(canonical, value["enabled"])
+                    }
+                    when (canonical) {
+                        "follower_mode", "follower_mode_duration_minutes" -> {
+                            values.putIfPrimitiveAbsent(
+                                "follower_mode_duration_minutes",
+                                value["min_duration"] ?: value["duration"]
+                            )
+                        }
+                        "slow_mode", "slow_mode_wait_time_seconds" -> {
+                            values.putIfPrimitiveAbsent(
+                                "slow_mode_wait_time_seconds",
+                                value["message_interval"] ?: value["wait_time"] ?: value["duration_seconds"]
+                            )
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        fun walk(element: JsonElement) {
+            when (element) {
+                is JsonObject -> {
+                    element.forEach { (key, value) ->
+                        val normalized = normalize(key)
+                        val canonical = targetKeys[normalized]
+                        if (canonical != null && canonical !in values) {
+                            captureCanonicalValue(canonical, value)
+                        }
+                        if (value is JsonObject || value is JsonArray) {
+                            walk(value)
+                        }
+                    }
+                }
+                is JsonArray -> element.forEach(::walk)
+                else -> Unit
+            }
+        }
+
+        fun JsonPrimitive.asBooleanOrNull(): Boolean? {
+            return when (contentOrNull?.trim()?.lowercase(Locale.ROOT)) {
+                "1", "true", "on", "enabled" -> true
+                "0", "false", "off", "disabled" -> false
+                else -> null
+            }
+        }
+
+        fun JsonPrimitive.asIntOrNull(): Int? {
+            return intOrNull ?: contentOrNull?.trim()?.toIntOrNull()
+        }
+
+        walk(root)
+        if (values.isEmpty()) return null
+        if (isKickFeatureDebugEnabled()) {
+            Log.d(featureDebugTag, "roomState matchedFields=${values.toDebugString()}")
+        }
+
+        val emoteEnabled = values["emote_mode"]?.asBooleanOrNull()
+        val followerEnabled = values["follower_mode"]?.asBooleanOrNull()
+        val followerDuration = values["follower_mode_duration_minutes"]?.asIntOrNull()
+        val slowEnabled = values["slow_mode"]?.asBooleanOrNull()
+        val slowDuration = values["slow_mode_wait_time_seconds"]?.asIntOrNull()
+        val subscriberEnabled = values["subscriber_mode"]?.asBooleanOrNull()
+        val uniqueEnabled = values["unique_chat_mode"]?.asBooleanOrNull()
+        if (isKickFeatureDebugEnabled() && slowEnabled == true && slowDuration == null) {
+            Log.d(
+                featureDebugTag,
+                "roomState slowModeMissingDuration keys=${findInterestingKeyPaths(root, setOf("slow", "wait", "interval", "rate", "message")).take(16)} snippets=${extractInterestingKeySnippets(root, setOf("slow", "wait", "interval", "rate", "message"))}"
+            )
+        }
+
+        return RoomState(
+            emote = when (emoteEnabled) {
+                true -> "1"
+                false -> "0"
+                null -> null
+            },
+            followers = when (followerEnabled) {
+                true -> (followerDuration ?: 0).toString()
+                false -> "-1"
+                null -> null
+            },
+            unique = when (uniqueEnabled) {
+                true -> "1"
+                false -> "0"
+                null -> null
+            },
+            slow = when {
+                slowEnabled == true -> (slowDuration ?: 0).toString()
+                slowEnabled == false -> "0"
+                else -> null
+            },
+            subs = when (subscriberEnabled) {
+                true -> "1"
+                false -> "0"
+                null -> null
+            }
+        )
+    }
+
+    private fun summarizeTopLevelKeys(root: JsonElement?): String {
+        val obj = root as? JsonObject ?: return "n/a"
+        return obj.keys.take(12).joinToString(",")
+    }
+
+    private fun findBalanceKeyPaths(root: JsonElement?): List<String> {
+        return findInterestingKeyPaths(
+            root,
+            setOf("balance", "points", "currency", "wallet")
+        )
+    }
+
+    private fun extractKeySnippet(root: JsonElement?, targetKey: String): String {
+        val normalized = targetKey.lowercase(Locale.ROOT)
+
+        fun find(element: JsonElement?): JsonElement? {
+            return when (element) {
+                is JsonObject -> {
+                    element.entries.firstOrNull { it.key.lowercase(Locale.ROOT) == normalized }?.value
+                        ?: element.values.firstNotNullOfOrNull(::find)
+                }
+                is JsonArray -> element.firstNotNullOfOrNull(::find)
+                else -> null
+            }
+        }
+
+        return find(root)
+            ?.toString()
+            ?.replace(WHITESPACE_COLLAPSE_REGEX, " ")
+            ?.trim()
+            ?.take(220)
+            ?: "null"
+    }
+
+    private fun extractRewardsSample(root: JsonElement?): String {
+        val sample = when (root) {
+            is JsonObject -> {
+                when (val data = root["data"]) {
+                    is JsonArray -> data.firstOrNull()?.toString()
+                    is JsonObject -> data.toString()
+                    else -> null
+                } ?: root.entries.firstOrNull { !it.key.equals("message", true) }?.value?.toString()
+            }
+            is JsonArray -> root.firstOrNull()?.toString()
+            else -> null
+        }
+        return sample
+            ?.replace(WHITESPACE_COLLAPSE_REGEX, " ")
+            ?.trim()
+            ?.take(220)
+            ?: "null"
+    }
+
+    private fun extractInterestingKeySnippets(root: JsonElement?, fragments: Set<String>): String {
+        if (root == null) return "null"
+        val snippets = linkedMapOf<String, String>()
+
+        fun walk(element: JsonElement, path: List<String>) {
+            when (element) {
+                is JsonObject -> {
+                    element.forEach { (key, value) ->
+                        val lower = key.lowercase(Locale.ROOT)
+                        val nextPath = path + key
+                        if (fragments.any { lower.contains(it) } && snippets.size < 12) {
+                            snippets[nextPath.joinToString(".")] = value.toString()
+                                .replace(WHITESPACE_COLLAPSE_REGEX, " ")
+                                .trim()
+                                .take(120)
+                        }
+                        if (snippets.size < 12) {
+                            walk(value, nextPath)
+                        }
+                    }
+                }
+                is JsonArray -> {
+                    element.forEachIndexed { index, child ->
+                        if (snippets.size < 12) {
+                            walk(child, path + "[$index]")
+                        }
+                    }
+                }
+                else -> Unit
+            }
+        }
+
+        walk(root, emptyList())
+        return snippets.entries.joinToString(separator = ",") { (path, value) -> "$path=$value" }
+            .ifBlank { "null" }
+    }
+
+    private fun String.compactDebugSnippet(limit: Int = 260): String {
+        return replace(WHITESPACE_COLLAPSE_REGEX, " ")
+            .trim()
+            .take(limit)
+    }
+
+    private fun JsonElement?.asLongOrNull(): Long? {
+        val primitive = this as? JsonPrimitive ?: return null
+        return primitive.longOrNull ?: primitive.contentOrNull?.toLongOrNull()
+    }
+
+    private fun findPrimitiveRecursive(root: JsonElement?, targetKeys: Set<String>): String? {
+        val normalizedKeys = targetKeys.map { it.lowercase(Locale.ROOT) }.toSet()
+        fun search(element: JsonElement?): String? {
+            return when (element) {
+                is JsonObject -> {
+                    element.entries.firstNotNullOfOrNull { (key, value) ->
+                        val normalizedKey = key.lowercase(Locale.ROOT)
+                        when {
+                            normalizedKey in normalizedKeys -> (value as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                            else -> search(value)
+                        }
+                    }
+                }
+                is JsonArray -> element.firstNotNullOfOrNull(::search)
+                else -> null
+            }
+        }
+        return search(root)
+    }
+
+    private fun findLongRecursive(root: JsonElement?, targetKeys: Set<String>): Long? {
+        val normalizedKeys = targetKeys.map { it.lowercase(Locale.ROOT) }.toSet()
+        fun search(element: JsonElement?): Long? {
+            return when (element) {
+                is JsonObject -> {
+                    element.entries.firstNotNullOfOrNull { (key, value) ->
+                        val normalizedKey = key.lowercase(Locale.ROOT)
+                        when {
+                            normalizedKey in normalizedKeys -> value.asLongOrNull()
+                            else -> search(value)
+                        }
+                    }
+                }
+                is JsonArray -> element.firstNotNullOfOrNull(::search)
+                else -> null
+            }
+        }
+        return search(root)
+    }
+
+    private fun findBooleanRecursive(root: JsonElement?, targetKeys: Set<String>): Boolean? {
+        val normalizedKeys = targetKeys.map { it.lowercase(Locale.ROOT) }.toSet()
+        fun search(element: JsonElement?): Boolean? {
+            return when (element) {
+                is JsonObject -> {
+                    element.entries.firstNotNullOfOrNull { (key, value) ->
+                        val normalizedKey = key.lowercase(Locale.ROOT)
+                        when {
+                            normalizedKey in normalizedKeys -> value.asBooleanOrNull()
+                                ?: (value as? JsonObject)?.let { nested ->
+                                    nested["active"].asBooleanOrNull()
+                                        ?: nested["enabled"].asBooleanOrNull()
+                                        ?: nested["subscribed"].asBooleanOrNull()
+                                }
+                            else -> search(value)
+                        }
+                    }
+                }
+                is JsonArray -> element.firstNotNullOfOrNull(::search)
+                else -> null
+            }
+        }
+        return search(root)
+    }
+
+    private fun extractVideoArrays(root: JsonElement): List<JsonArray> {
+        return when (root) {
+            is JsonArray -> listOf(root)
+            is JsonObject -> buildList {
+                root.arrayOrNull("previous_livestreams")?.let(::add)
+                root.arrayOrNull("past_livestreams")?.let(::add)
+                root.arrayOrNull("livestreams")?.let(::add)
+                root.arrayOrNull("videos")?.let(::add)
+                root.arrayOrNull("vods")?.let(::add)
+                root.arrayOrNull("replays")?.let(::add)
+                root.objOrNull("data")?.arrayOrNull("videos")?.let(::add)
+                root.objOrNull("data")?.arrayOrNull("vods")?.let(::add)
+                root.objOrNull("data")?.arrayOrNull("livestreams")?.let(::add)
+                root.objOrNull("status")?.arrayOrNull("videos")?.let(::add)
+            }
+            else -> emptyList()
+        }
+    }
+
+    private fun extractClipArrays(root: JsonElement): List<JsonArray> {
+        return when (root) {
+            is JsonArray -> listOf(root)
+            is JsonObject -> buildList {
+                root.arrayOrNull("clips")?.let(::add)
+                root.arrayOrNull("data")?.let(::add)
+                root.arrayOrNull("items")?.let(::add)
+                root.objOrNull("data")?.arrayOrNull("clips")?.let(::add)
+                root.objOrNull("status")?.arrayOrNull("clips")?.let(::add)
+            }
+            else -> emptyList()
+        }
+    }
+
+    private fun encodeQuery(query: Map<String, String>): String {
+        val url = "https://kick.com/".toHttpUrlOrNull() ?: return ""
+        val builder = url.newBuilder()
+        query.forEach { (key, value) ->
+            builder.addQueryParameter(key, value)
+        }
+        return builder.build().query?.let { "?$it" } ?: ""
+    }
+}
+
+open class KickWebResponseException(
+    val statusCode: Int,
+    val responseBody: String?,
+    message: String = "Kick request failed ($statusCode)",
+) : IOException(message)
+
+
+internal suspend fun <T> coalesceChannelRequest(
+    requests: MutableMap<String, CompletableDeferred<T>>,
+    key: String,
+    fetch: suspend () -> T,
+): T {
+    while (true) {
+        val own = CompletableDeferred<T>()
+        val pending = synchronized(requests) { requests.getOrPut(key) { own } }
+        if (pending !== own) {
+            try {
+                return pending.await()
+            } catch (_: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                continue
+            }
+        }
+
+        try {
+            return fetch().also { own.complete(it) }
+        } catch (failure: Throwable) {
+            // Release the slot before waking waiters so they can retry an abandoned request.
+            synchronized(requests) { requests.remove(key, own) }
+            own.completeExceptionally(failure)
+            throw failure
+        } finally {
+            synchronized(requests) { requests.remove(key, own) }
+        }
+    }
+}

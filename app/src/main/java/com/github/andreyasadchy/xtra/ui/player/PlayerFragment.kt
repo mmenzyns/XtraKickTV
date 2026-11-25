@@ -91,8 +91,9 @@ import com.github.andreyasadchy.xtra.ui.game.GamePagerFragmentDirections
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.player.PlayerViewModel.Companion.PlayerViewModelFactory
 import com.github.andreyasadchy.xtra.ui.tv.FooterActionChip
+import com.github.andreyasadchy.xtra.util.AuthStateHelper
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.isKeyboardShown
 import com.github.andreyasadchy.xtra.util.prefs
@@ -392,6 +393,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
     }
 
     open fun getCurrentPosition(): Long? = null
+    fun getChatPosition(): Long? = getCurrentPosition()
+    fun isChatPlaybackPlaying(): Boolean = isMaximized && isPlayingNow()
     /** Live: the time of Twitch of the picture shown (the delay of the chat follows it), null when not known. */
     open fun getLivePictureTime(): Long? = null
 
@@ -1060,8 +1063,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     playbackService?.channelLogin,
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    TwitchApiHelper.getHelixHeaders(requireContext()),
+                    emptyMap(),
+                    emptyMap(),
                 )
                 when (playbackService?.type) {
                     BasePlaybackService.STREAM -> {
@@ -1074,21 +1077,20 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                                 viewerCount = playbackService?.viewerCount?.takeUnless { isTv && playbackService?.createdAt.isNullOrBlank() },
                                 loop = requireContext().prefs().getBoolean(C.CHAT_DISABLE, false) || !requireContext().prefs().getBoolean(C.CHAT_PUB_SUB_ENABLED, true),
                                 networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                helixHeaders = TwitchApiHelper.getHelixHeaders(requireContext()),
-                                gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
-                                enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                                helixHeaders = emptyMap(),
+                                gqlHeaders = emptyMap(),
+                                enableIntegrity = false,
                             )
                         }
                     }
                     BasePlaybackService.VIDEO -> {
                         val videoId = playbackService?.videoId
                         if (!videoId.isNullOrBlank()) {
-                            val includeVideoToken = requireContext().prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_VIDEO, true)
                             viewModel.loadMutedSegments(
                                 videoId,
                                 requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                TwitchApiHelper.getGQLWebHeaders(requireContext(), includeVideoToken),
-                                TwitchApiHelper.getGQLHeaders(requireContext(), includeVideoToken),
+                                emptyMap(),
+                                emptyMap(),
                             )
                         } else {
                             viewModel.loadMutedSegments(null, null, emptyMap(), emptyMap())
@@ -1097,8 +1099,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                             viewModel.loadGamesList(
                                 videoId,
                                 requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                TwitchApiHelper.getGQLHeaders(requireContext()),
-                                requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                                emptyMap(),
+                                false,
                             )
                         }
                     }
@@ -1236,10 +1238,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     }
                 }
                 if (playbackService?.type == BasePlaybackService.STREAM) {
-                    if (!requireContext().tokenPrefs().getString(C.USERNAME, null).isNullOrBlank() &&
-                        (!TwitchApiHelper.getGQLHeaders(requireContext(), true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                                !TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank())
-                    ) {
+                    if (AuthStateHelper.isKickLoggedIn(requireContext())) {
                         if (requireContext().prefs().getBoolean(C.PLAYER_CHAT_BAR_TOGGLE, false) && !requireContext().prefs().getBoolean(C.CHAT_DISABLE, false) && !isTv) {
                             toggleChatInput.visibility = View.VISIBLE
                             toggleChatInput.setOnClickListener {
@@ -1323,16 +1322,17 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                                             pendingDvr = false
                                             pendingDvrResumeFromPause = false
                                             val offset = pendingDvrPosition.coerceAtLeast(0L)
-                                            val video = Video(
-                                                channelId = playbackService?.channelId,
-                                                channelLogin = playbackService?.channelLogin,
-                                                channelName = playbackService?.channelName,
-                                                gameId = playbackService?.gameId,
-                                                gameSlug = playbackService?.gameSlug,
-                                                gameName = playbackService?.gameName,
-                                                title = playbackService?.title,
-                                                createdAt = playbackService?.createdAt,
-                                            )
+                    val createdAt = playbackService?.createdAt
+                    val video = Video(
+                        channelId = playbackService?.channelId,
+                        channelLogin = playbackService?.channelLogin,
+                        channelName = playbackService?.channelName,
+                        gameId = playbackService?.gameId,
+                        gameSlug = playbackService?.gameSlug,
+                        gameName = playbackService?.gameName,
+                        title = playbackService?.title,
+                        uploadDate = createdAt,
+                    )
                                             // the VOD being recorded gives the chat of the broadcast (its replay), found
                                             // while the video opens; none when the channel keeps no VOD
                                             val activity = requireActivity() as MainActivity
@@ -1340,7 +1340,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                                                 activity.dvrChatVideoId = withTimeoutOrNull(2500L) {
                                                     viewModel.findArchiveVideoId(
                                                         requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                                        TwitchApiHelper.getGQLHeaders(requireContext()),
+                                                        emptyMap(),
                                                         playbackService?.channelId,
                                                         playbackService?.channelLogin,
                                                         playbackService?.createdAt,
@@ -1518,8 +1518,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                                         channelId = playbackService?.channelId,
                                         channelLogin = playbackService?.channelLogin,
                                         channelName = playbackService?.channelName,
-                                        channelImageURL = playbackService?.channelImage,
-                                        createdAt = playbackService?.videoCreatedAt,
+                                        profileImageUrl = playbackService?.channelImage,
+                                        uploadDate = playbackService?.videoCreatedAt,
                                         animatedPreviewURL = playbackService?.videoAnimatedPreviewURL,
                                     ),
                                     offset,
@@ -1577,8 +1577,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                                                 playbackService?.channelId,
                                                 setting,
                                                 requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                                TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                                                requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                                                emptyMap(),
+                                                false,
                                             )
                                         }
                                         .show()
@@ -1593,8 +1593,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                                         !requireContext().prefs().getBoolean(C.UI_ACTIVATE_NOTIFICATIONS_WHEN_FOLLOWING, true),
                                         playbackService?.createdAt,
                                         requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                        TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                                        requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                                        emptyMap(),
+                                        false,
                                     )
                                 }
                             }
@@ -1904,7 +1904,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     .setMinute(savedValue % 60)
                     .build()
                 picker.addOnPositiveButtonClickListener {
-                    val minutes = TwitchApiHelper.getMinutesLeft(picker.hour, picker.minute)
+                    val minutes = KickApiHelper.getMinutesLeft(picker.hour, picker.minute)
                     onSleepTimerChanged(minutes * 60_000L, minutes / 60, minutes % 60, requireContext().prefs().getBoolean(C.SLEEP_TIMER_LOCK, false))
                     requireContext().prefs().edit {
                         putInt(C.SLEEP_TIMER_TIME, picker.hour * 60 + picker.minute)
@@ -2234,7 +2234,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
     fun updateViewerCount(viewerCount: Int?) {
         with(binding.playerControls) {
             if (viewerCount != null) {
-                viewersText.text = TwitchApiHelper.formatCount(viewerCount, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                viewersText.text = KickApiHelper.formatCount(viewerCount, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                 if (requireContext().prefs().getBoolean(C.PLAYER_VIEWER_ICON, true)) {
                     viewersIcon.visibility = View.VISIBLE
                 }
@@ -2398,8 +2398,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
         viewModel.saveBookmark(
             filesDir = requireContext().filesDir.path,
             networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            helixHeaders = TwitchApiHelper.getHelixHeaders(requireContext()),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
+            helixHeaders = emptyMap(),
+            gqlHeaders = emptyMap(),
             videoId = playbackService?.videoId,
             title = playbackService?.title,
             uploadDate = playbackService?.createdAt,
@@ -2427,7 +2427,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                 playbackService?.channelLogin?.let { channelLogin ->
                     startActivity(Intent.createChooser(Intent().apply {
                         action = Intent.ACTION_SEND
-                        putExtra(Intent.EXTRA_TEXT, "https://twitch.tv/${channelLogin}")
+                        putExtra(Intent.EXTRA_TEXT, "https://kick.com/${channelLogin}")
                         playbackService?.channelName?.let {
                             putExtra(Intent.EXTRA_TITLE, it)
                         }
@@ -2444,9 +2444,12 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                         val seconds = (totalSeconds % 60).let { if (it < 10) "0$it" else "$it" }
                         "?t=${hours}h${minutes}m${seconds}s"
                     } ?: ""
+                    val url = playbackService?.channelLogin?.takeIf { it.isNotBlank() }
+                        ?.let { "https://kick.com/$it/videos/${videoId}${position}" }
+                        ?: "https://kick.com/videos/${videoId}${position}"
                     startActivity(Intent.createChooser(Intent().apply {
                         action = Intent.ACTION_SEND
-                        putExtra(Intent.EXTRA_TEXT, "https://twitch.tv/videos/${videoId}${position}")
+                        putExtra(Intent.EXTRA_TEXT, url)
                         playbackService?.title?.let {
                             putExtra(Intent.EXTRA_TITLE, it)
                         }
@@ -2456,16 +2459,17 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
             }
             BasePlaybackService.CLIP -> {
                 playbackService?.clipId?.let { clipId ->
-                    playbackService?.channelLogin?.let { channelLogin ->
-                        startActivity(Intent.createChooser(Intent().apply {
-                            action = Intent.ACTION_SEND
-                            putExtra(Intent.EXTRA_TEXT, "https://twitch.tv/${channelLogin}/clip/${clipId}")
-                            playbackService?.title?.let {
-                                putExtra(Intent.EXTRA_TITLE, it)
-                            }
-                            type = "text/plain"
-                        }, null))
-                    }
+                    val url = playbackService?.channelLogin?.takeIf { it.isNotBlank() }
+                        ?.let { "https://kick.com/$it/clips/${clipId}" }
+                        ?: "https://kick.com/clips/${clipId}"
+                    startActivity(Intent.createChooser(Intent().apply {
+                        action = Intent.ACTION_SEND
+                        putExtra(Intent.EXTRA_TEXT, url)
+                        playbackService?.title?.let {
+                            putExtra(Intent.EXTRA_TITLE, it)
+                        }
+                        type = "text/plain"
+                    }, null))
                 }
             }
             BasePlaybackService.OFFLINE_VIDEO -> {
@@ -2950,7 +2954,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
             val found = withTimeoutOrNull(4_000L) {
                 viewModel.findArchiveVideoId(
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext()),
+                    emptyMap(),
                     service.channelId,
                     login,
                     createdAt,
@@ -3002,7 +3006,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
             gameSlug = playbackService?.gameSlug,
             gameName = playbackService?.gameName,
             title = playbackService?.title,
-            createdAt = playbackService?.createdAt,
+            startedAt = playbackService?.createdAt,
             viewerCount = playbackService?.viewerCount,
         )
         com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(requireContext(), R.string.tv_looking_for_vod, Toast.LENGTH_SHORT).show()
@@ -3172,23 +3176,20 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
         return raw?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }?.takeIf { it > 0L }
     }
 
-    /** Storyboard description of a video: the seekPreviewsURL of the video, else next to its animated preview. */
+    /** Storyboard description of a video: Kick does not expose Twitch storyboard manifests, so return animated preview info when present. */
     private suspend fun getStoryboardUrl(videoId: String, animatedPreviewUrl: String?): String? {
-        val seekPreviews = try {
-            val video = (requireContext().applicationContext as com.github.andreyasadchy.xtra.XtraApp).xtraModule.graphQLRepository.loadQueryVideo(
-                requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                TwitchApiHelper.getGQLHeaders(requireContext()),
-                videoId
-            ).data?.video
-            video?.createdAt?.toString()?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }?.takeIf { it > 0L }?.let { startMs ->
-                tvSeekStartEpochMs = startMs
-                seekPreview?.setStartEpochMs(startMs)
-            }
-            video?.let { it.seekPreviewsURL ?: it.animatedPreviewURL?.let { preview -> "${preview.substringBeforeLast("/")}/$videoId-info.json" } }
-        } catch (e: Exception) {
-            null
+        val video = runCatching {
+            (requireContext().applicationContext as com.github.andreyasadchy.xtra.XtraApp).xtraModule.kickRepository.getVideoById(
+                videoId = videoId,
+                channelSlugOrId = playbackService?.channelLogin,
+                channelId = playbackService?.channelId,
+            )
+        }.getOrNull()
+        video?.uploadDate?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }?.takeIf { it > 0L }?.let { startMs ->
+            tvSeekStartEpochMs = startMs
+            seekPreview?.setStartEpochMs(startMs)
         }
-        return seekPreviews ?: animatedPreviewUrl?.let { "${it.substringBeforeLast("/")}/$videoId-info.json" }
+        return video?.animatedPreviewURL ?: animatedPreviewUrl
     }
 
     /** Live: thumbnails come from the storyboards of the VOD being recorded (or Experimental Adblock's ongoing DVR playlist). */
@@ -3217,24 +3218,16 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
         }
     }
 
-    /** Storyboards of the VOD being recorded of a live stream: the last archive of the channel, started with the stream. */
+    /** Storyboards/metadata of the VOD being recorded of a live Kick stream. */
     private suspend fun getLiveStoryboardUrl(login: String, streamCreatedAt: String?): String? {
-        val video = try {
-            (requireContext().applicationContext as com.github.andreyasadchy.xtra.XtraApp).xtraModule.graphQLRepository.loadQueryUserVideos(
-                requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                null,
-                login,
-                com.github.andreyasadchy.xtra.graphql.type.VideoSort.TIME,
-                listOf(com.github.andreyasadchy.xtra.graphql.type.BroadcastType.ARCHIVE),
-                1,
-                null
-            ).data?.user?.videos?.edges?.firstOrNull()?.node
-        } catch (e: Exception) {
-            null
-        }
+        val video = runCatching {
+            val repo = (requireContext().applicationContext as com.github.andreyasadchy.xtra.XtraApp).xtraModule.kickRepository
+            repo.getLiveVodInfo(login)?.let { info ->
+                info.videoId?.let { vid -> repo.getVideoById(vid, channelSlugOrId = login, channelId = playbackService?.channelId) }
+            }
+        }.getOrNull()
         val streamStart = streamCreatedAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }
-        val videoStart = video?.createdAt?.toString()?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }
+        val videoStart = video?.uploadDate?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() }
         if (BuildConfig.DEBUG) {
             android.util.Log.d("XtraTv", "seekPreview live video=${video?.id} videoStart=$videoStart streamStart=$streamStart")
         }
@@ -3260,11 +3253,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                 archiveVideoId = video.id,
             )
         }
-        val url = getStoryboardUrl(video.id, video.animatedPreviewURL)
-        if (BuildConfig.DEBUG) {
-            android.util.Log.d("XtraTv", "seekPreview live storyboard=$url")
-        }
-        return url
+        return video.animatedPreviewURL
     }
 
     /** TV: storyboard thumbnails above the timeline of VODs. */
@@ -4253,7 +4242,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
     }
 
     private fun showPinnedMessageDetailPanel(
-        pin: com.github.andreyasadchy.xtra.util.chat.PubSubUtils.PinnedChatData,
+        pin: ChatFragment.TvPinnedMessage,
         alignEnd: Boolean,
     ) {
         val context = context ?: return
@@ -5462,24 +5451,23 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                 }
                 archiveShareUrl ?: (playbackService?.channelLogin ?: dvrStream?.channelLogin)
                     ?.takeIf { it.isNotBlank() }
-                    ?.let { "https://www.twitch.tv/$it" }
+                    ?.let { "https://kick.com/$it" }
             }
             BasePlaybackService.VIDEO -> {
                 val vid = playbackService?.videoId?.takeIf { it.isNotBlank() } ?: archiveVid
+                val slug = playbackService?.channelLogin ?: dvrStream?.channelLogin
                 if (vid != null) {
-                    com.github.andreyasadchy.xtra.ui.tv.TvQrShare.buildVideoUrl(vid, getCurrentPosition())
+                    com.github.andreyasadchy.xtra.ui.tv.TvQrShare.buildVideoUrl(vid, getCurrentPosition(), slug)
                 } else {
-                    (playbackService?.channelLogin ?: dvrStream?.channelLogin)
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { "https://www.twitch.tv/$it" }
+                    slug?.takeIf { it.isNotBlank() }?.let { "https://kick.com/$it" }
                 }
             }
             BasePlaybackService.CLIP -> {
                 val cid = playbackService?.clipId?.takeIf { it.isNotBlank() }
                 if (cid != null) {
                     playbackService?.channelLogin?.takeIf { it.isNotBlank() }
-                        ?.let { "https://www.twitch.tv/$it/clip/$cid" }
-                        ?: "https://clips.twitch.tv/$cid"
+                        ?.let { "https://kick.com/$it/clips/$cid" }
+                        ?: "https://kick.com/clips/$cid"
                 } else null
             }
             else -> null
@@ -5849,12 +5837,12 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                                 channelId = playbackService?.channelId ?: cur?.channelId,
                                 channelLogin = playbackService?.channelLogin ?: cur?.channelLogin,
                                 channelName = playbackService?.channelName ?: cur?.channelName,
-                                channelImageURL = cur?.channelImageURL,
+                                profileImageUrl = cur?.channelImageURL,
                                 gameId = cur?.gameId,
                                 gameSlug = cur?.gameSlug,
                                 gameName = playbackService?.gameName ?: cur?.gameName,
                                 title = playbackService?.title ?: cur?.title,
-                                thumbnailURL = cur?.thumbnailURL,
+                                thumbnailUrl = cur?.thumbnailURL,
                                 viewerCount = cur?.viewerCount,
                             ))
                         }
@@ -5907,8 +5895,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
             }
             ensurePlayerLiveEventsLoaded()
             syncTvPollsPredictionsButton()
-            val isLoggedIn = !TwitchApiHelper.getGQLHeaders(requireContext(), true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                    !TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()
+            val isLoggedIn = AuthStateHelper.isKickLoggedIn(requireContext())
             if (playbackService?.type == BasePlaybackService.STREAM && isLoggedIn && !prefs.getBoolean(C.CHAT_DISABLE, false) && prefs.getBoolean(C.TV_BUTTON_CHAT_MESSAGE, true)) {
                 chatMessage?.visibility = View.VISIBLE
                 chatMessage?.setOnClickListener {
@@ -6776,24 +6763,13 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
         val ctx = requireContext().applicationContext
         val app = ctx as? com.github.andreyasadchy.xtra.XtraApp ?: return
         tvLiveEventsLookupJob = viewLifecycleOwner.lifecycleScope.launch {
-            val netLib = ctx.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-            val headers = TwitchApiHelper.getGQLHeaders(ctx, true)
-            val loaded = app.xtraModule.graphQLRepository.loadActivePollAndPrediction(netLib, headers, clogin)
+            val prediction = runCatching { app.xtraModule.kickRepository.getLatestKickPrediction(clogin) }.getOrNull()
             if (tvLiveEventsLookupKey != key) return@launch
-            if (loaded.poll != null && tvActivePoll.value == null) {
-                tvActivePoll.value = loaded.poll
-                val remSec = loaded.poll.remainingMilliseconds?.let { (it / 1000).coerceAtLeast(1) }
-                tvActivePollSeconds.value = remSec
-                tvPollSeconds = remSec
-                if (!isChatOpen) {
-                    onTvPollEvent(loaded.poll)
-                }
-            }
-            if (loaded.prediction != null && tvActivePrediction.value == null) {
-                tvActivePrediction.value = loaded.prediction
-                val created = loaded.prediction.createdAt
-                val win = loaded.prediction.predictionWindowSeconds
-                if (loaded.prediction.status == "ACTIVE" && created != null && win != null && win > 0) {
+            if (prediction != null && tvActivePrediction.value == null) {
+                tvActivePrediction.value = prediction
+                val created = prediction.createdAt
+                val win = prediction.predictionWindowSeconds
+                if (prediction.status == "ACTIVE" && created != null && win != null && win > 0) {
                     val remSec = (((created + win * 1000L) - System.currentTimeMillis()) / 1000L).toInt()
                     if (remSec > 0) {
                         tvActivePredictionSeconds.value = remSec
@@ -6801,12 +6777,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     }
                 }
                 if (!isChatOpen) {
-                    onTvPredictionEvent(loaded.prediction)
+                    onTvPredictionEvent(prediction)
                 }
-            }
-            if (loaded.selfBetOutcomeId != null && tvSelfBetOutcomeId.value == null) {
-                tvSelfBetOutcomeId.value = loaded.selfBetOutcomeId
-                tvSelfBetPoints.value = loaded.selfBetPoints
             }
             if (tvActivePoll.value != null || tvActivePrediction.value != null) {
                 startTvLiveEventsLocalTickerIfNeeded()
@@ -8820,7 +8792,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
             gameSlug = service.gameSlug,
             gameName = service.gameName,
             title = service.title,
-            createdAt = service.createdAt,
+            startedAt = service.createdAt,
             viewerCount = service.viewerCount,
         )
     }
@@ -9165,8 +9137,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     playbackService?.channelLogin,
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    TwitchApiHelper.getHelixHeaders(requireContext()),
+                    emptyMap(),
+                    emptyMap(),
                 )
             }
             "refreshVideo" -> {
@@ -9178,15 +9150,15 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     playbackService?.channelLogin,
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    TwitchApiHelper.getHelixHeaders(requireContext()),
+                    emptyMap(),
+                    emptyMap(),
                 )
                 if (!videoId.isNullOrBlank() && (isTv || requireContext().prefs().getBoolean(C.PLAYER_GAMES_BUTTON, true) || requireContext().prefs().getBoolean(C.PLAYER_MENU_GAMES, false))) {
                     viewModel.loadGamesList(
                         videoId,
                         requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        TwitchApiHelper.getGQLHeaders(requireContext()),
-                        requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                        emptyMap(),
+                        false,
                     )
                 }
             }
@@ -9198,8 +9170,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     playbackService?.channelLogin,
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    TwitchApiHelper.getHelixHeaders(requireContext()),
+                    emptyMap(),
+                    emptyMap(),
                 )
             }
             "follow" -> {
@@ -9213,8 +9185,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     !requireContext().prefs().getBoolean(C.UI_ACTIVATE_NOTIFICATIONS_WHEN_FOLLOWING, true),
                     playbackService?.createdAt,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                    emptyMap(),
+                    false,
                 )
             }
             "unfollow" -> {
@@ -9223,8 +9195,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     playbackService?.channelId,
                     requireContext().prefs().getString(C.UI_FOLLOW_BUTTON, "0")?.toIntOrNull() ?: 0,
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                    emptyMap(),
+                    false,
                 )
             }
         }

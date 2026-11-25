@@ -29,6 +29,7 @@ import android.os.PowerManager
 import android.util.Base64
 import android.view.KeyEvent
 import android.widget.Toast
+import com.github.andreyasadchy.xtra.util.TwitchClock
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
@@ -82,11 +83,10 @@ import com.github.andreyasadchy.xtra.player.lowlatency.HttpEngineDataSource
 import com.github.andreyasadchy.xtra.player.lowlatency.OkHttpDataSource
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.MediaButtonReceiver
 import com.github.andreyasadchy.xtra.util.NetworkUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.TwitchClock
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1015,25 +1015,24 @@ class ExoPlayerService : BasePlaybackService() {
                                             }
                                         }
                                     }
-                                    !skipAccessToken && responseCode != 0 && videoAnimatedPreviewURL == null && !videoId.isNullOrBlank() && !videoPreviewLookupDone -> {
-                                        // sub-only VODs play from the CDN through the preview URL: fetch it when the video was opened without it
+                                    !skipAccessToken && responseCode != 0 && !videoId.isNullOrBlank() && !videoPreviewLookupDone -> {
                                         videoPreviewLookupDone = true
                                         val listener = this
+                                        val vid = videoId!!
                                         lifecycleScope.launch {
-                                            val preview = try {
-                                                xtraModule.graphQLRepository.loadQueryVideo(
-                                                    networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                                    headers = TwitchApiHelper.getGQLHeaders(this@ExoPlayerService),
-                                                    id = videoId
-                                                ).data?.video?.animatedPreviewURL
-                                            } catch (e: Exception) {
-                                                null
-                                            }
-                                            if (preview != null) {
-                                                videoAnimatedPreviewURL = preview
-                                                listener.onPlayerError(error)
-                                            } else {
+                                            val subUrl = runCatching {
+                                                xtraModule.kickRepository.resolveSubOnlyVodPlaybackUrl(vid, channelId, channelLogin)
+                                            }.getOrNull()
+                                            if (!subUrl.isNullOrBlank()) {
+                                                skipAccessToken = true
+                                                qualities = mutableListOf(VideoQuality(VideoQuality.SOURCE_QUALITY, url = subUrl))
+                                                setDefaultQuality()
+                                                serviceListener?.changePlayerMode()
+                                                loadVideo()
+                                            } else if (responseCode == 403) {
                                                 serviceListener?.toast(R.string.video_subscribers_only, Toast.LENGTH_LONG)
+                                            } else {
+                                                listener.onPlayerError(error)
                                             }
                                         }
                                     }
@@ -2067,7 +2066,8 @@ class ExoPlayerService : BasePlaybackService() {
     }
 
     private fun buildVodCdnQualities(preview: String, qualityNames: List<String>?): MutableList<VideoQuality> {
-        val list = (qualityNames?.takeIf { it.isNotEmpty() } ?: TwitchApiHelper.defaultQualityList).map { qName ->
+        val defaultKickQualities = listOf("chunked", "1080p60", "720p60", "480p30", "360p30", "160p30", "audio_only")
+        val list = (qualityNames?.takeIf { it.isNotEmpty() } ?: defaultKickQualities).map { qName ->
             val split = qName.split("p")
             val resolution = split.getOrNull(0)?.takeWhile { it.isDigit() }?.toIntOrNull()
             val frameRate = split.getOrNull(1)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 30
@@ -2120,44 +2120,16 @@ class ExoPlayerService : BasePlaybackService() {
             if (qualities.isNullOrEmpty()) {
                 val result = try {
                     xtraModule.playerRepository.loadVideoPlaylistUrl(
-                        networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        gqlHeaders = TwitchApiHelper.getGQLHeaders(this@ExoPlayerService, prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_VIDEO, true)),
                         videoId = videoId,
-                        supportedCodecs = prefs().getString(C.TOKEN_SUPPORTED_CODECS, "av1,h265,h264"),
-                        enableIntegrity = prefs().getBoolean(C.ENABLE_INTEGRITY, false),
+                        channelSlugOrId = channelLogin,
+                        channelId = channelId,
                     )
-                } catch (e: Exception) {
-                    if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                        integrity.emit("refreshVideo")
-                    }
+                } catch (_: Exception) {
                     null
                 }
                 if (result != null) {
                     playlistUrl = result.first
                     backupQualities = result.second
-                }
-                val restricted = backupQualities
-                val isSubRestrictedVod = !skipAccessToken &&
-                    !restricted.isNullOrEmpty() &&
-                    restricted.any { it.equals("chunked", true) } &&
-                    restricted.any { it.startsWith("160p", true) || it.startsWith("360p", true) || it.startsWith("audio", true) }
-                if (isSubRestrictedVod) {
-                    if (videoAnimatedPreviewURL == null && !videoPreviewLookupDone) {
-                        videoPreviewLookupDone = true
-                        videoAnimatedPreviewURL = runCatching {
-                            xtraModule.graphQLRepository.loadQueryVideo(
-                                networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                headers = TwitchApiHelper.getGQLHeaders(this@ExoPlayerService),
-                                id = videoId,
-                            ).data?.video?.animatedPreviewURL
-                        }.getOrNull()
-                    }
-                    videoAnimatedPreviewURL?.let { preview ->
-                        skipAccessToken = true
-                        qualities = buildVodCdnQualities(preview, restricted)
-                        setDefaultQuality()
-                        serviceListener?.changePlayerMode()
-                    }
                 }
             }
             val url = if (skipAccessToken) {
@@ -2221,64 +2193,9 @@ class ExoPlayerService : BasePlaybackService() {
     }
 
     private suspend fun updateVideoInfo() {
-        val video = try {
-            val response = xtraModule.graphQLRepository.loadQueryVideo(
-                networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                headers = TwitchApiHelper.getGQLHeaders(this),
-                id = videoId
-            )
-            if (prefs().getBoolean(C.ENABLE_INTEGRITY, false)) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                    integrity.emit("refresh")
-                    return
-                }
-            }
-            response.data!!.let { item ->
-                item.video?.let {
-                    Video(
-                        id = videoId,
-                        channelId = it.owner?.id,
-                        channelLogin = it.owner?.login,
-                        channelName = it.owner?.displayName,
-                        channelImageURL = it.owner?.profileImageURL,
-                        gameId = it.game?.id,
-                        gameSlug = it.game?.slug,
-                        gameName = it.game?.displayName,
-                        title = it.title,
-                        thumbnailURL = it.previewThumbnailURL,
-                        createdAt = it.createdAt?.toString(),
-                        durationSeconds = it.lengthSeconds,
-                        type = it.broadcastType?.toString(),
-                        animatedPreviewURL = it.animatedPreviewURL,
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            val helixHeaders = TwitchApiHelper.getHelixHeaders(this)
-            if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                try {
-                    xtraModule.helixRepository.getVideos(
-                        networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        headers = helixHeaders,
-                        ids = videoId?.let { listOf(it) }
-                    ).data.firstOrNull()?.let {
-                        Video(
-                            id = it.id,
-                            channelId = it.channelId,
-                            channelLogin = it.channelLogin,
-                            channelName = it.channelName,
-                            title = it.title,
-                            thumbnailURL = it.thumbnailURL,
-                            createdAt = it.createdAt,
-                            viewCount = it.viewCount,
-                            durationSeconds = it.duration?.let { duration -> TwitchApiHelper.getDuration(duration) },
-                        )
-                    }
-                } catch (e: Exception) {
-                    null
-                }
-            } else null
-        }
+        val video = runCatching {
+            xtraModule.playerRepository.loadVideoDetails(videoId, channelLogin, channelId)
+        }.getOrNull()
         if (video != null) {
             channelId = video.channelId
             channelLogin = video.channelLogin
@@ -2306,15 +2223,12 @@ class ExoPlayerService : BasePlaybackService() {
                 val list = try {
                     xtraModule.playerRepository.loadClipQualities(
                         networkLibrary = networkLibrary,
-                        gqlHeaders = TwitchApiHelper.getGQLHeaders(this@ExoPlayerService),
+                        gqlHeaders = emptyMap(),
                         clipId = clipId,
                         supportedCodecs = prefs().getString(C.TOKEN_SUPPORTED_CODECS, "av1,h265,h264"),
-                        enableIntegrity = prefs().getBoolean(C.ENABLE_INTEGRITY, false)
+                        enableIntegrity = false,
                     )
-                } catch (e: Exception) {
-                    if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                        integrity.emit("refreshClip")
-                    }
+                } catch (_: Exception) {
                     null
                 }
                 if (list != null) {
@@ -2343,26 +2257,29 @@ class ExoPlayerService : BasePlaybackService() {
                             setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, true)
                         }.build()
                     }
-                    player.setMediaSource(
-                        ProgressiveMediaSource.Factory(
-                            DefaultDataSource.Factory(
-                                this@ExoPlayerService,
-                                when {
-                                    networkLibrary == C.HTTP_ENGINE && xtraModule.httpEngine.value != null -> @SuppressLint("NewApi") {
-                                        HttpEngineDataSource.Factory(xtraModule.httpEngine.value, xtraModule.cronetExecutor.value, null, 0, false, false, null, null, null) { false }
-                                    }
-                                    networkLibrary == C.CRONET && xtraModule.cronetEngine.value != null -> {
-                                        CronetDataSource.Factory(xtraModule.cronetEngine.value, xtraModule.cronetExecutor.value, null, 0, false, false, null, null, null) { false }
-                                    }
-                                    else -> {
-                                        OkHttpDataSource.Factory(xtraModule.okHttpClient.value, null, null, null, null) { false }
-                                    }
-                                }
-                            )
-                        ).createMediaSource(
-                            MediaItem.fromUri(url)
-                        )
+                    val dataSourceFactory = DefaultDataSource.Factory(
+                        this@ExoPlayerService,
+                        when {
+                            networkLibrary == C.HTTP_ENGINE && xtraModule.httpEngine.value != null -> @SuppressLint("NewApi") {
+                                HttpEngineDataSource.Factory(xtraModule.httpEngine.value, xtraModule.cronetExecutor.value, null, 0, false, false, null, null, null) { false }
+                            }
+                            networkLibrary == C.CRONET && xtraModule.cronetEngine.value != null -> {
+                                CronetDataSource.Factory(xtraModule.cronetEngine.value, xtraModule.cronetExecutor.value, null, 0, false, false, null, null, null) { false }
+                            }
+                            else -> {
+                                OkHttpDataSource.Factory(xtraModule.okHttpClient.value, null, null, null, null) { false }
+                            }
+                        }
                     )
+                    val clipMediaSource = if (url.contains(".m3u8", ignoreCase = true)) {
+                        HlsMediaSource.Factory(dataSourceFactory)
+                            .apply { setPlaylistParserFactory(CustomHlsPlaylistParserFactory()) }
+                            .createMediaSource(MediaItem.fromUri(url))
+                    } else {
+                        ProgressiveMediaSource.Factory(dataSourceFactory)
+                            .createMediaSource(MediaItem.fromUri(url))
+                    }
+                    player.setMediaSource(clipMediaSource)
                     player.volume = userVolume()
                     player.setPlaybackSpeed(prefs().getFloat(C.PLAYER_SPEED, 1f))
                     player.prepare()
@@ -4497,13 +4414,7 @@ class ExoPlayerService : BasePlaybackService() {
             }
             if (attempt >= 1 && isNetworkValidated()) {
                 val stillLive = runCatching {
-                    val user = xtraModule.graphQLRepository.loadQueryUsersStream(
-                        networkLibrary = prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        headers = TwitchApiHelper.getGQLHeaders(this@ExoPlayerService),
-                        ids = null,
-                        logins = listOf(login),
-                    ).data?.users?.firstOrNull()
-                    if (user != null) user.stream != null else true
+                    xtraModule.kickRepository.getChannelLivestream(login, forceRefresh = true) != null
                 }.getOrDefault(true)
                 if (!stillLive) {
                     if (generation == streamGeneration && channelLogin == login && !streamEnded) {
@@ -5456,25 +5367,15 @@ class ExoPlayerService : BasePlaybackService() {
     }
 
     companion object {
+        @Suppress("UNUSED_PARAMETER")
         private fun getStreamTokenHeaders(
             context: android.content.Context,
             platform: String?,
             includeAccountToken: Boolean = true,
-        ): Map<String, String> {
-            val includeToken = includeAccountToken && context.prefs().getBoolean(C.TOKEN_INCLUDE_TOKEN_STREAM, true)
-            val raw = if (platform.isNullOrBlank() || platform == "web") {
-                TwitchApiHelper.getGQLWebHeaders(context, includeToken)
-            } else {
-                TwitchApiHelper.getGQLHeaders(context, includeToken)
-            }
-            return if (includeToken) {
-                raw
-            } else {
-                raw.filterKeys { !it.equals(C.HEADER_TOKEN, ignoreCase = true) }
-            }
-        }
+        ): Map<String, String> = emptyMap()
 
-        /** Address of the playlist of a stream (access of Twitch included), with the settings of the player. Throws on failure. */
+        /** Address of the Kick stream HLS playlist. Throws on failure. */
+        @Suppress("UNUSED_PARAMETER")
         suspend fun loadStreamPlaylistUrl(
             context: android.content.Context,
             xtraModule: com.github.andreyasadchy.xtra.XtraModule,
@@ -5482,25 +5383,9 @@ class ExoPlayerService : BasePlaybackService() {
             streamProxy: StreamProxy? = null,
             supportedCodecsOverride: String? = null,
         ): String {
-            val prefs = context.prefs()
             return xtraModule.playerRepository.loadStreamPlaylistUrl(
-                context = context,
-                networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                gqlHeaders = getStreamTokenHeaders(context, prefs.getString(C.TOKEN_PLATFORM, "web")),
                 channelLogin = channelLogin,
-                platform = prefs.getString(C.TOKEN_PLATFORM, "web"),
-                playerType = prefs.getString(C.TOKEN_PLAYER_TYPE, "site").let {
-                    // like VAFT, the "popout" player type gets fewer ads than the default "site" one
-                    if (TvExperimentalAdblock.isSwapAdblockEnabled(context) && (it.isNullOrBlank() || it == "site")) "popout" else it
-                },
-                supportedCodecs = supportedCodecsOverride ?: prefs.getString(C.TOKEN_SUPPORTED_CODECS, "av1,h265,h264"),
-                proxyPlaybackAccessToken = streamProxy != null,
-                proxyHost = streamProxy?.host,
-                proxyPort = streamProxy?.port,
-                proxyUser = streamProxy?.username,
-                proxyPassword = streamProxy?.password,
-                proxyTimeout = prefs.getString(C.PROXY_TIMEOUT, "3000")?.toIntOrNull() ?: 3000,
-                enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false) && streamProxy == null
+                forceRefresh = true,
             )
         }
 
@@ -5553,8 +5438,8 @@ class ExoPlayerService : BasePlaybackService() {
             "web" to "thunderdome",
             "web" to "popout",
         )
-        const val MULTIVARIANT_PLAYLIST_REGEX = "^usher\\.ttvnw\\.net$"
-        const val MEDIA_PLAYLIST_REGEX = "^(?:[a-z0-9-]+\\.playlist\\.(?:live-video|ttvnw)\\.net|video-weaver\\.[a-z0-9-]+\\.hls\\.ttvnw\\.net)$"
+        const val MULTIVARIANT_PLAYLIST_REGEX = "^[a-z0-9.-]+\\.(?:live-video\\.net|playback\\.live-video\\.net|kick\\.com)$"
+        const val MEDIA_PLAYLIST_REGEX = "^[a-z0-9.-]+\\.(?:playlist\\.live-video\\.net|playback\\.live-video\\.net|kick\\.com)$"
 
         private const val NOTIFICATION_ID = 1001
         private const val GROUP_KEY = "com.github.andreyasadchy.xtra.PLAYBACK_NOTIFICATIONS"

@@ -23,7 +23,6 @@ import com.github.andreyasadchy.xtra.model.ui.Stream
 import com.github.andreyasadchy.xtra.repository.datasource.FollowedStreamsDataSource
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
 import kotlinx.coroutines.Job
@@ -125,17 +124,9 @@ class TvLiveAlerts(private val activity: MainActivity, private val container: Vi
 
     private suspend fun loadFollowedStreams(): List<Stream>? {
         val module = (activity.application as XtraApp).xtraModule
-        val prefs = activity.prefs()
         return try {
             (FollowedStreamsDataSource(
-                userId = activity.tokenPrefs().getString(C.USER_ID, null),
-                localChannelFollowsRepository = module.localChannelFollowsRepository,
-                gqlHeaders = TwitchApiHelper.getGQLHeaders(activity, true),
-                graphQLRepository = module.graphQLRepository,
-                helixHeaders = TwitchApiHelper.getHelixHeaders(activity),
-                helixRepository = module.helixRepository,
-                enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false),
-                networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP),
+                followedLiveStreamsRepository = module.followedLiveStreamsRepository,
             ).load(PagingSource.LoadParams.Refresh(null, 100, false)) as? PagingSource.LoadResult.Page)?.data
         } catch (e: Exception) {
             null

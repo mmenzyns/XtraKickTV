@@ -13,7 +13,7 @@ import com.github.andreyasadchy.xtra.model.ui.Tag
 import com.github.andreyasadchy.xtra.ui.game.streams.GameStreamsFragment
 import com.github.andreyasadchy.xtra.ui.top.TopStreamsFragment
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.chip.Chip
@@ -120,7 +120,7 @@ class StreamsSortDialog : BottomSheetDialogFragment(), SearchTagsDialog.OnTagSel
                     saveSortLayout.visibility = View.GONE
                 }
             }
-            val loggedIn = TwitchApiHelper.isLoggedIn(requireContext())
+            val loggedIn = KickApiHelper.isLoggedIn(requireContext())
             recommended.isVisible = loggedIn
             val originalSortId = when (args.getString(SORT)) {
                 SORT_RELEVANCE -> if (loggedIn) R.id.recommended else R.id.viewers_high

@@ -64,7 +64,7 @@ import com.github.andreyasadchy.xtra.ui.tv.FocusRow
 import com.github.andreyasadchy.xtra.ui.tv.SidePanel
 import com.github.andreyasadchy.xtra.ui.tv.TvColors
 import com.github.andreyasadchy.xtra.ui.tv.TvDialogs
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -744,7 +744,7 @@ class TvSeekPreview(
                             val startSec = (game.vodPosition ?: 0).toLong() / 1000L
                             val timeText = DateUtils.formatElapsedTime(startSec)
                             val durText = game.vodDuration?.div(1000)?.takeIf { it > 0 }?.toString()?.let {
-                                TwitchApiHelper.getDurationFromSeconds(localCtx, it)
+                                KickApiHelper.getDurationFromSeconds(localCtx, it)
                             }
                             FocusRow(
                                 modifier = if (index == activeIndex) Modifier.focusRequester(focusRequester) else Modifier,

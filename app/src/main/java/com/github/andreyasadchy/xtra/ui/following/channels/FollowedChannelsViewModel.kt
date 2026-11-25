@@ -11,17 +11,10 @@ import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.ChannelSort
-import com.github.andreyasadchy.xtra.repository.BookmarksRepository
 import com.github.andreyasadchy.xtra.repository.ChannelSortRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.LocalChannelFollowsRepository
-import com.github.andreyasadchy.xtra.repository.OfflineVideosRepository
 import com.github.andreyasadchy.xtra.repository.datasource.FollowedChannelsDataSource
-import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
-import com.github.andreyasadchy.xtra.util.tokenPrefs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -30,10 +23,7 @@ class FollowedChannelsViewModel(
     private val applicationContext: Context,
     private val channelSortRepository: ChannelSortRepository,
     private val localChannelFollowsRepository: LocalChannelFollowsRepository,
-    private val offlineVideosRepository: OfflineVideosRepository,
-    private val bookmarksRepository: BookmarksRepository,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
 ) : ViewModel() {
 
     val filter = MutableStateFlow<Filter?>(null)
@@ -50,7 +40,6 @@ class FollowedChannelsViewModel(
             PagingConfig(pageSize = 15, prefetchDistance = 5, initialLoadSize = 15)
         ) {
             FollowedChannelsDataSource(
-                userId = applicationContext.tokenPrefs().getString(C.USER_ID, null),
                 sort = when (sort) {
                     FollowedChannelsSortDialog.SORT_FOLLOWED_AT -> "created_at"
                     FollowedChannelsSortDialog.SORT_ALPHABETICALLY -> "login"
@@ -62,20 +51,9 @@ class FollowedChannelsViewModel(
                     FollowedChannelsSortDialog.ORDER_ASC -> "asc"
                     else -> "desc"
                 },
-                localChannelFollowsRepository = localChannelFollowsRepository,
-                offlineVideosRepository = offlineVideosRepository,
-                bookmarksRepository = bookmarksRepository,
-                gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext, true),
-                graphQLRepository = graphQLRepository,
-                helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext),
-                helixRepository = helixRepository,
-                enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-                networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                liveFirst = com.github.andreyasadchy.xtra.ui.view.TvUi.isTv(applicationContext),
-                favorites = com.github.andreyasadchy.xtra.ui.tv.TvFavorites.run {
-                    load(applicationContext)
-                    items.value.map { it.login }
-                },
+                localFollowsChannel = localChannelFollowsRepository,
+                kickRepository = kickRepository,
+                avatarScope = viewModelScope,
             )
         }.flow
     }.cachedIn(viewModelScope)
@@ -102,7 +80,12 @@ class FollowedChannelsViewModel(
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                FollowedChannelsViewModel(application.applicationContext, xtraModule.channelSortRepository, xtraModule.localChannelFollowsRepository, xtraModule.offlineVideosRepository, xtraModule.bookmarksRepository, xtraModule.graphQLRepository, xtraModule.helixRepository)
+                FollowedChannelsViewModel(
+                    application.applicationContext,
+                    xtraModule.channelSortRepository,
+                    xtraModule.localChannelFollowsRepository,
+                    xtraModule.kickRepository,
+                )
             }
         }
     }

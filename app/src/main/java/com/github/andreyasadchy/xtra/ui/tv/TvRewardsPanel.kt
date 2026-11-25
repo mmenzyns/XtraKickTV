@@ -41,20 +41,25 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
+import com.github.andreyasadchy.xtra.model.chat.ChannelPointReward
+import com.github.andreyasadchy.xtra.model.kick.KickDropCampaignFull
+import com.github.andreyasadchy.xtra.model.kick.KickDropRewardItem
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import androidx.compose.ui.graphics.Color as ComposeColor
 
 /**
- * TV side panel for Channel Points custom rewards redemption, bonus chest claim,
- * and active Twitch Drops progress / instant claiming.
+ * TV side panel for Kick Channel Points custom rewards redemption
+ * and active Kick Drops progress / instant claiming.
  */
 object TvRewardsPanel {
+
+    private data class TvDropEntry(
+        val campaign: KickDropCampaignFull,
+        val reward: KickDropRewardItem,
+    )
 
     fun show(
         context: Context,
@@ -64,16 +69,16 @@ object TvRewardsPanel {
         gameName: String? = null,
     ) {
         val app = context.applicationContext as XtraApp
-        val repo = app.xtraModule.graphQLRepository
-        val networkLibrary = context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
+        val kickRepo = app.xtraModule.kickRepository
+        val rewardsRepo = app.xtraModule.kickRewardsRepository
         val nf = NumberFormat.getInstance()
 
         TvDialogs.show(context) { dismiss ->
             val scope = rememberCoroutineScope()
             var refreshTick by remember { mutableIntStateOf(0) }
             var loading by remember { mutableStateOf(true) }
-            var store by remember { mutableStateOf<GraphQLRepository.ChannelPointsStoreData?>(null) }
-            var drops by remember { mutableStateOf<List<GraphQLRepository.DropProgressItem>>(emptyList()) }
+            var store by remember { mutableStateOf<KickRepository.ChannelPointRewardsResult?>(null) }
+            var drops by remember { mutableStateOf<List<TvDropEntry>>(emptyList()) }
             var claimedKeys by remember { mutableStateOf(emptySet<String>()) }
             var busy by remember { mutableStateOf(false) }
             val firstRequester = remember { FocusRequester() }
@@ -85,56 +90,52 @@ object TvRewardsPanel {
 
             LaunchedEffect(refreshTick) {
                 loading = true
-                val headers = TwitchApiHelper.getGQLHeaders(context, true)
                 val storeDeferred = async {
                     if (!channelLogin.isNullOrBlank()) {
-                        repo.loadChannelPointsStore(networkLibrary, headers, channelLogin)
+                        runCatching { kickRepo.getChannelPointRewards(channelLogin, channelId, forceRefresh = refreshTick > 0) }.getOrNull()
                     } else {
                         null
                     }
                 }
                 val dropsDeferred = async {
-                    repo.loadDropsProgressFromInventory(networkLibrary, headers)
+                    runCatching {
+                        rewardsRepo.getAllDropCampaigns().flatMap { campaign ->
+                            campaign.rewards.map { reward -> TvDropEntry(campaign, reward) }
+                        }
+                    }.getOrDefault(emptyList())
                 }
                 store = storeDeferred.await()
                 drops = dropsDeferred.await()
                 loading = false
             }
 
-            fun isDropClaimable(drop: GraphQLRepository.DropProgressItem): Boolean {
-                val reqMin = drop.requiredMinutes.coerceAtLeast(1)
-                return !drop.isClaimed &&
-                    drop.dropId !in claimedKeys &&
-                    !drop.dropInstanceId.isNullOrBlank() &&
-                    drop.dropInstanceId !in claimedKeys &&
-                    drop.currentMinutes >= reqMin
+            fun isDropClaimable(entry: TvDropEntry): Boolean {
+                val r = entry.reward
+                return !r.claimed && r.id !in claimedKeys && r.isClaimable
             }
 
             val currentStore = store
-            val visibleDrops = drops.filter { drop ->
-                !drop.isClaimed &&
-                    drop.dropId !in claimedKeys &&
-                    (drop.dropInstanceId == null || drop.dropInstanceId !in claimedKeys)
+            val visibleDrops = drops.filter { entry ->
+                !entry.reward.claimed && entry.reward.id !in claimedKeys
             }
             val hasStreamCategory = !gameId.isNullOrBlank() || !gameName.isNullOrBlank()
-            fun matchesStreamCategory(drop: GraphQLRepository.DropProgressItem): Boolean {
-                if (!gameId.isNullOrBlank() && !drop.gameId.isNullOrBlank()) {
-                    return drop.gameId == gameId
+            fun matchesStreamCategory(entry: TvDropEntry): Boolean {
+                val catId = entry.campaign.category?.id?.toString()
+                val catName = entry.campaign.category?.name
+                if (!gameId.isNullOrBlank() && !catId.isNullOrBlank()) {
+                    return catId == gameId
                 }
-                if (!gameName.isNullOrBlank() && !drop.gameName.isNullOrBlank()) {
-                    return drop.gameName.equals(gameName, ignoreCase = true)
+                if (!gameName.isNullOrBlank() && !catName.isNullOrBlank()) {
+                    return catName.equals(gameName, ignoreCase = true)
                 }
                 return false
             }
             val streamDrops = if (hasStreamCategory) visibleDrops.filter(::matchesStreamCategory) else visibleDrops
             val otherDrops = if (hasStreamCategory) visibleDrops.filterNot(::matchesStreamCategory) else emptyList()
 
-            val claimId = currentStore?.availableClaimId
-            val resolvedChannelId = currentStore?.channelId?.takeIf { it.isNotBlank() } ?: channelId
-            val hasBonusButton = !channelLogin.isNullOrBlank() && !claimId.isNullOrBlank() && !resolvedChannelId.isNullOrBlank()
-            val rewardsList = if (!channelLogin.isNullOrBlank()) currentStore?.rewards.orEmpty() else emptyList()
+            val rewardsList: List<ChannelPointReward> = if (!channelLogin.isNullOrBlank()) currentStore?.rewards.orEmpty() else emptyList()
             val claimableDropsCount = streamDrops.count(::isDropClaimable) + otherDrops.count(::isDropClaimable)
-            val totalInteractive = (if (hasBonusButton) 1 else 0) + rewardsList.size + claimableDropsCount
+            val totalInteractive = rewardsList.size + claimableDropsCount
 
             SidePanel(
                 title = context.getString(R.string.tv_points_and_drops),
@@ -239,8 +240,7 @@ object TvRewardsPanel {
                 }
 
                 if (!channelLogin.isNullOrBlank()) {
-                    val pointsTitle = currentStore?.pointsName?.takeIf { it.isNotBlank() }
-                        ?: context.getString(R.string.tv_points_default_name)
+                    val pointsTitle = context.getString(R.string.tv_points_default_name)
                     val balanceText = currentStore?.balance?.let { nf.format(it) } ?: "—"
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -263,29 +263,6 @@ object TvRewardsPanel {
                         )
                     }
 
-                    if (hasBonusButton && !claimId.isNullOrBlank() && !resolvedChannelId.isNullOrBlank()) {
-                        ButtonRow(
-                            label = "🎁 " + context.getString(R.string.tv_points_claim_bonus),
-                            modifier = nextInteractiveModifier(),
-                        ) {
-                            if (busy) return@ButtonRow
-                            busy = true
-                            scope.launch {
-                                val headers = TwitchApiHelper.getGQLHeaders(context, true)
-                                runCatching {
-                                    repo.loadClaimPoints(networkLibrary, headers, resolvedChannelId, claimId)
-                                }
-                                TvToast.makeText(
-                                    context,
-                                    context.getString(R.string.tv_points_bonus_claimed),
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                busy = false
-                                refreshTick++
-                            }
-                        }
-                    }
-
                     Spacer(Modifier.height(6.dp))
                     if (!loading && rewardsList.isEmpty()) {
                         Text(
@@ -297,14 +274,14 @@ object TvRewardsPanel {
                     } else {
                         val balance = currentStore?.balance ?: Int.MAX_VALUE
                         rewardsList.forEach { reward ->
-                            val affordable = balance >= reward.cost
-                            val nowMs = System.currentTimeMillis()
-                            val onCooldown = reward.cooldownExpiresAtMs != null && reward.cooldownExpiresAtMs > nowMs
-                            val canRedeem = !reward.isPaused && reward.isInStock && affordable && !onCooldown
-                            val costFormatted = nf.format(reward.cost)
+                            val rewardCost = reward.cost ?: 0
+                            val rewardEnabled = reward.isEnabled != false
+                            val rewardTitle = reward.title ?: context.getString(R.string.tv_points_default_name)
+                            val affordable = balance >= rewardCost
+                            val canRedeem = rewardEnabled && affordable && !reward.id.isNullOrBlank()
+                            val costFormatted = nf.format(rewardCost)
                             val statusNote = when {
-                                reward.isPaused -> context.getString(R.string.tv_points_paused)
-                                !reward.isInStock || onCooldown -> context.getString(R.string.tv_points_out_of_stock)
+                                !rewardEnabled -> context.getString(R.string.tv_points_paused)
                                 !affordable -> context.getString(R.string.tv_points_insufficient)
                                 else -> null
                             }
@@ -319,12 +296,11 @@ object TvRewardsPanel {
                                         }
                                         return@FocusRow
                                     }
-                                    val targetChannelId = resolvedChannelId
-                                    if (targetChannelId.isNullOrBlank()) return@FocusRow
-                                    if (reward.isUserInputRequired) {
+                                    val targetRewardId = reward.id ?: return@FocusRow
+                                    if (reward.isUserInputRequired == true) {
                                         TvDialogs.show(context) { dismissInput ->
                                             ChatComposer(
-                                                title = reward.title,
+                                                title = rewardTitle,
                                                 hint = reward.prompt?.takeIf { it.isNotBlank() }
                                                     ?: context.getString(R.string.tv_points_input_hint),
                                                 sendLabel = context.getString(R.string.tv_points_redeem_action, costFormatted),
@@ -334,23 +310,19 @@ object TvRewardsPanel {
                                                     dismissInput()
                                                     busy = true
                                                     scope.launch {
-                                                        val headers = TwitchApiHelper.getGQLHeaders(context, true)
-                                                        val res = repo.redeemCustomReward(
-                                                            networkLibrary = networkLibrary,
-                                                            headers = headers,
-                                                            channelId = targetChannelId,
-                                                            rewardId = reward.id,
-                                                            title = reward.title,
-                                                            cost = reward.cost,
-                                                            prompt = reward.prompt,
-                                                            textInput = trimmed,
-                                                        )
+                                                        val err = runCatching {
+                                                            kickRepo.redeemKickWebReward(
+                                                                channelSlug = channelLogin,
+                                                                rewardId = targetRewardId,
+                                                                userInput = trimmed,
+                                                            )
+                                                        }.exceptionOrNull()
                                                         TvToast.makeText(
                                                             context,
-                                                            if (res.success) {
-                                                                context.getString(R.string.tv_points_redeemed_ok, reward.title)
+                                                            if (err == null) {
+                                                                context.getString(R.string.tv_points_redeemed_ok, rewardTitle)
                                                             } else {
-                                                                context.getString(R.string.tv_points_redeem_failed, res.errorCode ?: "ERROR")
+                                                                context.getString(R.string.tv_points_redeem_failed, err.message ?: "ERROR")
                                                             },
                                                             Toast.LENGTH_SHORT,
                                                         ).show()
@@ -364,7 +336,7 @@ object TvRewardsPanel {
                                         TvDialogs.show(context) { dismissConfirm ->
                                             val confirmReq = remember { FocusRequester() }
                                             SidePanel(
-                                                title = context.getString(R.string.tv_points_redeem_confirm, reward.title, costFormatted),
+                                                title = context.getString(R.string.tv_points_redeem_confirm, rewardTitle, costFormatted),
                                                 subtitle = reward.prompt?.takeIf { it.isNotBlank() },
                                                 scrollable = true,
                                             ) {
@@ -375,23 +347,19 @@ object TvRewardsPanel {
                                                     dismissConfirm()
                                                     busy = true
                                                     scope.launch {
-                                                        val headers = TwitchApiHelper.getGQLHeaders(context, true)
-                                                        val res = repo.redeemCustomReward(
-                                                            networkLibrary = networkLibrary,
-                                                            headers = headers,
-                                                            channelId = targetChannelId,
-                                                            rewardId = reward.id,
-                                                            title = reward.title,
-                                                            cost = reward.cost,
-                                                            prompt = reward.prompt,
-                                                            textInput = null,
-                                                        )
+                                                        val err = runCatching {
+                                                            kickRepo.redeemKickWebReward(
+                                                                channelSlug = channelLogin,
+                                                                rewardId = targetRewardId,
+                                                                userInput = null,
+                                                            )
+                                                        }.exceptionOrNull()
                                                         TvToast.makeText(
                                                             context,
-                                                            if (res.success) {
-                                                                context.getString(R.string.tv_points_redeemed_ok, reward.title)
+                                                            if (err == null) {
+                                                                context.getString(R.string.tv_points_redeemed_ok, rewardTitle)
                                                             } else {
-                                                                context.getString(R.string.tv_points_redeem_failed, res.errorCode ?: "ERROR")
+                                                                context.getString(R.string.tv_points_redeem_failed, err.message ?: "ERROR")
                                                             },
                                                             Toast.LENGTH_SHORT,
                                                         ).show()
@@ -419,7 +387,7 @@ object TvRewardsPanel {
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Text(
-                                            text = reward.title,
+                                            text = rewardTitle,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = fg,
@@ -462,7 +430,7 @@ object TvRewardsPanel {
                     Spacer(Modifier.height(16.dp))
                 }
 
-                // Twitch Drops Section (current stream category)
+                // Kick Drops Section (current stream category)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -484,20 +452,18 @@ object TvRewardsPanel {
                     )
                 }
 
-                val claimDrop: (GraphQLRepository.DropProgressItem) -> Unit = { drop ->
-                    val instanceId = drop.dropInstanceId
-                    if (!busy && !instanceId.isNullOrBlank()) {
+                val claimDrop: (TvDropEntry) -> Unit = { entry ->
+                    if (!busy && isDropClaimable(entry)) {
                         busy = true
                         scope.launch {
-                            val headers = TwitchApiHelper.getGQLHeaders(context, true)
-                            val res = repo.claimDropRewards(networkLibrary, headers, instanceId)
-                            if (res == GraphQLRepository.DropClaimResult.CLAIMED ||
-                                res == GraphQLRepository.DropClaimResult.ALREADY_CLAIMED
-                            ) {
-                                claimedKeys = claimedKeys + setOf(drop.dropId, instanceId)
+                            val ok = runCatching {
+                                rewardsRepo.claimDropReward(entry.reward.id, entry.campaign.id)
+                            }.isSuccess
+                            if (ok) {
+                                claimedKeys = claimedKeys + entry.reward.id
                                 TvToast.makeText(
                                     context,
-                                    context.getString(R.string.tv_points_redeemed_ok, drop.dropName),
+                                    context.getString(R.string.tv_points_redeemed_ok, entry.reward.name),
                                     Toast.LENGTH_SHORT,
                                 ).show()
                             }
@@ -563,7 +529,7 @@ object TvRewardsPanel {
 
                 Spacer(Modifier.height(6.dp))
 
-                val hasTopFocusable = totalInteractive > 0 && (!hasBonusButton && rewardsList.isEmpty()).not()
+                val hasTopFocusable = totalInteractive > 0 && rewardsList.isNotEmpty()
                 LaunchedEffect(loading, totalInteractive) {
                     if (loading && !initialFocusDone) {
                         runCatching { closeRequester.requestFocus() }
@@ -589,16 +555,16 @@ object TvRewardsPanel {
     @Composable
     private fun DropItemRow(
         context: Context,
-        drop: GraphQLRepository.DropProgressItem,
+        drop: TvDropEntry,
         modifier: Modifier,
         onClaim: () -> Unit,
     ) {
-        val reqMin = drop.requiredMinutes.coerceAtLeast(1)
-        val curMin = drop.currentMinutes.coerceIn(0, reqMin)
-        val progress = (curMin.toFloat() / reqMin.toFloat()).coerceIn(0f, 1f)
+        val reqMin = ((drop.reward.requiredUnits + 59L) / 60L).toInt().coerceAtLeast(1)
+        val curMin = (drop.reward.currentUnits / 60L).toInt().coerceIn(0, reqMin)
+        val progress = drop.reward.progressFraction.toFloat().coerceIn(0f, 1f)
         val pct = (progress * 100f).toInt()
         val remaining = (reqMin - curMin).coerceAtLeast(0)
-        val claimable = !drop.isClaimed && !drop.dropInstanceId.isNullOrBlank() && curMin >= reqMin
+        val claimable = drop.reward.isClaimable
         val statusText = if (claimable) {
             context.getString(R.string.tv_drops_ready_claim)
         } else {
@@ -609,14 +575,15 @@ object TvRewardsPanel {
         fun DropContent(focused: Boolean) {
             val fg = if (focused) TvColors.onFocused else ComposeColor.White
             val sub = if (focused) TvColors.onFocused.copy(alpha = 0.8f) else TvColors.secondaryText
+            val catName = drop.campaign.category?.name
             Column(Modifier.fillMaxWidth()) {
                 Text(
                     text = buildString {
-                        if (!drop.gameName.isNullOrBlank()) {
-                            append(drop.gameName)
+                        if (!catName.isNullOrBlank()) {
+                            append(catName)
                             append(" · ")
                         }
-                        append(drop.dropName)
+                        append(drop.reward.name)
                     },
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,

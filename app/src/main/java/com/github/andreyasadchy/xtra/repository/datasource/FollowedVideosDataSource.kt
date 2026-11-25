@@ -2,128 +2,100 @@ package com.github.andreyasadchy.xtra.repository.datasource
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
-import com.github.andreyasadchy.xtra.graphql.type.BroadcastType
-import com.github.andreyasadchy.xtra.graphql.type.VideoSort
 import com.github.andreyasadchy.xtra.model.ui.Video
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.repository.LocalChannelFollowsRepository
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 class FollowedVideosDataSource(
-    private val gqlQueryType: BroadcastType?,
-    private val gqlQuerySort: VideoSort?,
-    private val gqlHeaders: Map<String, String>,
-    private val graphQLRepository: GraphQLRepository,
-    private val enableIntegrity: Boolean,
-    private val networkLibrary: String?,
+    private val localChannelFollowsRepository: LocalChannelFollowsRepository,
+    private val kickRepository: KickRepository,
+    private val videoType: String = "all",
+    private val videoSort: String = "time",
+    private val videoPeriod: String = "all",
 ) : PagingSource<Int, Video>() {
-    private var api: String? = null
-    private var offset: String? = null
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Video> {
-        return if (!offset.isNullOrBlank()) {
-            try {
-                loadFromApi(params)
-            } catch (e: Exception) {
-                LoadResult.Error(e)
+        return try {
+            val follows = localChannelFollowsRepository.loadFollows()
+            if (follows.isEmpty()) {
+                return LoadResult.Page(data = emptyList(), prevKey = null, nextKey = null)
             }
-        } else {
-            try {
-                api = C.GQL
-                loadFromApi(params)
-            } catch (e: Exception) {
-                try {
-                    api = C.GQL_PERSISTED_QUERY
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    LoadResult.Error(e)
+            val now = System.currentTimeMillis()
+            val periodStart = when (videoPeriod) {
+                "day" -> now - 24L * 60L * 60L * 1000L
+                "week" -> now - 7L * 24L * 60L * 60L * 1000L
+                "month" -> now - 30L * 24L * 60L * 60L * 1000L
+                else -> null
+            }
+            val semaphore = Semaphore(4)
+            val collected = coroutineScope {
+                follows.take(30).mapNotNull { follow ->
+                    val slug = follow.userLogin?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    async {
+                        semaphore.withPermit {
+                            runCatching {
+                                kickRepository.getChannelVideosPage(
+                                    channelSlug = slug,
+                                    channelId = follow.userId,
+                                    limit = 10,
+                                )?.videos.orEmpty()
+                            }.getOrDefault(emptyList())
+                        }
+                    }
+                }.awaitAll()
+            }.flatten()
+
+            val deduped = LinkedHashMap<String, Video>()
+            collected.forEach { video ->
+                val key = video.id ?: "${video.channelLogin}:${video.url}:${video.uploadDate}"
+                if (key !in deduped) {
+                    deduped[key] = video
                 }
             }
-        }
-    }
 
-    private suspend fun loadFromApi(params: LoadParams<Int>): LoadResult<Int, Video> {
-        return when (api) {
-            C.GQL -> if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) gqlQueryLoad(params) else throw Exception()
-            C.GQL_PERSISTED_QUERY -> if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() && gqlQueryType == BroadcastType.ARCHIVE && gqlQuerySort == VideoSort.TIME) gqlLoad(params) else throw Exception()
-            else -> throw Exception()
-        }
-    }
+            val filtered = deduped.values.asSequence()
+                .filter { video ->
+                    when (videoType) {
+                        "all" -> true
+                        "archive" -> video.type.equals("ARCHIVE", true) || video.type.isNullOrBlank()
+                        "highlight" -> video.type.equals("HIGHLIGHT", true)
+                        "upload" -> video.type.equals("UPLOAD", true)
+                        else -> true
+                    }
+                }
+                .filter { video ->
+                    val start = periodStart ?: return@filter true
+                    val ts = video.uploadDate?.let { KickApiHelper.parseIso8601DateUTC(it) } ?: return@filter false
+                    ts >= start
+                }
+                .let { seq ->
+                    when (videoSort) {
+                        "views" -> seq.sortedWith(
+                            compareByDescending<Video> { it.viewCount ?: -1 }
+                                .thenByDescending { it.uploadDate?.let(KickApiHelper::parseIso8601DateUTC) ?: Long.MIN_VALUE }
+                        )
+                        else -> seq.sortedByDescending { it.uploadDate?.let(KickApiHelper::parseIso8601DateUTC) ?: Long.MIN_VALUE }
+                    }
+                }
+                .toList()
 
-    private suspend fun gqlQueryLoad(params: LoadParams<Int>): LoadResult<Int, Video> {
-        val response = graphQLRepository.loadQueryUserFollowedVideos(networkLibrary, gqlHeaders, gqlQuerySort, gqlQueryType?.let { listOf(it) }, params.loadSize, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
+            LoadResult.Page(
+                data = filtered,
+                prevKey = null,
+                nextKey = null,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LoadResult.Error(e)
         }
-        val data = response.data!!.user!!.followedVideos!!
-        val items = data.edges!!
-        val list = items.mapNotNull { item ->
-            item?.node?.let {
-                Video(
-                    id = it.id,
-                    channelId = it.owner?.id,
-                    channelLogin = it.owner?.login,
-                    channelName = it.owner?.displayName,
-                    channelImageURL = it.owner?.profileImageURL,
-                    gameId = it.game?.id,
-                    gameSlug = it.game?.slug,
-                    gameName = it.game?.displayName,
-                    title = it.title,
-                    thumbnailURL = it.previewThumbnailURL,
-                    createdAt = it.createdAt?.toString(),
-                    viewCount = it.viewCount,
-                    durationSeconds = it.lengthSeconds,
-                    type = it.broadcastType?.toString(),
-                    animatedPreviewURL = it.animatedPreviewURL,
-                )
-            }
-        }
-        offset = items.lastOrNull()?.cursor?.toString()
-        val nextPage = data.pageInfo?.hasNextPage != false
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    private suspend fun gqlLoad(params: LoadParams<Int>): LoadResult<Int, Video> {
-        val response = graphQLRepository.loadFollowedVideos(networkLibrary, gqlHeaders, params.loadSize, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.currentUser.followedVideos
-        val items = data.edges
-        val list = items.map { item ->
-            item.node.let {
-                Video(
-                    id = it.id,
-                    channelId = it.owner?.id,
-                    channelLogin = it.owner?.login,
-                    channelName = it.owner?.displayName,
-                    channelImageURL = it.owner?.profileImageURL,
-                    gameId = it.game?.id,
-                    gameSlug = it.game?.slug,
-                    gameName = it.game?.displayName,
-                    title = it.title,
-                    thumbnailURL = it.previewThumbnailURL,
-                    createdAt = it.publishedAt,
-                    viewCount = it.viewCount,
-                    durationSeconds = it.lengthSeconds,
-                    animatedPreviewURL = it.animatedPreviewURL,
-                )
-            }
-        }
-        offset = items.lastOrNull()?.cursor
-        val nextPage = data.pageInfo?.hasNextPage != false
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
-        )
     }
 
     override fun getRefreshKey(state: PagingState<Int, Video>): Int? {

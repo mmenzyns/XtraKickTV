@@ -102,7 +102,6 @@ import com.github.andreyasadchy.xtra.ui.tv.TvDialogs
 import com.github.andreyasadchy.xtra.ui.view.TvHeader
 import com.github.andreyasadchy.xtra.ui.view.TvUi
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -278,7 +277,7 @@ class ChannelAboutFragment : BaseNetworkFragment(), IntegrityDialog.Listener {
             channelId = args.channelId,
             channelLogin = args.channelLogin,
             networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
+            gqlHeaders = emptyMap(),
             enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
         )
     }
@@ -348,7 +347,7 @@ class ChannelAboutFragment : BaseNetworkFragment(), IntegrityDialog.Listener {
             channelId = args.channelId,
             channelLogin = args.channelLogin,
             networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
+            gqlHeaders = emptyMap(),
             enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
         )
     }
@@ -361,7 +360,7 @@ class ChannelAboutFragment : BaseNetworkFragment(), IntegrityDialog.Listener {
                     channelId = args.channelId,
                     channelLogin = args.channelLogin,
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
+                    gqlHeaders = emptyMap(),
                     enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                 )
             }

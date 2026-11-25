@@ -14,7 +14,6 @@ import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.XtraModule
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 
 class LiveNotificationWorker(
@@ -28,11 +27,7 @@ class LiveNotificationWorker(
 
     override suspend fun doWork(): Result {
         xtraModule = (context as XtraApp).xtraModule
-        val streams = xtraModule.notificationsRepository.getNewStreams(
-            networkLibrary = context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(context, true),
-            helixHeaders = TwitchApiHelper.getHelixHeaders(context),
-        )
+        val streams = xtraModule.notificationsRepository.getNewStreams()
         if (streams.isNotEmpty()) {
             val channelId = context.getString(R.string.notification_live_channel_id)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

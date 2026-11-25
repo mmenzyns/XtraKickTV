@@ -1,0 +1,223 @@
+package com.github.andreyasadchy.xtra.ui.following
+
+import android.content.Context
+import android.util.Log
+import android.widget.Toast
+import com.github.andreyasadchy.xtra.R
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.repository.KickWebResponseException
+import com.github.andreyasadchy.xtra.repository.LocalChannelFollowsRepository
+import com.github.andreyasadchy.xtra.model.ui.LocalChannelFollow
+import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.util.tokenPrefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+internal data class KickImportedFollow(
+    val login: String,
+    val name: String?,
+    val profilePicture: String?,
+)
+
+internal object KickFollowImportPayloadParser {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun parse(payload: String): List<KickImportedFollow> {
+        val channels = runCatching {
+            json.parseToJsonElement(payload).jsonObject["channels"]?.jsonArray.orEmpty()
+        }.getOrDefault(emptyList())
+        val seen = LinkedHashSet<String>()
+        val parsed = ArrayList<KickImportedFollow>(channels.size)
+        channels.forEach { element ->
+            val channel = runCatching { element.jsonObject }.getOrNull() ?: return@forEach
+            val login = channel["channel_slug"]?.jsonPrimitive?.contentOrNull
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+                ?: return@forEach
+            val normalizedLogin = login.lowercase()
+            if (!seen.add(normalizedLogin)) return@forEach
+            val normalizedName = sanitizeImportedName(
+                rawName = channel["user_username"]?.jsonPrimitive?.contentOrNull,
+                login = login,
+            )
+            parsed += KickImportedFollow(
+                login = login,
+                name = normalizedName,
+                profilePicture = channel["profile_picture"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() },
+            )
+        }
+        return parsed
+    }
+
+    private fun sanitizeImportedName(rawName: String?, login: String): String {
+        val fallback = login.trim().ifBlank { login }
+        val trimmed = rawName?.trim().orEmpty()
+        if (trimmed.isBlank()) {
+            return fallback
+        }
+        val noPrefix = trimmed
+            .replace(Regex("^(?i)live[_\\s-]*"), "")
+            .replace(Regex("^(?i)live"), "")
+            .trim(' ', '-', '_', '(', ')')
+        if (noPrefix.isBlank()) {
+            return fallback
+        }
+        if (noPrefix.equals(login, ignoreCase = true)) {
+            return fallback
+        }
+        val lower = noPrefix.lowercase()
+        val loginLower = fallback.lowercase()
+        if (lower.startsWith(loginLower) || loginLower.startsWith(lower)) {
+            return fallback
+        }
+        return noPrefix
+    }
+}
+
+sealed class KickFollowImportState {
+    object Idle : KickFollowImportState()
+    data class Importing(val count: Int) : KickFollowImportState()
+    data class Success(val count: Int) : KickFollowImportState()
+    data class Error(val message: String?) : KickFollowImportState()
+    /**
+     * Auto import failed with an auth error and there is no website session to retry
+     * with (typical after external-browser login). The UI should point at manual import.
+     */
+    object NeedsManualImport : KickFollowImportState()
+}
+
+class KickFollowImporter constructor(
+    private val context: Context,
+    private val localFollowsChannel: LocalChannelFollowsRepository,
+    private val kickRepository: KickRepository,
+    private val kickFollowSync: KickFollowSync,
+) {
+
+    // Outlives the login screen so a post-login import keeps running after LoginActivity finishes.
+    private val postLoginImportScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _importState = kotlinx.coroutines.flow.MutableStateFlow<KickFollowImportState>(KickFollowImportState.Idle)
+    val importState: kotlinx.coroutines.flow.StateFlow<KickFollowImportState> = _importState
+
+    fun resetState() {
+        _importState.value = KickFollowImportState.Idle
+    }
+
+    companion object {
+        private const val LOG_TAG = "KickFollowImport"
+    }
+
+    suspend fun importPayload(payload: String): Int {
+        return runImport {
+            importFollows(KickFollowImportPayloadParser.parse(payload))
+        }
+    }
+
+    /** Fetches followed channels with OAuth fallback, then stores them locally. */
+    suspend fun importAuthenticatedKickFollows(networkLibrary: String?): Int {
+        return runImport {
+            val channels = kickRepository.getFollowedChannelsWithStoredAuth(networkLibrary)
+            importFollows(channels.map { channel ->
+                KickImportedFollow(channel.login, channel.name, channel.profilePicture)
+            })
+        }
+    }
+
+    private suspend fun runImport(block: suspend () -> Int): Int {
+        kickFollowSync.beginImport()
+        _importState.value = KickFollowImportState.Importing(0)
+        return try {
+            val count = block()
+            _importState.value = KickFollowImportState.Success(count)
+            count
+        } catch (error: CancellationException) {
+            _importState.value = KickFollowImportState.Idle
+            throw error
+        } catch (error: Exception) {
+            _importState.value = KickFollowImportState.Error(error.message)
+            throw error
+        } finally {
+            kickFollowSync.endImport()
+        }
+    }
+
+    /**
+     * Runs follow import on a scope that outlives the login screen.
+     * If followed channels are found, a toast reports the count.
+     * Failures are non-fatal and silently logged; the manual import dialog in Following tab remains
+     * available as a fallback.
+     */
+    fun schedulePostLoginImport(networkLibrary: String?) {
+        postLoginImportScope.launch {
+            try {
+                val count = importAuthenticatedKickFollows(networkLibrary)
+                Log.i(LOG_TAG, "Post-login Kick follow import succeeded count=$count")
+                if (count > 0) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.import_kick_followed_success, count),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } catch (error: CancellationException) {
+                _importState.value = KickFollowImportState.Idle
+                throw error
+            } catch (error: Exception) {
+                if (isManualImportNeeded(error)) {
+                    _importState.value = KickFollowImportState.NeedsManualImport
+                }
+                Log.i(LOG_TAG, "Post-login Kick follow import skipped or unavailable: ${error.message}")
+            }
+        }
+    }
+
+    private fun isManualImportNeeded(error: Exception): Boolean {
+        if (!com.github.andreyasadchy.xtra.util.AuthStateHelper.isKickLoggedIn(context)) return false
+        if (com.github.andreyasadchy.xtra.util.AuthStateHelper.isKickGoogleSession(context)) return false
+        if (kickRepository.hasKickWebsiteSessionCookieOnly()) return false
+        val webResponse = error as? KickWebResponseException
+        if (webResponse != null) {
+            return webResponse.statusCode == 401 || webResponse.statusCode == 403
+        }
+        val message = error.message.orEmpty()
+        return message.contains("401", ignoreCase = true) ||
+            message.contains("unauthenticated", ignoreCase = true)
+    }
+
+    internal suspend fun importFollows(follows: List<KickImportedFollow>): Int {
+        val ownLogin = context.tokenPrefs().getString(C.KICK_USER_LOGIN, null)
+            ?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        val dedupedFollows = follows
+            .asSequence()
+            .mapNotNull { follow ->
+                val login = follow.login.trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                follow.copy(login = login)
+            }
+            // Kick's api.kick.com users arm ignores `login` filters and echoes the token
+            // owner back; importers upstream of this call could therefore wrap the
+            // logged-in account itself as a followed channel. Never store it.
+            .filter { ownLogin == null || it.login.lowercase() != ownLogin }
+            .distinctBy { it.login.lowercase() }
+            .toList()
+        localFollowsChannel.upsertLocalFollows(dedupedFollows.map { follow ->
+            LocalChannelFollow(
+                userId = null,
+                userLogin = follow.login,
+                userName = follow.name,
+                channelLogo = follow.profilePicture,
+                sourceMask = C.FOLLOW_SOURCE_MASK_KICK,
+            )
+        })
+        Log.i(LOG_TAG, "Kick follow import stored follows count=${dedupedFollows.size}")
+        return dedupedFollows.size
+    }
+}

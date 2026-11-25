@@ -1,90 +1,425 @@
 package com.github.andreyasadchy.xtra.util.chat
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.Typeface
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.LayerDrawable
+import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 import android.text.TextPaint
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.ImageSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.URLSpan
 import android.util.Patterns
 import android.view.View
+import androidx.core.text.getSpans
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.ColorUtils
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import coil3.asDrawable
 import coil3.imageLoader
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
-import coil3.request.transformations
-import coil3.transform.CircleCropTransformation
-import com.bumptech.glide.Glide
-import com.bumptech.glide.load.engine.DiskCacheStrategy
-import com.bumptech.glide.load.model.GlideUrl
-import com.bumptech.glide.request.target.CustomTarget
-import com.bumptech.glide.request.transition.Transition
+import coil3.request.crossfade
 import com.github.andreyasadchy.xtra.BuildConfig
 import com.github.andreyasadchy.xtra.R
+import com.github.andreyasadchy.xtra.util.DiagnosticLogger
 import com.github.andreyasadchy.xtra.model.chat.ChatMessage
-import com.github.andreyasadchy.xtra.model.chat.CheerEmote
 import com.github.andreyasadchy.xtra.model.chat.Emote
 import com.github.andreyasadchy.xtra.model.chat.Image
 import com.github.andreyasadchy.xtra.model.chat.NamePaint
-import com.github.andreyasadchy.xtra.model.chat.STVBadge
-import com.github.andreyasadchy.xtra.model.chat.STVUser
-import com.github.andreyasadchy.xtra.model.chat.TwitchBadge
-import com.github.andreyasadchy.xtra.model.chat.TwitchEmote
+import com.github.andreyasadchy.xtra.model.chat.StvBadge
+import com.github.andreyasadchy.xtra.model.chat.StvUser
+import com.github.andreyasadchy.xtra.model.chat.ChatBadge
+import com.github.andreyasadchy.xtra.model.chat.ChatEmote
+import com.github.andreyasadchy.xtra.model.chat.ChatEmoteSpan
+import com.github.andreyasadchy.xtra.repository.KickInlineBadgeData
 import com.github.andreyasadchy.xtra.ui.view.CenteredImageSpan
 import com.github.andreyasadchy.xtra.ui.view.NamePaintImageSpan
 import com.github.andreyasadchy.xtra.ui.view.NamePaintSpan
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.prefs
-import java.text.NumberFormat
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import java.lang.ref.WeakReference
+import java.util.Collections
+import java.util.LinkedHashMap
 import java.util.Random
+import java.util.WeakHashMap
 import kotlin.math.floor
 import kotlin.math.pow
 
 object ChatAdapterUtils {
 
-    private val twitchColors = intArrayOf(-65536, -16776961, -16744448, -5103070, -32944, -6632142, -47872, -13726889, -2448096, -2987746, -10510688, -14774017, -38476, -7722014, -16711809)
+    /** Neutral grey already used throughout this file for system/notice text. */
+    private const val FALLBACK_USERNAME_COLOR = 0xFF999999.toInt()
+    private const val DEFAULT_ANIMATED_EMOTE_FPS = 15
+    private val BASE_CHAT_IMAGE_HEADERS = mapOf("User-Agent" to "Xtra/" + BuildConfig.VERSION_NAME)
+    private val KICK_CHAT_IMAGE_HEADERS = mapOf(
+        "User-Agent" to "Xtra/" + BuildConfig.VERSION_NAME,
+        "Referer" to "https://kick.com/"
+    )
+    private val BASE_COIL_HEADERS = NetworkHeaders.Builder().apply {
+        BASE_CHAT_IMAGE_HEADERS.forEach { (k, v) -> add(k, v) }
+    }.build()
+    private val KICK_COIL_HEADERS = NetworkHeaders.Builder().apply {
+        KICK_CHAT_IMAGE_HEADERS.forEach { (k, v) -> add(k, v) }
+    }.build()
+    private val REPLYING_TO_PREFIX_REGEX = Regex("^Replying to\\s+")
+
+    private val animatedFrameSchedulers = Collections.synchronizedMap(
+        WeakHashMap<View, AnimatedFrameScheduler>()
+    )
+
+    private class AnimatedFrameScheduler(rootView: View, framesPerSecond: Int) {
+        private val rootViewRef = WeakReference(rootView)
+        private val dirtyViews = Collections.synchronizedMap(WeakHashMap<View, Unit>())
+        private var frameIntervalMs = frameIntervalMs(framesPerSecond)
+        private var lastInvalidateMs = 0L
+        private var invalidateScheduled = false
+        private val invalidateRunnable = Runnable {
+            invalidateScheduled = false
+            lastInvalidateMs = SystemClock.uptimeMillis()
+            val views = synchronized(dirtyViews) {
+                // Weak keys can disappear after a size check, so avoid toList's singleton shortcut.
+                val snapshot = ArrayList<View>()
+                val iterator = dirtyViews.keys.iterator()
+                while (iterator.hasNext()) {
+                    snapshot.add(iterator.next())
+                }
+                dirtyViews.clear()
+                snapshot
+            }
+            views.forEach(View::invalidate)
+        }
+
+        fun updateFrameRate(framesPerSecond: Int) {
+            frameIntervalMs = frameIntervalMs(framesPerSecond)
+        }
+
+        fun requestInvalidate(view: View) {
+            if (!view.isShown) return
+            dirtyViews[view] = Unit
+            val rootView = rootViewRef.get() ?: return
+            val now = SystemClock.uptimeMillis()
+            val delayMs = frameIntervalMs - (now - lastInvalidateMs)
+            if (delayMs <= 0L) {
+                if (invalidateScheduled) {
+                    rootView.removeCallbacks(invalidateRunnable)
+                    invalidateScheduled = false
+                }
+                invalidateRunnable.run()
+            } else if (!invalidateScheduled) {
+                invalidateScheduled = true
+                rootView.postDelayed(invalidateRunnable, delayMs)
+            }
+        }
+
+        companion object {
+            private fun frameIntervalMs(framesPerSecond: Int): Long =
+                (1_000L / framesPerSecond.coerceIn(5, 60)).coerceAtLeast(1L)
+        }
+    }
+
+    private fun animatedFrameScheduler(itemView: View, framesPerSecond: Int): AnimatedFrameScheduler {
+        val rootView = itemView.rootView
+        return synchronized(animatedFrameSchedulers) {
+            animatedFrameSchedulers[rootView]?.apply {
+                updateFrameRate(framesPerSecond)
+            } ?: AnimatedFrameScheduler(rootView, framesPerSecond).also {
+                animatedFrameSchedulers[rootView] = it
+            }
+        }
+    }
+
+    internal fun requestInvalidate(view: View, framesPerSecond: Int = DEFAULT_ANIMATED_EMOTE_FPS) {
+        animatedFrameScheduler(view, framesPerSecond).requestInvalidate(view)
+    }
+
+    fun updateAnimatedEmoteFps(fps: Int) {
+        MasterEmoteManager.updateFps(fps)
+    }
+
+    fun clearMasterEmotes() {
+        MasterEmoteManager.clear()
+    }
+
+    fun clearViewCaches() {
+        MasterEmoteManager.clear()
+        synchronized(preparedMessages) {
+            preparedMessages.clear()
+        }
+        chatImageCoordinator.clear()
+    }
+
+    private class ThrottledAnimatedDrawable(
+        private val delegate: Drawable,
+        private val itemView: View,
+        framesPerSecond: Int,
+    ) : Drawable(), Animatable, Drawable.Callback {
+        private val scheduler = animatedFrameScheduler(itemView, framesPerSecond)
+        private val animation = delegate as Animatable
+
+        init {
+            delegate.callback = this
+        }
+
+        override fun draw(canvas: Canvas) = delegate.draw(canvas)
+
+        override fun onBoundsChange(bounds: android.graphics.Rect) {
+            delegate.bounds = bounds
+        }
+
+        override fun setAlpha(alpha: Int) {
+            delegate.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            delegate.colorFilter = colorFilter
+        }
+
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+        override fun getOpacity(): Int = delegate.opacity
+
+        override fun getIntrinsicWidth(): Int = delegate.intrinsicWidth
+
+        override fun getIntrinsicHeight(): Int = delegate.intrinsicHeight
+
+        override fun start() = animation.start()
+
+        override fun stop() = animation.stop()
+
+        override fun isRunning(): Boolean = animation.isRunning
+
+        override fun invalidateDrawable(who: Drawable) {
+            scheduler.requestInvalidate(itemView)
+        }
+
+        override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
+            itemView.postDelayed(what, (`when` - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+        }
+
+        override fun unscheduleDrawable(who: Drawable, what: Runnable) {
+            itemView.removeCallbacks(what)
+        }
+    }
+
+    private fun throttleAnimatedDrawable(drawable: Drawable, itemView: View, framesPerSecond: Int): Drawable {
+        return if (drawable is Animatable) {
+            ThrottledAnimatedDrawable(drawable, itemView, framesPerSecond).apply {
+                bounds = drawable.bounds
+            }
+        } else {
+            drawable
+        }
+    }
+
+    internal fun splitConcatenatedThirdPartyEmotes(token: String, emotes: List<Emote>): List<Emote>? {
+        return ConcatenatedEmoteMatcher(emotes).split(token)
+    }
+
+    private val chatNameColors = intArrayOf(-65536, -16776961, -16744448, -5103070, -32944, -6632142, -47872, -13726889, -2448096, -2987746, -10510688, -14774017, -38476, -7722014, -16711809)
     private const val RED_HUE_DEGREES = 0f
     private const val GREEN_HUE_DEGREES = 120f
     private const val BLUE_HUE_DEGREES = 240f
     private const val PI_DEGREES = 180f
     private const val TWO_PI_DEGREES = 360f
+    private const val CHAT_IMAGE_CACHE_SIZE = 300
+    private val preparedMessages = Collections.synchronizedMap(WeakHashMap<ChatMessage, MutableMap<Long, MessageResult>>())
+    private val chatImageCoordinator = RequestCoordinator<ChatImageKey, Drawable>(CHAT_IMAGE_CACHE_SIZE)
 
-    fun prepareChatMessage(chatMessage: ChatMessage, context: Context, itemView: View, enableTimestamps: Boolean, timestampFormat: String?, firstMsgVisibility: Int, firstChatMsg: String, redeemedChatMsg: String, redeemedNoMsg: String, rewardChatMsg: String, replyMessage: String, imageClick: ((String?, String?, String?, Boolean?, Int?, Boolean?, String?) -> Unit)?, useRandomColors: Boolean, random: Random, useReadableColors: Boolean, isLightTheme: Boolean, nameDisplay: String?, useBoldNames: Boolean, showNamePaints: Boolean, namePaints: List<NamePaint>, showSTVBadges: Boolean, stvBadges: List<STVBadge>, showGifMessages: Boolean, showPersonalEmotes: Boolean, personalEmoteSets: Map<String, List<Emote>>, stvUsers: List<STVUser>, enableOverlayEmotes: Boolean, showSystemMessageEmotes: Boolean, loggedInUser: String?, chatUrl: String?, getEmoteBytes: ((String, Pair<Long, Int>) -> ByteArray?)?, userColors: HashMap<String, Int>, savedColors: HashMap<String, Int>, translateAllMessages: Boolean, translateMessage: (ChatMessage, String?) -> Unit, showLanguageDownloadDialog: (ChatMessage, String) -> Unit, hideErrors: Boolean, localTwitchEmotes: List<TwitchEmote>, thirdPartyEmotes: List<Emote>, globalBadges: List<TwitchBadge>, channelBadges: List<TwitchBadge>, cheerEmotes: List<CheerEmote>, savedLocalTwitchEmotes: MutableMap<String, ByteArray>, savedLocalBadges: MutableMap<String, ByteArray>, savedLocalCheerEmotes: MutableMap<String, ByteArray>, savedLocalEmotes: MutableMap<String, ByteArray>): MessageResult {
+    internal data class ChatImageKey(
+        val source: String,
+        val targetHeight: Int,
+        val isEmote: Boolean,
+        val isAnimated: Boolean = false,
+    )
+
+    internal class RequestCoordinator<K, V>(private val maxEntries: Int) {
+        private val cache = object : LinkedHashMap<K, V>(maxEntries, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean {
+                return size > maxEntries
+            }
+        }
+        private val inFlight = mutableMapOf<K, MutableList<(V?) -> Unit>>()
+
+        fun load(
+            key: K,
+            onCacheHit: ((K) -> Unit)? = null,
+            onInFlightJoin: ((K) -> Unit)? = null,
+            onEnqueue: ((K) -> Unit)? = null,
+            startLoad: (((V?) -> Unit) -> Unit),
+            callback: (V?) -> Unit,
+        ) {
+            val pending = mutableListOf(callback)
+            synchronized(this) {
+                cache[key]?.let {
+                    onCacheHit?.invoke(key)
+                    callback(it)
+                    return
+                }
+                inFlight[key]?.let {
+                    it.add(callback)
+                    onInFlightJoin?.invoke(key)
+                    return
+                }
+                inFlight[key] = pending
+                onEnqueue?.invoke(key)
+            }
+            val complete: (V?) -> Unit = { value ->
+                val callbacks = synchronized(this) {
+                    if (inFlight[key] !== pending) {
+                        emptyList()
+                    } else {
+                        if (value != null && value !is Animatable) {
+                            cache[key] = value
+                        }
+                        inFlight.remove(key).orEmpty()
+                    }
+                }
+                callbacks.forEach { it(value) }
+            }
+            try {
+                startLoad(complete)
+            } catch (error: Exception) {
+                complete(null)
+                throw error
+            }
+        }
+
+        fun clear() {
+            synchronized(this) {
+                cache.clear()
+                inFlight.clear()
+            }
+        }
+    }
+
+    internal fun chatImageKeyForTest(image: Image, emoteQuality: String, targetHeight: Int): ChatImageKey? {
+        return resolveImageSource(image, emoteQuality)?.let { source ->
+            createChatImageKey(image, source, targetHeight)
+        }
+    }
+
+    private fun resolveDisplayName(userName: String?, userLogin: String?, nameDisplay: String?): String {
+        return if (userName != null && userLogin != null && !userLogin.equals(userName, true)) {
+            when (nameDisplay) {
+                "0" -> "$userName($userLogin)"
+                "1" -> userName
+                else -> userLogin
+            }
+        } else {
+            userName ?: userLogin ?: "Anonymous"
+        }
+    }
+
+    private fun resolveReplyDisplayName(chatMessage: ChatMessage, nameDisplay: String?): String? {
+        val replyLogin = chatMessage.replyParent?.userLogin ?: chatMessage.reply?.userLogin
+        val replyName = chatMessage.replyParent?.userName ?: chatMessage.reply?.userName
+        if (replyName == null && replyLogin == null) return null
+        return resolveDisplayName(replyName, replyLogin, nameDisplay)
+    }
+
+    private fun appendDeletedLabel(
+        builder: SpannableStringBuilder,
+        start: Int,
+        savedColors: HashMap<String, Int>,
+        useReadableColors: Boolean,
+        isLightTheme: Boolean,
+    ): Int {
+        val deletedLabel = "(Deleted)"
+        builder.append(deletedLabel)
+        builder.setSpan(
+            ForegroundColorSpan(getSavedColor("#B95C5C", savedColors, useReadableColors, isLightTheme)),
+            start,
+            start + deletedLabel.length,
+            SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        builder.setSpan(StyleSpan(Typeface.ITALIC), start, start + deletedLabel.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+        return deletedLabel.length
+    }
+
+    private fun isReplyDirectedAtLoggedInUser(chatMessage: ChatMessage, loggedInUser: String?): Boolean {
+        if (loggedInUser.isNullOrBlank()) {
+            return false
+        }
+        if (chatMessage.userLogin.equals(loggedInUser, true)) {
+            return false
+        }
+        val replyTargets = listOfNotNull(
+            chatMessage.replyParent?.userLogin,
+            chatMessage.replyParent?.userName,
+            chatMessage.reply?.userLogin,
+            chatMessage.reply?.userName,
+        )
+        return replyTargets.any { it.equals(loggedInUser, true) }
+    }
+
+    fun hasUserIdentity(chatMessage: ChatMessage?): Boolean {
+        return chatMessage != null &&
+            (!chatMessage.userId.isNullOrBlank() ||
+                !chatMessage.userLogin.isNullOrBlank() ||
+                !chatMessage.userName.isNullOrBlank())
+    }
+
+    fun isMessageHighlightedForLoggedInUser(
+        chatMessage: ChatMessage,
+        loggedInUser: String?,
+        renderedText: CharSequence? = null,
+    ): Boolean {
+        if (loggedInUser.isNullOrBlank()) {
+            return false
+        }
+        if (chatMessage.isReply) {
+            return false
+        }
+        if (isReplyDirectedAtLoggedInUser(chatMessage, loggedInUser)) {
+            return true
+        }
+        if (chatMessage.userLogin.equals(loggedInUser, true)) {
+            return false
+        }
+        val textToInspect = renderedText?.toString() ?: chatMessage.message ?: return false
+        return textToInspect
+            .split(" ")
+            .any { token ->
+                token.contains(loggedInUser, true) && !Patterns.WEB_URL.matcher(token).matches()
+            }
+    }
+
+    fun prepareChatMessage(chatMessage: ChatMessage, cacheSignature: Long, enableTimestamps: Boolean, timestampFormat: String?, firstMsgVisibility: Int, firstChatMsg: String, redeemedChatMsg: String, redeemedNoMsg: String, rewardChatMsg: String, replyMessage: String, imageClick: ((String?, String?, String?, Boolean?, Int?, Boolean?, String?) -> Unit)?, useRandomColors: Boolean, random: Random, useReadableColors: Boolean, isLightTheme: Boolean, nameDisplay: String?, useBoldNames: Boolean, showNamePaints: Boolean, namePaints: List<NamePaint>, showStvBadges: Boolean, showKickBadges: Boolean, stvBadges: List<StvBadge>, showPersonalEmotes: Boolean, personalEmoteSets: Map<String, List<Emote>>, stvUsers: List<StvUser>, enableOverlayEmotes: Boolean, showSystemMessageEmotes: Boolean, loggedInUser: String?, chatUrl: String?, getEmoteBytes: ((String, Pair<Long, Int>) -> ByteArray?)?, userColors: HashMap<String, Int>, savedColors: HashMap<String, Int>, localChatEmotes: List<ChatEmote>, thirdPartyEmotes: List<Emote>, globalBadges: List<ChatBadge>, channelBadges: List<ChatBadge>, savedLocalChatEmotes: MutableMap<String, ByteArray>, savedLocalBadges: MutableMap<String, ByteArray>, savedLocalEmotes: MutableMap<String, ByteArray>, context: Context? = null): MessageResult {
+        synchronized(preparedMessages) {
+            preparedMessages[chatMessage]?.get(cacheSignature)?.let { return it.copyForBind() }
+        }
         val builder = SpannableStringBuilder()
         val images = ArrayList<Image>()
         var imagePaint: NamePaint? = null
         var userName: String? = null
         var userNameStartIndex: Int? = null
         var wasMentioned = false
-        var translated = false
         var builderIndex = 0
-        val textSizePx = (itemView as? android.widget.TextView)?.textSize ?: 40f
-        val noticeColor = getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)
-        val highlightReplies = context.prefs().getBoolean(C.CHAT_HIGHLIGHT_MENTIONS, true)
+        var backgroundRes = 0
         when {
-            chatMessage.type == ChatMessage.REPLY_MESSAGE -> {
-                val userName = if (chatMessage.reply?.userName != null && chatMessage.reply.userLogin != null && !chatMessage.reply.userLogin.equals(chatMessage.reply.userName, true)) {
-                    when (nameDisplay) {
-                        "0" -> "${chatMessage.reply.userName}(${chatMessage.reply.userLogin})"
-                        "1" -> chatMessage.reply.userName
-                        else -> chatMessage.reply.userLogin
-                    }
+            chatMessage.isReply -> {
+                val replyUser = resolveReplyDisplayName(chatMessage, nameDisplay)
+                val string = if (!replyUser.isNullOrBlank()) {
+                    val rawPrefix = replyMessage.format(replyUser, "")
+                    rawPrefix.replaceFirst(REPLYING_TO_PREFIX_REGEX, "↳ ")
                 } else {
-                    chatMessage.reply?.userName ?: chatMessage.reply?.userLogin
+                    "↳ "
                 }
-                val string = replyMessage.format(userName, "")
                 builder.append(string)
                 builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), 0, string.length, SPAN_EXCLUSIVE_EXCLUSIVE)
                 builderIndex += string.length
@@ -92,105 +427,273 @@ object ChatAdapterUtils {
                 if (message != null) {
                     builder.append(message)
                     builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), builderIndex, builderIndex + message.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    prepareEmotes(chatMessage, message, builder, builderIndex, images, null, useReadableColors, isLightTheme, enableOverlayEmotes, useBoldNames, loggedInUser, chatUrl, getEmoteBytes, savedColors, localTwitchEmotes, showPersonalEmotes, personalEmoteSets, null, thirdPartyEmotes, cheerEmotes, savedLocalTwitchEmotes, savedLocalCheerEmotes, savedLocalEmotes)
+                    val replySourceMessage = chatMessage.replyParent?.takeIf { it.message == message } ?: chatMessage
+                    prepareEmotes(replySourceMessage, message, builder, builderIndex, images, null, enableOverlayEmotes, useBoldNames, loggedInUser, chatUrl, getEmoteBytes, localChatEmotes, showPersonalEmotes, personalEmoteSets, null, thirdPartyEmotes, savedLocalChatEmotes, savedLocalEmotes)
                     builderIndex = builder.length
                 }
-                // the line of the message answered, above an answer to the user: highlighted with it
-                if (highlightReplies && chatMessage.replyParent?.let { repliesTo(it, loggedInUser) } == true) {
-                    itemView.background = TvChatNotices.highlight(context)
-                } else {
-                    itemView.setBackgroundResource(0)
+                if (isReplyDirectedAtLoggedInUser(chatMessage, loggedInUser)) {
+                    backgroundRes = R.color.chatMessageMention
                 }
             }
-            chatMessage.message.isNullOrBlank() && (chatMessage.systemMsg != null || chatMessage.reward?.title != null) -> {
+            chatMessage.kicksDonation != null -> {
+                val donation = chatMessage.kicksDonation
                 if (chatMessage.timestamp != null && enableTimestamps) {
-                    val timestamp = TwitchApiHelper.getTimestamp(chatMessage.timestamp, timestampFormat)
+                    val timestamp = KickApiHelper.getTimestamp(chatMessage.timestamp, timestampFormat)
                     if (timestamp != null) {
                         builder.append("$timestamp ")
                         builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), 0, timestamp.length, SPAN_EXCLUSIVE_EXCLUSIVE)
                         builderIndex += timestamp.length + 1
                     }
                 }
-                if (chatMessage.systemMsg != null) {
-                    val noticeStart = builderIndex
-                    // a notice of Twitch (subscription, raid, timeout...): a small grey line with its icon
-                    chatMessage.noticeIcon?.let {
-                        TvChatNotices.appendIcon(context, builder, it, com.github.andreyasadchy.xtra.ui.tv.TvAccent.color, textSizePx)
-                        builderIndex = builder.length
-                    }
-                    builder.append(chatMessage.systemMsg)
-                    builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), builderIndex, builderIndex + chatMessage.systemMsg.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    if (chatMessage.noticeIcon != null) {
-                        styleNotice(chatMessage, builder, noticeStart, builderIndex, builderIndex + chatMessage.systemMsg.length, savedColors, useReadableColors, isLightTheme)
-                    }
-                    if (showSystemMessageEmotes) {
-                        prepareEmotes(chatMessage, chatMessage.systemMsg, builder, builderIndex, images, imageClick, useReadableColors, isLightTheme, enableOverlayEmotes, useBoldNames, loggedInUser, chatUrl, getEmoteBytes, savedColors, localTwitchEmotes, showPersonalEmotes, personalEmoteSets, null, thirdPartyEmotes, cheerEmotes, savedLocalTwitchEmotes, savedLocalCheerEmotes, savedLocalEmotes)
-                    }
-                    builderIndex = builder.length
-                    if (chatMessage.translatedMessage != null) {
-                        translated = true
-                        val result = addTranslation(chatMessage, builder, builderIndex, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, hideErrors)
-                        builderIndex = result
-                    } else {
-                        if (translateAllMessages) {
-                            translateMessage(chatMessage, null)
-                        }
-                    }
+                val senderName = donation.senderName ?: chatMessage.userName ?: chatMessage.userLogin ?: "Someone"
+                val rawColor = donation.senderColor ?: chatMessage.color ?: "#00E701"
+                val nameColor = getSavedColor(rawColor, savedColors, useReadableColors, isLightTheme = false)
+
+                val nameStart = builderIndex
+                builder.append(senderName)
+                builder.setSpan(ForegroundColorSpan(nameColor), nameStart, nameStart + senderName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builder.setSpan(StyleSpan(Typeface.BOLD), nameStart, nameStart + senderName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                userName = senderName
+                userNameStartIndex = nameStart
+                builderIndex += senderName.length
+
+                val sentLabel = context?.getString(R.string.kick_sent_kicks) ?: "sent"
+                val sentText = if (!donation.recipientName.isNullOrBlank()) {
+                    " $sentLabel kicks to ${donation.recipientName}\n"
                 } else {
-                    if (chatMessage.reward?.title != null) {
-                        val userName = if (chatMessage.userLogin != null && !chatMessage.userLogin.equals(chatMessage.userName, true)) {
-                            when (nameDisplay) {
-                                "0" -> "${chatMessage.userName}(${chatMessage.userLogin})"
-                                "1" -> chatMessage.userName
-                                else -> chatMessage.userLogin
-                            }
-                        } else {
-                            chatMessage.userName
-                        }
-                        val string = redeemedNoMsg.format(userName, chatMessage.reward.title)
-                        builder.append("$string ")
-                        builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), builderIndex, builderIndex + string.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                        if (showSystemMessageEmotes) {
-                            prepareEmotes(chatMessage, string, builder, builderIndex, images, imageClick, useReadableColors, isLightTheme, enableOverlayEmotes, useBoldNames, loggedInUser, chatUrl, getEmoteBytes, savedColors, localTwitchEmotes, showPersonalEmotes, personalEmoteSets, null, thirdPartyEmotes, cheerEmotes, savedLocalTwitchEmotes, savedLocalCheerEmotes, savedLocalEmotes)
-                        }
-                        builderIndex = builder.length
-                        builder.append(". ")
-                        builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
-                        images.add(Image(
-                            url1x = chatMessage.reward.url1x,
-                            url2x = chatMessage.reward.url2x,
-                            url3x = chatMessage.reward.url4x,
-                            url4x = chatMessage.reward.url4x,
-                            size = Image.IMAGE_SIZE_BADGE,
-                            start = builderIndex++,
-                            end = builderIndex++
-                        ))
-                        if (chatMessage.reward.cost != null) {
-                            val cost = NumberFormat.getInstance().format(chatMessage.reward.cost)
-                            builder.append(cost)
-                            builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), builderIndex, builderIndex + cost.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                            builderIndex += cost.length
-                        }
+                    " $sentLabel\n"
+                }
+                val sentStart = builderIndex
+                builder.append(sentText)
+                builder.setSpan(ForegroundColorSpan(Color.WHITE), sentStart, sentStart + sentText.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builder.setSpan(StyleSpan(Typeface.BOLD), sentStart, sentStart + sentText.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builderIndex += sentText.length
+
+                val coinDrawable = context?.let { ContextCompat.getDrawable(it, R.drawable.ic_kick_coin)?.mutate() }
+                if (coinDrawable != null) {
+                    builder.append(". ")
+                    val density = context.resources.displayMetrics.density
+                    val coinSize = (20f * density).toInt()
+                    coinDrawable.setBounds(0, 0, coinSize, coinSize)
+                    builder.setSpan(CenteredImageSpan(coinDrawable), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builderIndex += 2
+                }
+
+                val formattedAmount = java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(donation.amount)
+                val amountStart = builderIndex
+                builder.append(formattedAmount)
+                builder.setSpan(ForegroundColorSpan(Color.WHITE), amountStart, amountStart + formattedAmount.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builder.setSpan(StyleSpan(Typeface.BOLD), amountStart, amountStart + formattedAmount.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builder.setSpan(RelativeSizeSpan(1.2f), amountStart, amountStart + formattedAmount.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builderIndex += formattedAmount.length
+
+                val gemDrawable = context?.let { ContextCompat.getDrawable(it, R.drawable.ic_kick_gem)?.mutate() }
+                if (gemDrawable != null) {
+                    builder.append(" . ")
+                    val density = context.resources.displayMetrics.density
+                    val gemSize = (22f * density).toInt()
+                    gemDrawable.setBounds(0, 0, gemSize, gemSize)
+                    builder.setSpan(CenteredImageSpan(gemDrawable), builderIndex + 1, builderIndex + 2, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex + 1, builderIndex + 2, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builderIndex += 3
+                }
+
+                val donorMsg = donation.message ?: chatMessage.message
+                if (!donorMsg.isNullOrBlank()) {
+                    builder.append("\n")
+                    builderIndex += 1
+                    val msgStart = builderIndex
+                    builder.append(donorMsg)
+                    builder.setSpan(ForegroundColorSpan(Color.WHITE), msgStart, msgStart + donorMsg.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    prepareEmotes(
+                        chatMessage, donorMsg, builder, msgStart, images, imageClick,
+                        enableOverlayEmotes, useBoldNames,
+                        loggedInUser, chatUrl, getEmoteBytes, localChatEmotes,
+                        showPersonalEmotes, personalEmoteSets, null, thirdPartyEmotes,
+                        savedLocalChatEmotes, savedLocalEmotes
+                    )
+                    builderIndex = builder.length
+                }
+            }
+            chatMessage.giftedSubInfo != null -> {
+                val gift = chatMessage.giftedSubInfo
+                if (chatMessage.timestamp != null && enableTimestamps) {
+                    val timestamp = KickApiHelper.getTimestamp(chatMessage.timestamp, timestampFormat)
+                    if (timestamp != null) {
+                        builder.append("$timestamp ")
+                        builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), 0, timestamp.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                        builderIndex += timestamp.length + 1
                     }
                 }
-                itemView.setBackgroundResource(0)
+
+                val rawColor = gift.gifterColor ?: chatMessage.color ?: "#00E701"
+                val gifterColor = getSavedColor(rawColor, savedColors, useReadableColors, isLightTheme = false)
+
+                val giftDrawable = context?.let { ContextCompat.getDrawable(it, R.drawable.baseline_card_giftcard_black_24)?.mutate() }
+                if (giftDrawable != null) {
+                    val density = context.resources.displayMetrics.density
+                    val iconSize = (18f * density).toInt()
+                    giftDrawable.setBounds(0, 0, iconSize, iconSize)
+                    giftDrawable.setTint(gifterColor)
+                    builder.append(". ")
+                    builder.setSpan(CenteredImageSpan(giftDrawable), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builderIndex += 2
+                }
+
+                if (gift.isCommunityGift) {
+                    val nameStart = builderIndex
+                    builder.append(gift.gifterName)
+                    builder.setSpan(ForegroundColorSpan(gifterColor), nameStart, nameStart + gift.gifterName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builder.setSpan(StyleSpan(Typeface.BOLD), nameStart, nameStart + gift.gifterName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    userName = gift.gifterName
+                    userNameStartIndex = nameStart
+                    builderIndex += gift.gifterName.length
+
+                    val notice = if (context != null) {
+                        if (gift.count > 1) {
+                            "\n" + context.getString(R.string.kick_gifted_community_subs, gift.count)
+                        } else {
+                            "\n" + context.getString(R.string.kick_gifted_community_sub)
+                        }
+                    } else {
+                        if (gift.count > 1) {
+                            "\nGifted ${gift.count} subscriptions to the community!"
+                        } else {
+                            "\nGifted a subscription to the community!"
+                        }
+                    }
+                    val noticeStart = builderIndex
+                    builder.append(notice)
+                    builder.setSpan(ForegroundColorSpan(Color.parseColor("#D0D3D6")), noticeStart, noticeStart + notice.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builderIndex += notice.length
+                } else {
+                    val nameStart = builderIndex
+                    builder.append(gift.gifterName)
+                    builder.setSpan(ForegroundColorSpan(gifterColor), nameStart, nameStart + gift.gifterName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builder.setSpan(StyleSpan(Typeface.BOLD), nameStart, nameStart + gift.gifterName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    userName = gift.gifterName
+                    userNameStartIndex = nameStart
+                    builderIndex += gift.gifterName.length
+
+                    val middleText = " gifted a sub to "
+                    val midStart = builderIndex
+                    builder.append(middleText)
+                    builder.setSpan(ForegroundColorSpan(Color.parseColor("#C8CCD0")), midStart, midStart + middleText.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builderIndex += middleText.length
+
+                    val giftee = gift.gifteeName ?: "a viewer"
+                    val gifteeStart = builderIndex
+                    builder.append(giftee)
+                    builder.setSpan(ForegroundColorSpan(Color.WHITE), gifteeStart, gifteeStart + giftee.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builder.setSpan(StyleSpan(Typeface.BOLD), gifteeStart, gifteeStart + giftee.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builderIndex += giftee.length
+                }
+            }
+            chatMessage.reward?.title != null -> {
+                if (chatMessage.timestamp != null && enableTimestamps) {
+                    val timestamp = KickApiHelper.getTimestamp(chatMessage.timestamp, timestampFormat)
+                    if (timestamp != null) {
+                        builder.append("$timestamp ")
+                        builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), 0, timestamp.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                        builderIndex += timestamp.length + 1
+                    }
+                }
+
+                val pointsDrawable = context?.let { ContextCompat.getDrawable(it, R.drawable.ic_channel_points_black_24)?.mutate() }
+                if (pointsDrawable != null) {
+                    val density = context.resources.displayMetrics.density
+                    val iconSize = (16f * density).toInt()
+                    pointsDrawable.setBounds(0, 0, iconSize, iconSize)
+                    pointsDrawable.setTint(if (isLightTheme) Color.BLACK else Color.WHITE)
+                    builder.append(". ")
+                    builder.setSpan(CenteredImageSpan(pointsDrawable), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    builderIndex += 2
+                }
+
+                val rawColor = chatMessage.color
+                val userColor = if (rawColor != null) {
+                    getSavedColor(rawColor, savedColors, useReadableColors, isLightTheme)
+                } else {
+                    userColors[chatMessage.userName] ?: if (useRandomColors) {
+                        chatNameColors[random.nextInt(chatNameColors.size)]
+                    } else {
+                        -10066329
+                    }.let { newColor ->
+                        if (useReadableColors) adaptUsernameColor(newColor, isLightTheme) else newColor
+                    }.also { if (chatMessage.userName != null) userColors[chatMessage.userName] = it }
+                }
+
+                val displayName = resolveDisplayName(chatMessage.userName, chatMessage.userLogin, nameDisplay)
+
+                val nameStart = builderIndex
+                builder.append(displayName)
+                builder.setSpan(ForegroundColorSpan(userColor), nameStart, nameStart + displayName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (useBoldNames) {
+                    builder.setSpan(StyleSpan(Typeface.BOLD), nameStart, nameStart + displayName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                userName = displayName
+                userNameStartIndex = nameStart
+                builderIndex += displayName.length
+
+                val hasRedeemedLabel = (context?.getString(R.string.has_redeemed) ?: "has redeemed") + " "
+                builder.append("\n$hasRedeemedLabel")
+                builderIndex += 1
+                val actionStart = builderIndex
+                val actionColor = if (isLightTheme) Color.parseColor("#666666") else Color.parseColor("#C8CCD0")
+                builder.setSpan(ForegroundColorSpan(actionColor), actionStart, actionStart + hasRedeemedLabel.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builderIndex += hasRedeemedLabel.length
+
+                val rewardTitle = chatMessage.reward.title.orEmpty()
+                val titleStart = builderIndex
+                builder.append(rewardTitle)
+                val titleColor = if (isLightTheme) Color.BLACK else Color.WHITE
+                builder.setSpan(ForegroundColorSpan(titleColor), titleStart, titleStart + rewardTitle.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builder.setSpan(StyleSpan(Typeface.BOLD), titleStart, titleStart + rewardTitle.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                builderIndex += rewardTitle.length
+
+                if (!chatMessage.message.isNullOrBlank()) {
+                    builder.append("\n")
+                    builderIndex += 1
+                    val msgStart = builderIndex
+                    builder.append(chatMessage.message)
+                    val msgColor = if (isLightTheme) Color.BLACK else Color.WHITE
+                    builder.setSpan(ForegroundColorSpan(msgColor), msgStart, msgStart + chatMessage.message.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    prepareEmotes(
+                        chatMessage, chatMessage.message, builder, msgStart, images, imageClick,
+                        enableOverlayEmotes, useBoldNames,
+                        loggedInUser, chatUrl, getEmoteBytes, localChatEmotes,
+                        showPersonalEmotes, personalEmoteSets, null, thirdPartyEmotes,
+                        savedLocalChatEmotes, savedLocalEmotes
+                    )
+                    builderIndex = builder.length
+                }
+            }
+            chatMessage.message.isNullOrBlank() && chatMessage.systemMsg != null -> {
+                if (chatMessage.timestamp != null && enableTimestamps) {
+                    val timestamp = KickApiHelper.getTimestamp(chatMessage.timestamp, timestampFormat)
+                    if (timestamp != null) {
+                        builder.append("$timestamp ")
+                        builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), 0, timestamp.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                        builderIndex += timestamp.length + 1
+                    }
+                }
+                builder.append(chatMessage.systemMsg)
+                builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), builderIndex, builderIndex + chatMessage.systemMsg.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (showSystemMessageEmotes) {
+                    prepareEmotes(chatMessage, chatMessage.systemMsg, builder, builderIndex, images, imageClick, enableOverlayEmotes, useBoldNames, loggedInUser, chatUrl, getEmoteBytes, localChatEmotes, showPersonalEmotes, personalEmoteSets, null, thirdPartyEmotes, savedLocalChatEmotes, savedLocalEmotes)
+                }
+                builderIndex = builder.length
             }
             else -> {
                 if (chatMessage.systemMsg != null) {
-                    val noticeStart = builderIndex
-                    chatMessage.noticeIcon?.let {
-                        TvChatNotices.appendIcon(context, builder, it, com.github.andreyasadchy.xtra.ui.tv.TvAccent.color, textSizePx)
-                        builderIndex = builder.length
-                    }
                     builder.append("${chatMessage.systemMsg}\n")
-                    if (chatMessage.noticeIcon != null) {
-                        builder.setSpan(ForegroundColorSpan(noticeColor), builderIndex, builderIndex + chatMessage.systemMsg.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                        styleNotice(chatMessage, builder, noticeStart, builderIndex, builderIndex + chatMessage.systemMsg.length, savedColors, useReadableColors, isLightTheme)
-                    }
                     builderIndex += chatMessage.systemMsg.length + 1
                 } else {
-                    if (chatMessage.msgId != null) {
-                        val msgId = TwitchApiHelper.getMessageIdString(context, chatMessage.msgId) ?: chatMessage.msgId
+                    if (chatMessage.msgId != null && chatMessage.msgId != "kick_moderation") {
+                        val msgId = KickApiHelper.getMessageIdString(chatMessage.msgId) ?: chatMessage.msgId
                         builder.append("$msgId\n")
                         builderIndex += msgId.length + 1
                     }
@@ -199,76 +702,27 @@ object ChatAdapterUtils {
                     builder.append("$firstChatMsg\n")
                     builderIndex += firstChatMsg.length + 1
                 }
-                if (chatMessage.reward?.title != null) {
-                    val string = redeemedChatMsg.format(chatMessage.reward.title)
-                    builder.append("$string ")
-                    builderIndex += string.length + 1
-                    builder.append(". ")
-                    builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    images.add(Image(
-                        url1x = chatMessage.reward.url1x,
-                        url2x = chatMessage.reward.url2x,
-                        url3x = chatMessage.reward.url4x,
-                        url4x = chatMessage.reward.url4x,
-                        size = Image.IMAGE_SIZE_BADGE,
-                        start = builderIndex++,
-                        end = builderIndex++
-                    ))
-                    if (chatMessage.reward.cost != null) {
-                        val cost = NumberFormat.getInstance().format(chatMessage.reward.cost)
-                        builder.append(cost)
-                        builderIndex += cost.length
-                    }
-                    builder.append("\n")
-                    builderIndex += 1
-                } else {
-                    if (chatMessage.reward?.id != null && firstMsgVisibility == 0) {
-                        builder.append("$rewardChatMsg\n")
-                        builderIndex += rewardChatMsg.length + 1
-                    }
+                if (chatMessage.reward?.id != null && firstMsgVisibility == 0) {
+                    builder.append("$rewardChatMsg\n")
+                    builderIndex += rewardChatMsg.length + 1
                 }
                 if (chatMessage.timestamp != null && enableTimestamps) {
-                    val timestamp = TwitchApiHelper.getTimestamp(chatMessage.timestamp, timestampFormat)
+                    val timestamp = KickApiHelper.getTimestamp(chatMessage.timestamp, timestampFormat)
                     if (timestamp != null) {
                         builder.append("$timestamp ")
                         builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), builderIndex, builderIndex + timestamp.length, SPAN_EXCLUSIVE_EXCLUSIVE)
                         builderIndex += timestamp.length + 1
                     }
                 }
-                if (!chatMessage.sourceChannelAvatar.isNullOrBlank() &&
-                    context.prefs().getBoolean(C.CHAT_SHARED_BADGES, true)
-                ) {
-                    val avatarUrl = chatMessage.sourceChannelAvatar
-                    builder.append(". ")
-                    builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    if (imageClick != null) {
-                        builder.setSpan(object : ClickableSpan() {
-                            override fun onClick(widget: View) {
-                                imageClick(avatarUrl, chatMessage.sourceChannelName, null, null, null, null, null)
-                            }
-
-                            override fun updateDrawState(ds: TextPaint) {}
-                        }, builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    images.add(
-                        Image(
-                            url1x = avatarUrl,
-                            url2x = avatarUrl,
-                            url3x = avatarUrl,
-                            url4x = avatarUrl,
-                            size = Image.IMAGE_SIZE_BADGE,
-                            circleCrop = true,
-                            start = builderIndex++,
-                            end = builderIndex++,
-                        )
-                    )
-                }
                 chatMessage.badges?.forEach { chatBadge ->
+                    // Live-message badges carry a "kick:" set-id prefix while the badge catalogs
+                    // use raw API set ids; normalize both sides or the catalogs never match.
+                    val chatBadgeSetId = chatBadge.setId.removePrefix("kick:")
                     val badge = synchronized(channelBadges) {
-                        channelBadges.find { it.setId == chatBadge.setId && it.version == chatBadge.version }
+                        channelBadges.find { it.setId.removePrefix("kick:") == chatBadgeSetId && it.version == chatBadge.version }
                     } ?:
                     synchronized(globalBadges) {
-                        globalBadges.find { it.setId == chatBadge.setId && it.version == chatBadge.version }
+                        globalBadges.find { it.setId.removePrefix("kick:") == chatBadgeSetId && it.version == chatBadge.version }
                     }
                     if (badge != null) {
                         builder.append(". ")
@@ -283,23 +737,54 @@ object ChatAdapterUtils {
                             }, builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
                         }
                         images.add(Image(
-                            localData = badge.localData?.let { getLocalEmoteData(badge.setId + badge.version, it, savedLocalBadges, chatUrl, getEmoteBytes) },
+                            localDataLoader = badge.localData?.let { getLocalEmoteData(badge.setId + badge.version, it, savedLocalBadges, chatUrl, getEmoteBytes) },
                             url1x = badge.url1x,
                             url2x = badge.url2x,
                             url3x = badge.url3x,
                             url4x = badge.url4x,
-                            size = Image.IMAGE_SIZE_BADGE,
                             start = builderIndex++,
                             end = builderIndex++
                         ))
+                    } else if (showKickBadges) {
+                        val kickBadgeUrl = chatBadge.url4x ?: chatBadge.url3x ?: chatBadge.url2x ?: chatBadge.url1x
+                            ?: KickInlineBadgeData.forBadge(chatBadge.setId.removePrefix("kick:"), chatBadge.version)
+                        if (!kickBadgeUrl.isNullOrBlank()) {
+                            builder.append(". ")
+                            builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                            if (imageClick != null) {
+                                builder.setSpan(object : ClickableSpan() {
+                                    override fun onClick(widget: View) {
+                                        imageClick(
+                                            kickBadgeUrl,
+                                            chatBadge.title ?: chatBadge.setId.removePrefix("kick:"),
+                                            null,
+                                            null,
+                                            null,
+                                            null,
+                                            null
+                                        )
+                                    }
+
+                                    override fun updateDrawState(ds: TextPaint) {}
+                                }, builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
+                            images.add(Image(
+                                url1x = chatBadge.url1x ?: kickBadgeUrl,
+                                url2x = chatBadge.url2x,
+                                url3x = chatBadge.url3x,
+                                url4x = chatBadge.url4x,
+                                start = builderIndex++,
+                                end = builderIndex++
+                            ))
+                        }
                     }
                 }
-                val stvUser = if ((showSTVBadges || showNamePaints || showPersonalEmotes) && !chatMessage.userId.isNullOrBlank()) {
+                val stvUser = if ((showStvBadges || showNamePaints || showPersonalEmotes) && !chatMessage.userId.isNullOrBlank()) {
                     synchronized(stvUsers) {
                         stvUsers.find { it.userId == chatMessage.userId }
                     }
                 } else null
-                if (showSTVBadges && !chatMessage.userId.isNullOrBlank()) {
+                if (showStvBadges && !chatMessage.userId.isNullOrBlank()) {
                     val badge = stvUser?.badgeId?.let { badgeId ->
                         synchronized(stvBadges) {
                             stvBadges.find { it.id == badgeId }
@@ -323,7 +808,6 @@ object ChatAdapterUtils {
                             url3x = badge.url3x,
                             url4x = badge.url4x,
                             format = badge.format,
-                            size = Image.IMAGE_SIZE_BADGE,
                             isAnimated = true,
                             thirdParty = true,
                             start = builderIndex++,
@@ -335,7 +819,7 @@ object ChatAdapterUtils {
                     getSavedColor(chatMessage.color, savedColors, useReadableColors, isLightTheme)
                 } else {
                     userColors[chatMessage.userName] ?: if (useRandomColors) {
-                        twitchColors[random.nextInt(twitchColors.size)]
+                        chatNameColors[random.nextInt(chatNameColors.size)]
                     } else {
                         -10066329
                     }.let { newColor ->
@@ -347,15 +831,8 @@ object ChatAdapterUtils {
                     }
                 }
                 if (!chatMessage.userName.isNullOrBlank()) {
-                    userName = if (chatMessage.userLogin != null && !chatMessage.userLogin.equals(chatMessage.userName, true)) {
-                        when (nameDisplay) {
-                            "0" -> "${chatMessage.userName}(${chatMessage.userLogin})"
-                            "1" -> chatMessage.userName
-                            else -> chatMessage.userLogin
-                        }
-                    } else {
-                        chatMessage.userName
-                    }
+                    userNameStartIndex = builderIndex
+                    userName = resolveDisplayName(chatMessage.userName, chatMessage.userLogin, nameDisplay)
                     builder.append(userName)
                     builder.setSpan(ForegroundColorSpan(color), builderIndex, builderIndex + userName.length, SPAN_EXCLUSIVE_EXCLUSIVE)
                     if (useBoldNames) {
@@ -404,106 +881,36 @@ object ChatAdapterUtils {
                         builderIndex += 1
                     }
                 }
-                if (showGifMessages && !chatMessage.gif.isNullOrBlank()) {
-                    builder.append("\n")
-                    builderIndex += 1
-                    builder.append(".")
-                    builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    if (imageClick != null) {
-                        builder.setSpan(object : ClickableSpan() {
-                            override fun onClick(widget: View) {
-                                imageClick(chatMessage.gif, chatMessage.message?.removeSurrounding("[", "]"), "gif", true, null, false, null)
-                            }
-
-                            override fun updateDrawState(ds: TextPaint) {}
-                        }, builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (chatMessage.message != null) {
+                    val messageStart = builderIndex
+                    builder.append(chatMessage.message)
+                    if (chatMessage.isAction) {
+                        builder.setSpan(ForegroundColorSpan(color), builderIndex, builderIndex + chatMessage.message.length, SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
-                    images.add(Image(
-                        url1x = chatMessage.gif,
-                        url2x = chatMessage.gif,
-                        url3x = chatMessage.gif,
-                        url4x = chatMessage.gif,
-                        format = "gif",
-                        isAnimated = true,
-                        size = Image.IMAGE_SIZE_GIF,
-                        start = builderIndex,
-                        end = builderIndex + 1
-                    ))
-                    builderIndex += 1
-                } else if (chatMessage.deleted && !context.prefs().getBoolean(C.CHAT_SHOW_CLEAR_MSG, true)) {
-                    // deleted, option "show deleted messages" off: only a small grey mark in its place
-                    val start = builderIndex
-                    TvChatNotices.appendIcon(context, builder, R.drawable.tv_ic_delete, noticeColor, textSizePx)
-                    val text = context.getString(R.string.tv_chat_message_deleted)
-                    builder.append(text)
-                    builder.setSpan(ForegroundColorSpan(noticeColor), start, builder.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    builder.setSpan(android.text.style.RelativeSizeSpan(TvChatNotices.SIZE), start, builder.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    val result = prepareEmotes(chatMessage, chatMessage.message, builder, builderIndex, images, imageClick, enableOverlayEmotes, useBoldNames, loggedInUser, chatUrl, getEmoteBytes, localChatEmotes, showPersonalEmotes, personalEmoteSets, stvUser, thirdPartyEmotes, savedLocalChatEmotes, savedLocalEmotes)
+                    wasMentioned = result || isMessageHighlightedForLoggedInUser(chatMessage, loggedInUser, builder.subSequence(messageStart, builder.length))
                     builderIndex = builder.length
-                } else {
-                    if (chatMessage.message != null) {
-                        val messageStart = builderIndex
-                        builder.append(chatMessage.message)
-                        if (chatMessage.deleted) {
-                            // deleted by a moderator: grey and struck through, with a bin after it
-                            builder.setSpan(ForegroundColorSpan(noticeColor), messageStart, messageStart + chatMessage.message.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                            builder.setSpan(android.text.style.StrikethroughSpan(), messageStart, messageStart + chatMessage.message.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                        }
-                        if (chatMessage.isAction) {
-                            builder.setSpan(ForegroundColorSpan(color), builderIndex, builderIndex + chatMessage.message.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                        }
-                        val result = prepareEmotes(chatMessage, chatMessage.message, builder, builderIndex, images, imageClick, useReadableColors, isLightTheme, enableOverlayEmotes, useBoldNames, loggedInUser, chatUrl, getEmoteBytes, savedColors, localTwitchEmotes, showPersonalEmotes, personalEmoteSets, stvUser, thirdPartyEmotes, cheerEmotes, savedLocalTwitchEmotes, savedLocalCheerEmotes, savedLocalEmotes)
-                        wasMentioned = result
-                        builderIndex = builder.length
-                        if (chatMessage.deleted) {
-                            builder.append(" ")
-                            TvChatNotices.appendIcon(context, builder, R.drawable.tv_ic_delete, noticeColor, textSizePx)
-                            builderIndex = builder.length
-                        }
-                    }
-                }
-                if (chatMessage.deleted) {
-                    // no translation of a deleted message
-                } else if (chatMessage.translatedMessage != null) {
-                    translated = true
-                    val result = addTranslation(chatMessage, builder, builderIndex, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, hideErrors)
-                    builderIndex = result
-                } else {
-                    if (translateAllMessages) {
-                        translateMessage(chatMessage, null)
+                    if (chatMessage.isDeleted) {
+                        builder.setSpan(StrikethroughSpan(), messageStart, builderIndex, SPAN_EXCLUSIVE_EXCLUSIVE)
+                        builder.append(" ")
+                        builderIndex += 1
+                        builderIndex += appendDeletedLabel(builder, builderIndex, savedColors, useReadableColors, isLightTheme)
                     }
                 }
                 when {
-                    // an answer to the user or a mention of the user: the accent color over it and a bar on its left
-                    highlightReplies && (wasMentioned || repliesTo(chatMessage, loggedInUser)) -> itemView.background = TvChatNotices.highlight(context)
-                    ChatBlocklist.isHighlighted(context, chatMessage.userLogin) -> itemView.background = TvChatNotices.userHighlight(context)
-                    chatMessage.isFirst && firstMsgVisibility < 2 -> itemView.setBackgroundResource(R.color.chatMessageFirst)
-                    chatMessage.reward?.id != null && firstMsgVisibility < 2 -> itemView.setBackgroundResource(R.color.chatMessageReward)
-                    chatMessage.systemMsg != null || chatMessage.msgId != null -> itemView.setBackgroundResource(R.color.chatMessageNotice)
-                    else -> itemView.setBackgroundResource(0)
+                    chatMessage.isFirst && firstMsgVisibility < 2 -> backgroundRes = R.color.chatMessageFirst
+                    chatMessage.reward?.id != null && firstMsgVisibility < 2 -> backgroundRes = R.color.chatMessageReward
+                    chatMessage.systemMsg != null || (chatMessage.msgId != null && chatMessage.msgId != "kick_moderation") -> backgroundRes = R.color.chatMessageNotice
+                    wasMentioned -> backgroundRes = R.color.chatMessageMention
                 }
             }
         }
-        return MessageResult(builder, images, imagePaint, userName, userNameStartIndex, translated)
-    }
-
-    /** An answer to a message of the logged in user (not one of the user). */
-    private fun repliesTo(chatMessage: ChatMessage, loggedInUser: String?): Boolean {
-        return !loggedInUser.isNullOrBlank() && chatMessage.reply?.userLogin.equals(loggedInUser, true) &&
-                !chatMessage.userLogin.equals(loggedInUser, true)
-    }
-
-    /** A notice line: smaller than the messages, the name of the user in bold and in its color. */
-    private fun styleNotice(chatMessage: ChatMessage, builder: SpannableStringBuilder, start: Int, textStart: Int, end: Int, savedColors: HashMap<String, Int>, useReadableColors: Boolean, isLightTheme: Boolean) {
-        builder.setSpan(android.text.style.RelativeSizeSpan(TvChatNotices.SIZE), start, end, SPAN_EXCLUSIVE_EXCLUSIVE)
-        val name = chatMessage.userName?.takeIf { it.isNotBlank() } ?: chatMessage.userLogin ?: return
-        val index = builder.substring(textStart, end).indexOf(name, ignoreCase = true)
-        if (index >= 0) {
-            val nameStart = textStart + index
-            builder.setSpan(StyleSpan(Typeface.BOLD), nameStart, nameStart + name.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-            chatMessage.color?.takeIf { it.isNotBlank() }?.let { color ->
-                builder.setSpan(ForegroundColorSpan(getSavedColor(color, savedColors, useReadableColors, isLightTheme)), nameStart, nameStart + name.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+        val result = MessageResult(builder, images, imagePaint, userName, userNameStartIndex, backgroundRes)
+        synchronized(preparedMessages) {
+            val messageCache = preparedMessages.getOrPut(chatMessage) { mutableMapOf() }
+            messageCache[cacheSignature] = result
         }
+        return result.copyForBind()
     }
 
     class MessageResult(
@@ -512,38 +919,91 @@ object ChatAdapterUtils {
         val imagePaint: NamePaint?,
         val userName: String?,
         val userNameStartIndex: Int?,
-        val translated: Boolean,
-    )
-
-    fun addTranslation(chatMessage: ChatMessage, builder: SpannableStringBuilder, startIndex: Int, savedColors: HashMap<String, Int>, useReadableColors: Boolean, isLightTheme: Boolean, showLanguageDownloadDialog: (ChatMessage, String) -> Unit, hideErrors: Boolean): Int {
-        var builderIndex = startIndex
-        if (!hideErrors || !chatMessage.translationFailed) {
-            val translatedMessage = "\n${chatMessage.translatedMessage}"
-            builder.append(translatedMessage)
-            builder.setSpan(ForegroundColorSpan(getSavedColor("#999999", savedColors, useReadableColors, isLightTheme)), builderIndex, builderIndex + translatedMessage.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-            val messageLanguage = chatMessage.messageLanguage
-            if (messageLanguage != null) {
-                builder.setSpan(object : ClickableSpan() {
-                    override fun onClick(widget: View) {
-                        showLanguageDownloadDialog(chatMessage, messageLanguage)
-                    }
-
-                    override fun updateDrawState(ds: TextPaint) {}
-                }, builderIndex, builderIndex + translatedMessage.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            builderIndex += translatedMessage.length
+        val backgroundRes: Int,
+    ) {
+        fun copyForBind(): MessageResult {
+            return MessageResult(
+                builder = SpannableStringBuilder(builder),
+                images = ArrayList(images),
+                imagePaint = imagePaint,
+                userName = userName,
+                userNameStartIndex = userNameStartIndex,
+                backgroundRes = backgroundRes
+            )
         }
-        return builderIndex
     }
 
-    private fun getSavedColor(color: String, savedColors: HashMap<String, Int>, useReadableColors: Boolean, isLightTheme: Boolean): Int {
-        return savedColors[color] ?: Color.parseColor(color).let { newColor ->
-            if (useReadableColors) {
-                adaptUsernameColor(newColor, isLightTheme)
-            } else {
-                newColor
-            }.also { savedColors[color] = it }
+    fun invalidatePreparedMessage(chatMessage: ChatMessage) {
+        synchronized(preparedMessages) {
+            preparedMessages.remove(chatMessage)
         }
+    }
+
+    fun reserveImagePlaceholders(
+        builder: SpannableStringBuilder,
+        images: List<Image>,
+        emoteSize: Int,
+        badgeSize: Int,
+    ) {
+        images.forEach { image ->
+            val imageSize = (if (image.isEmote) {
+                emoteSize
+            } else {
+                badgeSize
+            }).coerceAtLeast(1)
+            val placeholder = ColorDrawable(Color.TRANSPARENT).apply {
+                setBounds(0, 0, imageSize, imageSize)
+            }
+            replaceImageSpan(builder, image.start, image.end, CenteredImageSpan(placeholder))
+        }
+    }
+
+    private fun removeImageSpan(
+        builder: SpannableStringBuilder,
+        start: Int,
+        end: Int,
+    ) {
+        val existingSpans = builder.getSpans(start, end, ImageSpan::class.java)
+        for (i in 0 until existingSpans.size) {
+            val existing = existingSpans[i]
+            if (builder.getSpanStart(existing) == start && builder.getSpanEnd(existing) == end) {
+                val drawable = existing.drawable
+                if (drawable is Animatable) {
+                    drawable.stop()
+                } else if (drawable is LayerDrawable) {
+                    for (layer in 0 until drawable.numberOfLayers) {
+                        (drawable.getDrawable(layer) as? Animatable)?.stop()
+                    }
+                }
+                builder.removeSpan(existing)
+            }
+        }
+    }
+
+    private fun replaceImageSpan(
+        builder: SpannableStringBuilder,
+        start: Int,
+        end: Int,
+        span: CenteredImageSpan,
+    ) {
+        removeImageSpan(builder, start, end)
+        builder.setSpan(span, start, end, SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
+
+    internal fun getSavedColor(color: String, savedColors: HashMap<String, Int>, useReadableColors: Boolean, isLightTheme: Boolean): Int {
+        // Color.parseColor throws on any malformed string, and both callers feed it wire data
+        // (chatMessage.color and emote.color) from inside onBindViewHolder — so one bad value
+        // from any chatter crashed the app mid-scroll. Fall back instead, and cache the
+        // fallback so a bad value isn't re-parsed for every message.
+        return savedColors[color] ?: runCatching { Color.parseColor(color) }
+            .getOrDefault(FALLBACK_USERNAME_COLOR)
+            .let { newColor ->
+                if (useReadableColors) {
+                    adaptUsernameColor(newColor, isLightTheme)
+                } else {
+                    newColor
+                }.also { savedColors[color] = it }
+            }
     }
 
     private fun adaptUsernameColor(color: Int, isLightTheme: Boolean): Int {
@@ -568,21 +1028,26 @@ object ChatAdapterUtils {
         return ColorUtils.HSLToColor(colorArray)
     }
 
-    private fun prepareEmotes(chatMessage: ChatMessage, message: String, builder: SpannableStringBuilder, startIndex: Int, images: ArrayList<Image>, imageClick: ((String?, String?, String?, Boolean?, Int?, Boolean?, String?) -> Unit)?, useReadableColors: Boolean, isLightTheme: Boolean, enableOverlayEmotes: Boolean, useBoldNames: Boolean, loggedInUser: String?, chatUrl: String?, getEmoteBytes: ((String, Pair<Long, Int>) -> ByteArray?)?, savedColors: HashMap<String, Int>, localTwitchEmotes: List<TwitchEmote>, showPersonalEmotes: Boolean, personalEmoteSets: Map<String, List<Emote>>, stvUser: STVUser?, thirdPartyEmotes: List<Emote>, cheerEmotes: List<CheerEmote>, savedLocalTwitchEmotes: MutableMap<String, ByteArray>, savedLocalCheerEmotes: MutableMap<String, ByteArray>, savedLocalEmotes: MutableMap<String, ByteArray>): Boolean {
+    private fun prepareEmotes(chatMessage: ChatMessage, message: String, builder: SpannableStringBuilder, startIndex: Int, images: ArrayList<Image>, imageClick: ((String?, String?, String?, Boolean?, Int?, Boolean?, String?) -> Unit)?, enableOverlayEmotes: Boolean, useBoldNames: Boolean, loggedInUser: String?, chatUrl: String?, getEmoteBytes: ((String, Pair<Long, Int>) -> ByteArray?)?, localChatEmotes: List<ChatEmote>, showPersonalEmotes: Boolean, personalEmoteSets: Map<String, List<Emote>>, stvUser: StvUser?, thirdPartyEmotes: List<Emote>, savedLocalChatEmotes: MutableMap<String, ByteArray>, savedLocalEmotes: MutableMap<String, ByteArray>): Boolean {
         var wasMentioned = false
         try {
             var builderIndex = startIndex
             val split = builder.substring(builderIndex).split(" ")
             var previousImage: Image? = null
-            val twitchEmotes = chatMessage.emotes?.map {
+            val localEmotesById = if (localChatEmotes.isNotEmpty()) {
+                localChatEmotes.associateBy { it.id }
+            } else {
+                emptyMap()
+            }
+            val chatEmotes = chatMessage.emotes?.map {
                 val realBegin = message.offsetByCodePoints(0, it.begin)
                 val realEnd = if (it.begin == realBegin) {
                     it.end
                 } else {
                     it.end + realBegin - it.begin
                 }
-                localTwitchEmotes.find { emote -> emote.id == it.id }?.let { emote ->
-                    TwitchEmote(
+                localEmotesById[it.id]?.let { emote ->
+                    ChatEmote(
                         id = emote.id,
                         name = emote.name,
                         localData = emote.localData,
@@ -593,88 +1058,56 @@ object ChatAdapterUtils {
                         setId = emote.setId,
                         ownerId = emote.ownerId
                     )
-                } ?: TwitchEmote(id = it.id, begin = realBegin, end = realEnd)
+                } ?: ChatEmote(
+                    id = it.id,
+                    name = it.name,
+                    localData = it.localData,
+                    url1x = it.url1x,
+                    url2x = it.url2x,
+                    url3x = it.url3x,
+                    url4x = it.url4x,
+                    format = it.format,
+                    isAnimated = it.isAnimated,
+                    begin = realBegin,
+                    end = realEnd,
+                    setId = it.setId,
+                    ownerId = it.ownerId
+                )
             }?.sortedBy { it.begin }?.toMutableList()
             val personalEmotes = if (showPersonalEmotes) {
                 stvUser?.emoteSetId?.let { setId ->
                     synchronized(personalEmoteSets) {
-                        personalEmoteSets.entries.find { it.key == setId }?.value
+                        personalEmoteSets[setId]
                     }
                 }
             } else null
+            val concatenatedEmoteMatcher = ConcatenatedEmoteMatcherCache.get(
+                stvUser?.emoteSetId,
+                personalEmotes,
+                thirdPartyEmotes
+            )
+            val personalEmotesByName = personalEmotes?.filter { !it.name.isNullOrBlank() }?.associateBy { it.name!! }
             for (value in split) {
-                if (chatMessage.bits != null) {
-                    val bitsCount = value.takeLastWhile { it.isDigit() }
-                    val bitsName = value.substringBeforeLast(bitsCount)
-                    if (bitsCount.isNotEmpty()) {
-                        val emote = synchronized(cheerEmotes) {
-                            cheerEmotes.findLast { it.name.equals(bitsName, true) && it.minBits <= bitsCount.toInt() }
-                        }
-                        if (emote != null) {
-                            builder.replace(builderIndex, builderIndex + bitsName.length, ".")
-                            builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
-                            if (imageClick != null) {
-                                builder.setSpan(object : ClickableSpan() {
-                                    override fun onClick(widget: View) {
-                                        imageClick(emote.url4x ?: emote.url3x ?: emote.url2x ?: emote.url1x, value, emote.format, emote.isAnimated, null, null, null)
-                                    }
-
-                                    override fun updateDrawState(ds: TextPaint) {}
-                                }, builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
-                            }
-                            images.add(Image(
-                                localData = emote.localData?.let { getLocalEmoteData(emote.name + emote.minBits, it, savedLocalCheerEmotes, chatUrl, getEmoteBytes) },
-                                url1x = emote.url1x,
-                                url2x = emote.url2x,
-                                url3x = emote.url3x,
-                                url4x = emote.url4x,
-                                format = emote.format,
-                                isAnimated = emote.isAnimated,
-                                size = Image.IMAGE_SIZE_EMOTE,
-                                start = builderIndex,
-                                end = builderIndex + 1
-                            ))
-                            builderIndex += 1
-                            if (!emote.color.isNullOrBlank()) {
-                                builder.setSpan(ForegroundColorSpan(getSavedColor(emote.color, savedColors, useReadableColors, isLightTheme)), builderIndex, builderIndex + bitsCount.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                            }
-                            if (!twitchEmotes.isNullOrEmpty()) {
-                                val removed = bitsName.length - 1
-                                twitchEmotes.forEach {
-                                    it.begin -= removed
-                                    it.end -= removed
-                                }
-                            }
-                            previousImage = null
-                            builderIndex += bitsCount.length + 1
-                            continue
-                        }
-                    }
-                }
-                val emote = personalEmotes?.find {
-                    it.name == value
-                } ?: synchronized(thirdPartyEmotes) {
-                    thirdPartyEmotes.find { it.name == value }
-                }
+                val emote = personalEmotesByName?.get(value) ?: concatenatedEmoteMatcher.getExactEmote(value)
                 if (emote != null) {
                     if (emote.isOverlayEmote && enableOverlayEmotes && previousImage != null) {
                         builder.replace(builderIndex - 1, builderIndex + value.length, "")
                         val image = Image(
-                            localData = emote.localData?.let { getLocalEmoteData(emote.name!!, it, savedLocalEmotes, chatUrl, getEmoteBytes) },
+                            localDataLoader = emote.localData?.let { getLocalEmoteData(emote.name!!, it, savedLocalEmotes, chatUrl, getEmoteBytes) },
                             url1x = emote.url1x,
                             url2x = emote.url2x,
                             url3x = emote.url3x,
                             url4x = emote.url4x,
                             format = emote.format,
                             isAnimated = emote.isAnimated,
-                            size = Image.IMAGE_SIZE_EMOTE,
+                            isEmote = true,
                             thirdParty = emote.thirdParty,
                             start = previousImage.start,
                             end = previousImage.end
                         )
-                        if (!twitchEmotes.isNullOrEmpty()) {
+                        if (!chatEmotes.isNullOrEmpty()) {
                             val removed = value.length + 1
-                            twitchEmotes.forEach {
+                            chatEmotes.forEach {
                                 it.begin -= removed
                                 it.end -= removed
                             }
@@ -694,23 +1127,37 @@ object ChatAdapterUtils {
                                 override fun updateDrawState(ds: TextPaint) {}
                             }, builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
                         }
+                        builder.setSpan(
+                            ChatEmoteSpan(
+                                url = emote.url4x ?: emote.url3x ?: emote.url2x ?: emote.url1x,
+                                name = emote.name ?: value,
+                                format = emote.format,
+                                isAnimated = emote.isAnimated,
+                                source = emote.source,
+                                thirdParty = emote.thirdParty,
+                                emoteId = null
+                            ),
+                            builderIndex,
+                            builderIndex + 1,
+                            SPAN_EXCLUSIVE_EXCLUSIVE
+                        )
                         val image = Image(
-                            localData = emote.localData?.let { getLocalEmoteData(emote.name!!, it, savedLocalEmotes, chatUrl, getEmoteBytes) },
+                            localDataLoader = emote.localData?.let { getLocalEmoteData(emote.name!!, it, savedLocalEmotes, chatUrl, getEmoteBytes) },
                             url1x = emote.url1x,
                             url2x = emote.url2x,
                             url3x = emote.url3x,
                             url4x = emote.url4x,
                             format = emote.format,
                             isAnimated = emote.isAnimated,
-                            size = Image.IMAGE_SIZE_EMOTE,
+                            isEmote = true,
                             thirdParty = emote.thirdParty,
                             start = builderIndex,
                             end = builderIndex + 1
                         )
                         images.add(image)
-                        if (!twitchEmotes.isNullOrEmpty()) {
+                        if (!chatEmotes.isNullOrEmpty()) {
                             val removed = value.length - 1
-                            twitchEmotes.forEach {
+                            chatEmotes.forEach {
                                 it.begin -= removed
                                 it.end -= removed
                             }
@@ -720,23 +1167,106 @@ object ChatAdapterUtils {
                         continue
                     }
                 }
-                val twitchEmote = twitchEmotes?.firstOrNull()?.let { first ->
+                val concatenatedEmotes = concatenatedEmoteMatcher.split(value)
+                if (!concatenatedEmotes.isNullOrEmpty()) {
+                    val nonOverlayCount = concatenatedEmotes.count { !(it.isOverlayEmote && enableOverlayEmotes && previousImage != null) }
+                    val replacement = ".".repeat(nonOverlayCount.coerceAtLeast(1))
+                    builder.replace(builderIndex, builderIndex + value.length, replacement)
+                    builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + replacement.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                    var imageOffset = 0
+                    concatenatedEmotes.forEach { matchedEmote ->
+                        if (matchedEmote.isOverlayEmote && enableOverlayEmotes && previousImage != null) {
+                            previousImage.overlayEmote = Image(
+                                localDataLoader = matchedEmote.localData?.let { getLocalEmoteData(matchedEmote.name!!, it, savedLocalEmotes, chatUrl, getEmoteBytes) },
+                                url1x = matchedEmote.url1x,
+                                url2x = matchedEmote.url2x,
+                                url3x = matchedEmote.url3x,
+                                url4x = matchedEmote.url4x,
+                                format = matchedEmote.format,
+                                isAnimated = matchedEmote.isAnimated,
+                                isEmote = true,
+                                thirdParty = matchedEmote.thirdParty,
+                                start = previousImage.start,
+                                end = previousImage.end
+                            )
+                        } else {
+                            val imageStart = builderIndex + imageOffset
+                            if (imageClick != null) {
+                                builder.setSpan(object : ClickableSpan() {
+                                    override fun onClick(widget: View) {
+                                        imageClick(
+                                            matchedEmote.url4x ?: matchedEmote.url3x ?: matchedEmote.url2x ?: matchedEmote.url1x,
+                                            matchedEmote.name,
+                                            matchedEmote.format,
+                                            matchedEmote.isAnimated,
+                                            matchedEmote.source,
+                                            matchedEmote.thirdParty,
+                                            null
+                                        )
+                                    }
+
+                                    override fun updateDrawState(ds: TextPaint) {}
+                                }, imageStart, imageStart + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
+                            }
+                            builder.setSpan(
+                                ChatEmoteSpan(
+                                    url = matchedEmote.url4x ?: matchedEmote.url3x ?: matchedEmote.url2x ?: matchedEmote.url1x,
+                                    name = matchedEmote.name,
+                                    format = matchedEmote.format,
+                                    isAnimated = matchedEmote.isAnimated,
+                                    source = matchedEmote.source,
+                                    thirdParty = matchedEmote.thirdParty,
+                                    emoteId = null
+                                ),
+                                imageStart,
+                                imageStart + 1,
+                                SPAN_EXCLUSIVE_EXCLUSIVE
+                            )
+                            val image = Image(
+                                localDataLoader = matchedEmote.localData?.let { getLocalEmoteData(matchedEmote.name!!, it, savedLocalEmotes, chatUrl, getEmoteBytes) },
+                                url1x = matchedEmote.url1x,
+                                url2x = matchedEmote.url2x,
+                                url3x = matchedEmote.url3x,
+                                url4x = matchedEmote.url4x,
+                                format = matchedEmote.format,
+                                isAnimated = matchedEmote.isAnimated,
+                                isEmote = true,
+                                thirdParty = matchedEmote.thirdParty,
+                                start = imageStart,
+                                end = imageStart + 1
+                            )
+                            images.add(image)
+                            previousImage = image
+                            imageOffset += 1
+                        }
+                    }
+                    if (!chatEmotes.isNullOrEmpty()) {
+                        val removed = value.length - replacement.length
+                        chatEmotes.forEach {
+                            it.begin -= removed
+                            it.end -= removed
+                        }
+                    }
+                    builderIndex += replacement.length + 1
+                    continue
+                }
+                val chatEmote = chatEmotes?.firstOrNull()?.let { first ->
                     val messageIndex = builderIndex - startIndex
                     when {
                         first.begin == messageIndex -> first
                         first.begin < messageIndex -> {
-                            twitchEmotes.remove(first)
-                            twitchEmotes.firstOrNull()?.takeIf { it.begin == messageIndex }
+                            chatEmotes.remove(first)
+                            chatEmotes.firstOrNull()?.takeIf { it.begin == messageIndex }
                         }
                         else -> null
                     }
                 }
-                if (twitchEmote != null) {
-                    twitchEmotes.remove(twitchEmote)
+                if (chatEmote != null) {
+                    chatEmotes.remove(chatEmote)
                     builder.replace(builderIndex, builderIndex + value.length, ".")
                     builder.setSpan(ForegroundColorSpan(Color.TRANSPARENT), builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    val emote = localTwitchEmotes.find { emote -> emote.id == twitchEmote.id }?.let { emote ->
-                        TwitchEmote(
+                    val emote = localEmotesById[chatEmote.id]?.let { emote ->
+                        ChatEmote(
                             id = emote.id,
                             name = emote.name,
                             localData = emote.localData,
@@ -747,7 +1277,7 @@ object ChatAdapterUtils {
                             setId = emote.setId,
                             ownerId = emote.ownerId
                         )
-                    } ?: TwitchEmote(id = twitchEmote.id)
+                    } ?: chatEmote
                     if (imageClick != null) {
                         builder.setSpan(object : ClickableSpan() {
                             override fun onClick(widget: View) {
@@ -757,22 +1287,36 @@ object ChatAdapterUtils {
                             override fun updateDrawState(ds: TextPaint) {}
                         }, builderIndex, builderIndex + 1, SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
+                    builder.setSpan(
+                        ChatEmoteSpan(
+                            url = emote.url4x ?: emote.url3x ?: emote.url2x ?: emote.url1x ?: "https://files.kick.com/emotes/${emote.id}/fullsize",
+                            name = emote.name ?: value,
+                            format = emote.format,
+                            isAnimated = emote.isAnimated,
+                            source = null,
+                            thirdParty = null,
+                            emoteId = emote.id
+                        ),
+                        builderIndex,
+                        builderIndex + 1,
+                        SPAN_EXCLUSIVE_EXCLUSIVE
+                    )
                     val image = Image(
-                        localData = emote.localData?.let { getLocalEmoteData(emote.id!!, it, savedLocalTwitchEmotes, chatUrl, getEmoteBytes) },
+                        localDataLoader = emote.localData?.let { getLocalEmoteData(emote.id!!, it, savedLocalChatEmotes, chatUrl, getEmoteBytes) },
                         url1x = emote.url1x,
                         url2x = emote.url2x,
                         url3x = emote.url3x,
                         url4x = emote.url4x,
                         format = emote.format,
                         isAnimated = emote.isAnimated,
-                        size = Image.IMAGE_SIZE_EMOTE,
+                        isEmote = true,
                         start = builderIndex,
                         end = builderIndex + 1
                     )
                     images.add(image)
-                    if (twitchEmotes.isNotEmpty()) {
+                    if (!chatEmotes.isNullOrEmpty()) {
                         val removed = value.length - 1
-                        twitchEmotes.forEach {
+                        chatEmotes.forEach {
                             it.begin -= removed
                             it.end -= removed
                         }
@@ -781,12 +1325,15 @@ object ChatAdapterUtils {
                     builderIndex += 2
                     continue
                 }
-                if (Patterns.WEB_URL.matcher(value).matches()) {
-                    val url = if (value.startsWith("http")) value else "https://$value"
-                    builder.setSpan(URLSpan(url), builderIndex, builderIndex + value.length, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    previousImage = null
-                    builderIndex += value.length + 1
-                    continue
+                if ((value.startsWith("http://", true) || value.startsWith("https://", true) || (value.length > 3 && value.contains('.'))) && Patterns.WEB_URL.matcher(value).matches()) {
+                    val url = if (value.startsWith("http://", true) || value.startsWith("https://", true)) value else "https://$value"
+                    val scheme = android.net.Uri.parse(url).scheme?.lowercase(java.util.Locale.ROOT)
+                    if (scheme == "http" || scheme == "https") {
+                        builder.setSpan(URLSpan(url), builderIndex, builderIndex + value.length, SPAN_EXCLUSIVE_EXCLUSIVE)
+                        previousImage = null
+                        builderIndex += value.length + 1
+                        continue
+                    }
                 }
                 if (value.startsWith('@') && useBoldNames) {
                     builder.setSpan(StyleSpan(Typeface.BOLD), builderIndex, builderIndex + value.length, SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -808,8 +1355,9 @@ object ChatAdapterUtils {
         return wasMentioned
     }
 
-    private fun getLocalEmoteData(name: String, data: Pair<Long, Int>, savedLocalEmotes: MutableMap<String, ByteArray>, chatUrl: String?, getEmoteBytes: ((String, Pair<Long, Int>) -> ByteArray?)?): ByteArray? {
-        return savedLocalEmotes[name] ?: chatUrl?.let { url ->
+    private fun getLocalEmoteData(name: String, data: Pair<Long, Int>, savedLocalEmotes: MutableMap<String, ByteArray>, chatUrl: String?, getEmoteBytes: ((String, Pair<Long, Int>) -> ByteArray?)?): () -> ByteArray? = {
+        synchronized(savedLocalEmotes) {
+        savedLocalEmotes[name] ?: chatUrl?.let { url ->
             getEmoteBytes?.let { get ->
                 get(url, data)?.also {
                     if (savedLocalEmotes.size >= 100) {
@@ -819,157 +1367,63 @@ object ChatAdapterUtils {
                 }
             }
         }
-    }
-
-    private class ViewDrawableCallback(view: View) : Drawable.Callback {
-        private val viewRef = java.lang.ref.WeakReference(view)
-
-        override fun invalidateDrawable(who: Drawable) {
-            val view = viewRef.get() ?: return
-            if (view.isAttachedToWindow) {
-                view.invalidate()
-            }
-        }
-
-        override fun scheduleDrawable(who: Drawable, what: Runnable, `when`: Long) {
-            val view = viewRef.get() ?: return
-            val delayMs = (`when` - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
-            view.postDelayed(what, delayMs)
-        }
-
-        override fun unscheduleDrawable(who: Drawable, what: Runnable) {
-            viewRef.get()?.removeCallbacks(what)
         }
     }
 
-    private fun independentDrawable(fragment: Fragment, raw: Drawable): Drawable {
-        val cloned = if (fragment.isAdded) {
-            runCatching { raw.constantState?.newDrawable(fragment.resources) }.getOrNull()
-                ?.takeIf { raw !is Animatable || it is Animatable }
-        } else {
-            null
-        }
-        return (cloned ?: raw).mutate()
+    fun beginImageBinding(itemView: View) {
+        itemView.setTag(R.id.chat_image_binding, Any())
     }
 
-    fun bindAnimatedSpans(textView: android.widget.TextView, animateGifs: Boolean) {
-        if (!animateGifs) return
-        val spannable = textView.text as? android.text.Spannable ?: return
-        val spans = spannable.getSpans(0, spannable.length, android.text.style.ImageSpan::class.java)
-        for (span in spans) {
-            if ((span as? CenteredImageSpan)?.isAnimatedSpan == false) continue
-            val d = span.drawable ?: continue
-            if (d is LayerDrawable) {
-                var hasAnimatable = false
-                for (i in 0 until d.numberOfLayers) {
-                    if (d.getDrawable(i) is Animatable) {
-                        hasAnimatable = true
-                        break
-                    }
-                }
-                if (hasAnimatable) {
-                    val cb = ViewDrawableCallback(textView)
-                    (span as? CenteredImageSpan)?.drawableCallback = cb
-                    d.callback = cb
-                    for (i in 0 until d.numberOfLayers) {
-                        val layer = d.getDrawable(i) ?: continue
-                        layer.callback = d
-                        if (textView.isAttachedToWindow && layer is Animatable && !layer.isRunning) {
-                            layer.start()
-                        }
-                    }
-                }
-            } else if (d is Animatable) {
-                val cb = ViewDrawableCallback(textView)
-                (span as? CenteredImageSpan)?.drawableCallback = cb
-                d.callback = cb
-                if (textView.isAttachedToWindow && !d.isRunning) {
-                    d.start()
-                }
-            }
-        }
-        val paintSpans = spannable.getSpans(0, spannable.length, NamePaintImageSpan::class.java)
-        for (span in paintSpans) {
-            val d = span.drawable
-            if (d is Animatable) {
-                val cb = ViewDrawableCallback(textView)
-                span.drawableCallback = cb
-                d.callback = cb
-                if (textView.isAttachedToWindow && !d.isRunning) {
-                    d.start()
-                }
-            }
-        }
+    fun clearImageBinding(itemView: View) {
+        itemView.setTag(R.id.chat_image_binding, null)
     }
 
-    fun stopAnimatedSpans(textView: android.widget.TextView) {
-        val spannable = textView.text as? android.text.Spannable ?: return
-        val spans = spannable.getSpans(0, spannable.length, android.text.style.ImageSpan::class.java)
-        for (span in spans) {
-            val d = span.drawable ?: continue
-            if (d is LayerDrawable) {
-                for (i in 0 until d.numberOfLayers) {
-                    (d.getDrawable(i) as? Animatable)?.stop()
-                }
-                d.callback = null
-            } else if (d is Animatable) {
-                d.stop()
-                d.callback = null
-            }
-            (span as? CenteredImageSpan)?.drawableCallback = null
-        }
-        val paintSpans = spannable.getSpans(0, spannable.length, NamePaintImageSpan::class.java)
-        for (span in paintSpans) {
-            val d = span.drawable
-            if (d is Animatable) {
-                d.stop()
-                d.callback = null
-            }
-            span.drawableCallback = null
-        }
-    }
-
-    fun loadImages(fragment: Fragment, itemView: View, bind: (SpannableStringBuilder) -> Unit, images: List<Image>, imagePaint: NamePaint?, userName: String?, userNameStartIndex: Int?, backgroundColor: Int, imageLibrary: String?, builder: SpannableStringBuilder, translated: Boolean, emoteSize: Int, badgeSize: Int, gifSize: Int, emoteQuality: String, animateGifs: Boolean, enableOverlayEmotes: Boolean, chatMessage: ChatMessage, savedColors: HashMap<String, Int>, useReadableColors: Boolean, isLightTheme: Boolean, showLanguageDownloadDialog: (ChatMessage, String) -> Unit, hideErrors: Boolean) {
-        if (!fragment.isAdded) return
+    fun loadImages(fragment: Fragment, itemView: View, bind: (SpannableStringBuilder) -> Unit, images: List<Image>, imagePaint: NamePaint?, userName: String?, userNameStartIndex: Int?, backgroundColor: Int, builder: SpannableStringBuilder, emoteSize: Int, badgeSize: Int, emoteQuality: String, animateGifs: Boolean, enableOverlayEmotes: Boolean, animatedEmoteFps: Int = DEFAULT_ANIMATED_EMOTE_FPS) {
+        val bindingToken = itemView.getTag(R.id.chat_image_binding)
+        val isCurrentBinding = { fragment.isAdded && itemView.getTag(R.id.chat_image_binding) === bindingToken }
         if (imagePaint != null) {
-            if (imageLibrary == "0") {
-                val ctx = fragment.context ?: return
-                ctx.imageLoader.enqueue(
-                    ImageRequest.Builder(ctx).apply {
-                        data(imagePaint.imageUrl)
+            val paintUrl = imagePaint.imageUrl
+            val paintTargetSize = ((itemView as? android.widget.TextView)?.lineHeight?.takeIf { it > 0 } ?: badgeSize).coerceAtLeast(1)
+            try {
+                fragment.requireContext().imageLoader.enqueue(
+                    ImageRequest.Builder(fragment.requireContext()).apply {
+                        data(paintUrl)
+                        size(paintTargetSize, paintTargetSize)
+                        crossfade(false)
                         httpHeaders(NetworkHeaders.Builder().apply {
                             add("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
                         }.build())
                         target(
-                            onSuccess = {
-                                if (!fragment.isAdded) return@target
-                                independentDrawable(fragment, it.asDrawable(fragment.resources)).let { result ->
-                                    val span = NamePaintImageSpan(
-                                        userName!!,
-                                        imagePaint.shadows,
-                                        (itemView.background as? ColorDrawable)?.color,
-                                        backgroundColor,
-                                        result,
-                                    )
-                                    if (result is Animatable && animateGifs) {
-                                        val cb = ViewDrawableCallback(itemView)
-                                        span.drawableCallback = cb
-                                        result.callback = cb
-                                        if (itemView.isAttachedToWindow && !result.isRunning) {
-                                            result.start()
+                            onSuccess = onSuccess@{
+                                if (!isCurrentBinding()) return@onSuccess
+                                (it.asDrawable(fragment.resources)).let { loaded ->
+                                    val result = if (loaded is Animatable && animateGifs && MasterEmoteManager.isSyncEnabled) {
+                                        if (paintUrl != null) {
+                                            val key = ChatImageKey(paintUrl, paintTargetSize, isEmote = false, isAnimated = true)
+                                            val master = MasterEmoteManager.getOrCreateMaster(key, loaded, paintTargetSize, animatedEmoteFps)
+                                            ProxyEmoteDrawable(master, itemView).also { proxy ->
+                                                startAnimationIfOnScreen(proxy, itemView)
+                                            }
+                                        } else {
+                                            throttleAnimatedDrawable(loaded, itemView, animatedEmoteFps).also { anim ->
+                                                startAnimationIfOnScreen(anim, itemView)
+                                            }
                                         }
-                                    }
+                                    } else loaded
                                     try {
                                         builder.setSpan(
-                                            span,
+                                            NamePaintImageSpan(
+                                                userName!!,
+                                                imagePaint.shadows,
+                                                (itemView.background as? ColorDrawable)?.color,
+                                                backgroundColor,
+                                                result
+                                            ),
                                             userNameStartIndex!!,
                                             userNameStartIndex + userName.length,
                                             SPAN_EXCLUSIVE_EXCLUSIVE
                                         )
                                     } catch (e: IndexOutOfBoundsException) {
-                                    }
-                                    if (!translated && chatMessage.translatedMessage != null) {
-                                        addTranslation(chatMessage, builder, builder.length, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, hideErrors)
                                     }
                                     bind(builder)
                                 }
@@ -977,191 +1431,330 @@ object ChatAdapterUtils {
                         )
                     }.build()
                 )
-            } else {
-                Glide.with(fragment)
-                    .load(GlideUrl(imagePaint.imageUrl) { mapOf("User-Agent" to "Xtra/" + BuildConfig.VERSION_NAME) })
-                    .diskCacheStrategy(DiskCacheStrategy.DATA)
-                    .into(object : CustomTarget<Drawable>() {
-                        override fun onResourceReady(resource: Drawable, transition: Transition<in Drawable>?) {
-                            if (!fragment.isAdded) return
-                            val drawable = independentDrawable(fragment, resource)
-                            val span = NamePaintImageSpan(
-                                userName!!,
-                                imagePaint.shadows,
-                                (itemView.background as? ColorDrawable)?.color,
-                                backgroundColor,
-                                drawable,
-                            )
-                            if (drawable is Animatable && animateGifs) {
-                                val cb = ViewDrawableCallback(itemView)
-                                span.drawableCallback = cb
-                                drawable.callback = cb
-                                if (itemView.isAttachedToWindow && !drawable.isRunning) {
-                                    drawable.start()
-                                }
-                            }
-                            try {
-                                builder.setSpan(
-                                    span,
-                                    userNameStartIndex!!,
-                                    userNameStartIndex + userName.length,
-                                    SPAN_EXCLUSIVE_EXCLUSIVE
-                                )
-                            } catch (e: IndexOutOfBoundsException) {
-                            }
-                            if (!translated && chatMessage.translatedMessage != null) {
-                                addTranslation(chatMessage, builder, builder.length, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, hideErrors)
-                            }
-                            bind(builder)
-                        }
-
-                        override fun onLoadCleared(placeholder: Drawable?) {
-                        }
-                    })
+            } catch (t: Throwable) {
+                DiagnosticLogger.w("ChatAdapterUtils", "Failed to enqueue paint ImageRequest", t)
             }
         }
         images.forEach { image ->
-            loadImage(imageLibrary, fragment, image, emoteQuality) { rawResult ->
-                if (!fragment.isAdded) return@loadImage
-                val result = independentDrawable(fragment, rawResult)
-                val imageSize = when (image.size) {
-                    Image.IMAGE_SIZE_EMOTE -> emoteSize
-                    Image.IMAGE_SIZE_GIF -> gifSize
-                    else -> badgeSize
-                }
-                val widthRatio = result.intrinsicWidth.toFloat() / result.intrinsicHeight.toFloat()
-                val size = if (widthRatio == 1f) {
-                    imageSize to imageSize
-                } else {
-                    (imageSize * widthRatio).toInt() to imageSize
-                }
-                result.setBounds(0, 0, size.first, size.second)
-                val shouldAnimate = image.isAnimated && animateGifs
-                if (image.overlayEmote != null) {
-                    val drawables = arrayOf(result)
-                    nextOverlayEmote(imageLibrary, fragment, drawables, image.overlayEmote!!, image, itemView, bind, builder, translated, emoteSize, emoteQuality, animateGifs, enableOverlayEmotes, chatMessage, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, hideErrors)
-                } else {
-                    val span = CenteredImageSpan(result, isAnimatedSpan = shouldAnimate)
-                    if (result is Animatable && shouldAnimate) {
-                        val cb = ViewDrawableCallback(itemView)
-                        span.drawableCallback = cb
-                        result.callback = cb
-                        if (itemView.isAttachedToWindow && !result.isRunning) {
-                            result.start()
-                        }
+            val imageSize = if (image.isEmote) {
+                emoteSize
+            } else {
+                badgeSize
+            }
+            loadImage(fragment, image, emoteQuality, imageSize, itemView, animatedEmoteFps, animateGifs, isCurrentBinding) { loaded ->
+                if (!isCurrentBinding()) return@loadImage
+                if (loaded != null) {
+                    val result = prepareDrawableForChat(fragment, loaded, imageSize, itemView, animateGifs, animatedEmoteFps)
+                    if (image.overlayEmote != null) {
+                        val drawables = arrayOf(result)
+                        nextOverlayEmote(fragment, drawables, image.overlayEmote!!, image, itemView, bind, builder, emoteSize, emoteQuality, animateGifs, enableOverlayEmotes, animatedEmoteFps, isCurrentBinding)
+                    } else {
+                        replaceImageSpan(builder, image.start, image.end, CenteredImageSpan(result))
+                        bind(builder)
                     }
-                    builder.setSpan(span, image.start, image.end, SPAN_EXCLUSIVE_EXCLUSIVE)
-                    if (!translated && chatMessage.translatedMessage != null) {
-                        addTranslation(chatMessage, builder, builder.length, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, hideErrors)
-                    }
+                } else {
+                    removeImageSpan(builder, image.start, image.end)
                     bind(builder)
                 }
             }
         }
     }
 
-    private fun nextOverlayEmote(imageLibrary: String?, fragment: Fragment, drawables: Array<Drawable>, image: Image, bottomImage: Image, itemView: View, bind: (SpannableStringBuilder) -> Unit, builder: SpannableStringBuilder, translated: Boolean, emoteSize: Int, emoteQuality: String, animateGifs: Boolean, enableOverlayEmotes: Boolean, chatMessage: ChatMessage, savedColors: HashMap<String, Int>, useReadableColors: Boolean, isLightTheme: Boolean, showLanguageDownloadDialog: (ChatMessage, String) -> Unit, hideErrors: Boolean) {
-        loadImage(imageLibrary, fragment, image, emoteQuality) { rawResult ->
-            if (!fragment.isAdded) return@loadImage
-            val result = independentDrawable(fragment, rawResult)
-            val widthRatio = result.intrinsicWidth.toFloat() / result.intrinsicHeight.toFloat()
-            val size = if (widthRatio == 1f) {
-                emoteSize to emoteSize
+    private fun nextOverlayEmote(fragment: Fragment, drawables: Array<Drawable>, image: Image, bottomImage: Image, itemView: View, bind: (SpannableStringBuilder) -> Unit, builder: SpannableStringBuilder, emoteSize: Int, emoteQuality: String, animateGifs: Boolean, enableOverlayEmotes: Boolean, animatedEmoteFps: Int, isCurrentBinding: () -> Boolean) {
+        loadImage(fragment, image, emoteQuality, emoteSize, itemView, animatedEmoteFps, animateGifs, isCurrentBinding) { loaded ->
+            if (!isCurrentBinding()) return@loadImage
+            val array = if (loaded != null) {
+                val result = prepareDrawableForChat(fragment, loaded, emoteSize, itemView, animateGifs, animatedEmoteFps)
+                drawables.plus(result)
             } else {
-                (emoteSize * widthRatio).toInt() to emoteSize
+                drawables
             }
-            result.setBounds(0, 0, size.first, size.second)
-            val array = drawables.plus(result)
             if (image.overlayEmote != null) {
-                nextOverlayEmote(imageLibrary, fragment, array, image.overlayEmote!!, bottomImage, itemView, bind, builder, translated, emoteSize, emoteQuality, animateGifs, enableOverlayEmotes, chatMessage, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, hideErrors)
-            } else {
+                nextOverlayEmote(fragment, array, image.overlayEmote!!, bottomImage, itemView, bind, builder, emoteSize, emoteQuality, animateGifs, enableOverlayEmotes, animatedEmoteFps, isCurrentBinding)
+            } else if (array.isNotEmpty()) {
                 val layer = LayerDrawable(array)
                 val width = array.maxOf { it.bounds.right }
                 val height = array.maxOf { it.bounds.bottom }
                 layer.setBounds(0, 0, width, height)
-                val hasAnimatedLayer = animateGifs && array.any { it is Animatable }
-                val span = CenteredImageSpan(layer, isAnimatedSpan = hasAnimatedLayer)
-                if (hasAnimatedLayer) {
-                    val cb = ViewDrawableCallback(itemView)
-                    span.drawableCallback = cb
-                    layer.callback = cb
-                    for (i in 0 until layer.numberOfLayers) {
-                        val child = layer.getDrawable(i) ?: continue
-                        child.callback = layer
-                        if (itemView.isAttachedToWindow && child is Animatable && !child.isRunning) {
-                            child.start()
-                        }
-                    }
-                }
-                builder.setSpan(span, bottomImage.start, bottomImage.end, SPAN_EXCLUSIVE_EXCLUSIVE)
-                if (!translated && chatMessage.translatedMessage != null) {
-                    addTranslation(chatMessage, builder, builder.length, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, hideErrors)
-                }
+                replaceImageSpan(builder, bottomImage.start, bottomImage.end, CenteredImageSpan(layer))
+                bind(builder)
+            } else {
+                removeImageSpan(builder, bottomImage.start, bottomImage.end)
                 bind(builder)
             }
         }
     }
 
-    private fun loadImage(imageLibrary: String?, fragment: Fragment, image: Image, emoteQuality: String, onLoaded: (Drawable) -> Unit) {
-        if (!fragment.isAdded) return
-        if (imageLibrary == "0" || (imageLibrary == "1" && !image.format.equals("webp", true))) {
-            loadCoil(fragment, image, emoteQuality, onLoaded)
+    private fun loadImage(
+        fragment: Fragment,
+        image: Image,
+        emoteQuality: String,
+        targetHeight: Int,
+        itemView: View,
+        animatedEmoteFps: Int,
+        animateGifs: Boolean,
+        isCurrentBinding: () -> Boolean,
+        onLoaded: (Drawable?) -> Unit,
+    ) {
+        if (!isCurrentBinding()) return
+        if (targetHeight <= 0) {
+            onLoaded(null)
+            return
+        }
+        val isAnimated = (image.isAnimated || image.format.equals("gif", true))
+        val isSyncCandidate = isAnimated && animateGifs && image.isEmote && MasterEmoteManager.isSyncEnabled
+
+        image.localDataLoader?.let { load ->
+            fragment.viewLifecycleOwner.lifecycleScope.launch {
+                val source = withContext(Dispatchers.IO) {
+                    runCatching { load() }.getOrNull()
+                }
+                if (!isCurrentBinding()) return@launch
+                if (source == null) {
+                    onLoaded(null)
+                    return@launch
+                }
+                loadImageUncached(fragment, image, source, targetHeight) { onLoaded(it) }
+            }
+            return
+        }
+        val source = resolveImageSource(image, emoteQuality)
+        if (source == null) {
+            onLoaded(null)
+            return
+        }
+        val key = createChatImageKey(image, source, targetHeight)
+        if (key != null) {
+            if (isSyncCandidate) {
+                val existingMaster = MasterEmoteManager.getMaster(key)
+                if (existingMaster != null) {
+                    onLoaded(ProxyEmoteDrawable(existingMaster, itemView))
+                    return
+                }
+
+                chatImageCoordinator.load(
+                    key = key,
+                    startLoad = { complete ->
+                        loadImageUncached(fragment, image, source, targetHeight) { result ->
+                            complete(result)
+                        }
+                    },
+                    callback = callback@{ rawDrawable ->
+                        if (!isCurrentBinding()) return@callback
+                        if (rawDrawable != null) {
+                            if (rawDrawable is Animatable) {
+                                val master = MasterEmoteManager.getOrCreateMaster(key, rawDrawable, targetHeight, animatedEmoteFps)
+                                onLoaded(ProxyEmoteDrawable(master, itemView))
+                            } else {
+                                onLoaded(cloneDrawableForBind(fragment, rawDrawable))
+                            }
+                        } else {
+                            onLoaded(null)
+                        }
+                    },
+                )
+                return
+            }
+
+            chatImageCoordinator.load(
+                key = key,
+                startLoad = { complete ->
+                    loadImageUncached(fragment, image, source, targetHeight) { result ->
+                        complete(result)
+                    }
+                },
+                callback = callback@{ cached ->
+                    if (!isCurrentBinding()) return@callback
+                    if (cached != null) {
+                        onLoaded(cloneDrawableForBind(fragment, cached))
+                    } else {
+                        onLoaded(null)
+                    }
+                },
+            )
         } else {
-            loadGlide(fragment, image, emoteQuality, onLoaded)
+            loadImageUncached(fragment, image, source, targetHeight) { result ->
+                onLoaded(result)
+            }
         }
     }
 
-    private fun loadCoil(fragment: Fragment, image: Image, emoteQuality: String, onLoaded: (Drawable) -> Unit) {
-        val ctx = fragment.context ?: return
-        ctx.imageLoader.enqueue(
-            ImageRequest.Builder(ctx).apply {
-                data(image.localData ?: when (emoteQuality) {
-                    "4" -> image.url4x ?: image.url3x ?: image.url2x ?: image.url1x
-                    "3" -> image.url3x ?: image.url2x ?: image.url1x
-                    "2" -> image.url2x ?: image.url1x
-                    else -> image.url1x
-                })
-                if (image.circleCrop) {
-                    transformations(CircleCropTransformation())
-                }
-                if (image.thirdParty) {
-                    httpHeaders(NetworkHeaders.Builder().apply {
-                        add("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
-                    }.build())
-                }
-                target(
-                    onSuccess = {
-                        if (!fragment.isAdded) return@target
-                        onLoaded(it.asDrawable(fragment.resources))
-                    },
-                )
-            }.build()
+    private fun loadImageUncached(fragment: Fragment, image: Image, source: Any, targetHeight: Int, onLoaded: (Drawable?) -> Unit) {
+        if (targetHeight <= 0 || !fragment.isAdded || fragment.context == null) {
+            onLoaded(null)
+            return
+        }
+        loadCoil(fragment, image, source, targetHeight, onLoaded)
+    }
+
+    private fun loadCoil(fragment: Fragment, image: Image, source: Any, targetHeight: Int, onLoaded: (Drawable?) -> Unit) {
+        val context = fragment.context ?: run {
+            onLoaded(null)
+            return
+        }
+        val safeTargetHeight = targetHeight.coerceAtLeast(1)
+        try {
+            val resources = context.resources
+            context.imageLoader.enqueue(
+                ImageRequest.Builder(context).apply {
+                    data(source)
+                    size(safeTargetHeight, safeTargetHeight)
+                    crossfade(false)
+                    if (source is String && source.startsWith("http", ignoreCase = true)) {
+                        val headers = if (source.contains(".kick.com", ignoreCase = true)) {
+                            KICK_COIL_HEADERS
+                        } else {
+                            BASE_COIL_HEADERS
+                        }
+                        httpHeaders(headers)
+                    }
+                    target(
+                        onError = {
+                            onLoaded(null)
+                        },
+                        onSuccess = {
+                            onLoaded((it.asDrawable(resources)))
+                        },
+                    )
+                    listener(
+                        onError = { _, _ -> },
+                        onCancel = {
+                            onLoaded(null)
+                        }
+                    )
+                }.build()
+            )
+        } catch (t: Throwable) {
+            DiagnosticLogger.w("ChatAdapterUtils", "Failed to enqueue Coil request", t)
+            onLoaded(null)
+        }
+    }
+
+    private fun cloneDrawableForBind(fragment: Fragment, drawable: Drawable): Drawable {
+        if (drawable is ProxyEmoteDrawable) return drawable
+        val resources = try {
+            if (fragment.isAdded) fragment.resources else null
+        } catch (_: Throwable) {
+            null
+        }
+        return (resources?.let { drawable.constantState?.newDrawable(it) }
+            ?: drawable.constantState?.newDrawable()
+            ?: drawable).mutate()
+    }
+
+    private fun prepareDrawableForChat(
+        fragment: Fragment,
+        drawable: Drawable,
+        targetHeight: Int,
+        itemView: View,
+        animateGifs: Boolean,
+        animatedEmoteFps: Int,
+    ): Drawable {
+        if (drawable is ProxyEmoteDrawable) {
+            startAnimationIfOnScreen(drawable, itemView)
+            return drawable
+        }
+        val safeTargetHeight = targetHeight.coerceAtLeast(1)
+        val result = cloneDrawableForBind(fragment, drawable)
+        val intrinsicWidth = result.intrinsicWidth.takeIf { it > 0 } ?: safeTargetHeight
+        val intrinsicHeight = result.intrinsicHeight.takeIf { it > 0 } ?: safeTargetHeight
+        val widthRatio = intrinsicWidth.toFloat() / intrinsicHeight.toFloat()
+        val width = if (widthRatio == 1f) {
+            safeTargetHeight
+        } else {
+            (safeTargetHeight * widthRatio).toInt().coerceAtLeast(1)
+        }
+        result.setBounds(0, 0, width, safeTargetHeight)
+        if (result is Animatable && animateGifs) {
+            return throttleAnimatedDrawable(result, itemView, animatedEmoteFps).also {
+                startAnimationIfOnScreen(it, itemView)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Starts an animated chat drawable only while its row is on screen.
+     *
+     * Rows recycle while their emotes are still downloading, and ChatAdapter's
+     * onViewDetachedFromWindow has already run by the time a late image arrives. Starting the
+     * animation unconditionally leaves it decoding frames and rescheduling itself through
+     * [View.postDelayed] forever, for a row nobody can see. ChatAdapter.onViewAttachedToWindow
+     * starts the animation if the row scrolls back into view.
+     */
+    private fun startAnimationIfOnScreen(drawable: Drawable, itemView: View) {
+        if (itemView.isAttachedToWindow && itemView.isShown) {
+            (drawable as? Animatable)?.start()
+        }
+    }
+
+    private fun createChatImageKey(image: Image, source: Any, targetHeight: Int): ChatImageKey? {
+        // Local payloads have no stable URL to key on; view size must be positive.
+        // Animated images ARE keyed so the coordinator deduplicates in-flight
+        // decodes. Its completion path still refuses to cache Animatable
+        // drawables and each bind clones via cloneDrawableForBind, so no mutable
+        // drawable is ever shared across rows.
+        if (image.localData != null || image.localDataLoader != null || targetHeight <= 0) {
+            return null
+        }
+        val sourceString = source as? String ?: return null
+        return ChatImageKey(
+            source = sourceString,
+            targetHeight = targetHeight,
+            isEmote = image.isEmote,
+            isAnimated = image.isAnimated || image.format.equals("gif", true),
         )
     }
 
-    private fun loadGlide(fragment: Fragment, image: Image, emoteQuality: String, onLoaded: (Drawable) -> Unit) {
-        if (!fragment.isAdded) return
-        Glide.with(fragment)
-            .load(image.localData ?: when (emoteQuality) {
+    private fun resolveImageSource(image: Image, emoteQuality: String): Any? {
+        return image.localData ?: if (image.isEmote) {
+            when (emoteQuality) {
                 "4" -> image.url4x ?: image.url3x ?: image.url2x ?: image.url1x
                 "3" -> image.url3x ?: image.url2x ?: image.url1x
                 "2" -> image.url2x ?: image.url1x
                 else -> image.url1x
-            }.let {
-                if (image.thirdParty) {
-                    GlideUrl(it) { mapOf("User-Agent" to "Xtra/" + BuildConfig.VERSION_NAME) }
-                } else it
-            })
-            .let { if (image.circleCrop) it.circleCrop() else it }
-            .diskCacheStrategy(DiskCacheStrategy.DATA)
-            .into(object : CustomTarget<Drawable>() {
-                override fun onResourceReady(resource: Drawable, transition: Transition<in Drawable>?) {
-                    if (!fragment.isAdded) return
-                    onLoaded(resource)
-                }
-
-                override fun onLoadCleared(placeholder: Drawable?) {
-                }
-            })
+            }
+        } else {
+            image.url4x ?: image.url3x ?: image.url2x ?: image.url1x
+        }
     }
+
+    fun startSpanAnimations(text: CharSequence?) {
+        val spannable = text as? android.text.Spannable ?: return
+        val imageSpans = spannable.getSpans<ImageSpan>()
+        for (span in imageSpans) {
+            val drawable = span.drawable
+            if (drawable is Animatable) {
+                drawable.start()
+            } else if (drawable is LayerDrawable) {
+                for (i in 0 until drawable.numberOfLayers) {
+                    (drawable.getDrawable(i) as? Animatable)?.start()
+                }
+            }
+        }
+        val namePaintSpans = spannable.getSpans<NamePaintImageSpan>()
+        for (span in namePaintSpans) {
+            (span.drawable as? Animatable)?.start()
+        }
+    }
+
+    fun stopSpanAnimations(text: CharSequence?) {
+        val spannable = text as? android.text.Spannable ?: return
+        val imageSpans = spannable.getSpans<ImageSpan>()
+        for (span in imageSpans) {
+            val drawable = span.drawable
+            if (drawable is Animatable) {
+                drawable.stop()
+            } else if (drawable is LayerDrawable) {
+                for (i in 0 until drawable.numberOfLayers) {
+                    (drawable.getDrawable(i) as? Animatable)?.stop()
+                }
+            }
+        }
+        val namePaintSpans = spannable.getSpans<NamePaintImageSpan>()
+        for (span in namePaintSpans) {
+            (span.drawable as? Animatable)?.stop()
+        }
+    }
+
 }

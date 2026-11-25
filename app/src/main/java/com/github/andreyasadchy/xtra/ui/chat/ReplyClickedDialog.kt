@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -12,36 +11,35 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.content.ContextCompat.getSystemService
+import com.github.andreyasadchy.xtra.util.bundleOf
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.github.andreyasadchy.xtra.ui.view.SafeLinearLayoutManager
+import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.databinding.DialogChatMessageClickBinding
 import com.github.andreyasadchy.xtra.model.chat.ChatMessage
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
-import com.google.mlkit.nl.translate.TranslateLanguage
-import java.util.Locale
 
 class ReplyClickedDialog : BottomSheetDialogFragment() {
 
     interface OnButtonClickListener {
         fun onCreateReplyClickedChatAdapter(): ReplyClickedChatAdapter?
+        fun onLoadReplyThreadHistory(selectedMessage: ChatMessage, historyStartTimeMs: Long)
         fun onReplyClicked(replyId: String?, userLogin: String?, userName: String?, message: String?)
         fun onCopyMessageClicked(message: String)
-        fun onTranslateMessageClicked(chatMessage: ChatMessage, languageTag: String?)
     }
 
     companion object {
         private const val KEY_MESSAGING = "messaging"
-        private var selectedLanguage: String? = null
-
+        private const val THREAD_HISTORY_WINDOW_MS = 6L * 60L * 60L * 1000L
         fun newInstance(messagingEnabled: Boolean): ReplyClickedDialog {
             return ReplyClickedDialog().apply {
-                arguments = Bundle().apply {
-                    putBoolean(KEY_MESSAGING, messagingEnabled)
-                }
+                arguments = bundleOf(
+                    KEY_MESSAGING to messagingEnabled,
+                )
             }
         }
     }
@@ -53,6 +51,9 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
     var adapter: ReplyClickedChatAdapter? = null
     private var isChatTouched = false
     private var messageLimit: Int? = null
+    private var isLoadingHistory = false
+    private var threadHistoryExhausted = false
+    private var nextHistoryCursorMs: Long? = null
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
@@ -71,11 +72,15 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
         behavior.skipCollapsed = true
         behavior.state = BottomSheetBehavior.STATE_EXPANDED
         with(binding) {
+            closeButton.setOnClickListener { dismiss() }
+            primaryActionLayout.visibility = View.GONE
+            historyHeaderLayout.visibility = View.GONE
+            historyDate.visibility = View.GONE
             adapter = listener.onCreateReplyClickedChatAdapter()
             recyclerView.let {
                 it.adapter = adapter
                 it.itemAnimator = null
-                it.layoutManager = LinearLayoutManager(context).apply { stackFromEnd = true }
+                it.layoutManager = SafeLinearLayoutManager(context).apply { stackFromEnd = true }
                 it.setOnTouchListener(object : View.OnTouchListener {
                     override fun onTouch(v: View, event: MotionEvent): Boolean {
                         when (event.action) {
@@ -90,6 +95,14 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
                         super.onScrollStateChanged(recyclerView, newState)
                         isChatTouched = newState == RecyclerView.SCROLL_STATE_DRAGGING
                     }
+
+                    override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                        super.onScrolled(recyclerView, dx, dy)
+                        val firstVisible = (recyclerView.layoutManager as? LinearLayoutManager)?.findFirstVisibleItemPosition() ?: return
+                        if (dy < 0 && firstVisible <= 3) {
+                            requestMoreHistory()
+                        }
+                    }
                 })
             }
             adapter?.let { adapter ->
@@ -99,9 +112,11 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
                         synchronized(adapter.messages) {
                             adapter.messages.indexOf(it).takeIf { it != -1 }
                         }?.let {
-                            (recyclerView.layoutManager?.findViewByPosition(it) as? TextView)?.let {
-                                adapter.updateBackground(previousSelectedMessage, it)
-                            } ?: adapter.notifyItemChanged(it)
+                            recyclerView.layoutManager?.findViewByPosition(it)
+                                ?.findViewById<TextView>(R.id.chatMessageText)
+                                ?.let { textView ->
+                                    adapter.updateBackground(previousSelectedMessage, textView)
+                                } ?: adapter.notifyItemChanged(it)
                         }
                     }
                 }
@@ -112,11 +127,37 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
                     }?.let {
                         binding.recyclerView.scrollToPosition(it)
                     }
+                    nextHistoryCursorMs = (selectedMessage.timestamp ?: System.currentTimeMillis()) + THREAD_HISTORY_WINDOW_MS
+                    requestMoreHistory()
                 }
             }
-            if (requireContext().prefs().getBoolean(C.DEBUG_CHAT_FULL_MSG, false)) {
+            if (requireContext().prefs().getBoolean(C.DEBUG_CHAT_FULLMSG, false)) {
                 copyFullMsg.visibility = View.VISIBLE
             }
+        }
+    }
+
+    private fun requestMoreHistory() {
+        val adapter = adapter ?: return
+        val selectedMessage = adapter.selectedMessage ?: return
+        if (isLoadingHistory || threadHistoryExhausted) {
+            return
+        }
+        val currentCursor = nextHistoryCursorMs ?: ((selectedMessage.timestamp ?: System.currentTimeMillis()) + THREAD_HISTORY_WINDOW_MS)
+        val historyStartTimeMs = (currentCursor - THREAD_HISTORY_WINDOW_MS).coerceAtLeast(0L)
+        nextHistoryCursorMs = historyStartTimeMs
+        isLoadingHistory = true
+        if (historyStartTimeMs == 0L) {
+            threadHistoryExhausted = true
+        }
+        listener.onLoadReplyThreadHistory(selectedMessage, historyStartTimeMs)
+    }
+
+    fun onThreadHistoryLoaded(requestStartTimeMs: Long, messages: List<ChatMessage>) {
+        addMessages(messages)
+        isLoadingHistory = false
+        if (messages.isEmpty() && requestStartTimeMs == 0L) {
+            threadHistoryExhausted = true
         }
     }
 
@@ -151,33 +192,8 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
                 clipboard?.setPrimaryClip(ClipData.newPlainText("label", chatMessage.fullMsg))
                 dismiss()
             }
-            if (requireContext().prefs().getBoolean(C.CHAT_TRANSLATE, false) && (chatMessage.message != null || chatMessage.systemMsg != null) && Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a") {
-                translateMessage.visibility = View.VISIBLE
-                translateMessage.setOnClickListener {
-                    listener.onTranslateMessageClicked(chatMessage, null)
-                }
-                translateMessageSelectLanguage.visibility = View.VISIBLE
-                translateMessageSelectLanguage.setOnClickListener {
-                    val languages = TranslateLanguage.getAllLanguages()
-                    val names = languages.map { Locale.forLanguageTag(it).displayName }.toTypedArray()
-                    requireContext().getAlertDialogBuilder()
-                        .setSingleChoiceItems(names, languages.indexOf(selectedLanguage)) { _, which ->
-                            languages.getOrNull(which)?.let { language ->
-                                selectedLanguage = language
-                            }
-                        }
-                        .setPositiveButton(android.R.string.ok) { _, _ ->
-                            selectedLanguage?.let {
-                                listener.onTranslateMessageClicked(chatMessage, it)
-                            }
-                        }
-                        .setNegativeButton(getString(android.R.string.cancel), null)
-                        .show()
-                }
-            } else {
-                translateMessage.visibility = View.GONE
-                translateMessageSelectLanguage.visibility = View.GONE
-            }
+            translateMessage.visibility = View.GONE
+            translateMessageSelectLanguage.visibility = View.GONE
         }
     }
 
@@ -195,21 +211,23 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
         }
     }
 
-    fun updateTranslation(chatMessage: ChatMessage, previousTranslation: String?) {
+    fun updateMessage(message: ChatMessage) {
         adapter?.let { adapter ->
-            synchronized(adapter.messages) {
-                adapter.messages.indexOf(chatMessage).takeIf { it != -1 }
-            }?.let {
-                (binding.recyclerView.layoutManager?.findViewByPosition(it) as? TextView)?.let {
-                    adapter.updateTranslation(chatMessage, it, previousTranslation)
-                } ?: adapter.notifyItemChanged(it)
+            val updatedIndex = synchronized(adapter.messages) {
+                adapter.messages.indexOfLast { it.id != null && it.id == message.id }.takeIf { it != -1 }?.also { index ->
+                    adapter.messages[index] = message
+                    if (adapter.selectedMessage?.id == message.id) {
+                        adapter.selectedMessage = message
+                    }
+                }
             }
+            updatedIndex?.let { adapter.notifyItemChanged(it) }
         }
     }
 
     fun newMessage(message: ChatMessage) {
         adapter?.let { adapter ->
-            if ((message.reply?.threadParentId == adapter.threadParentId || message.id == adapter.threadParentId) && message.type != ChatMessage.REPLY_MESSAGE) {
+            if ((message.reply?.threadParentId == adapter.threadParentId || message.id == adapter.threadParentId) && !message.isReply) {
                 synchronized(adapter.messages) {
                     if (adapter.messages.size >= (messageLimit ?: requireContext().prefs().getInt(C.CHAT_LIMIT, 600).also { messageLimit = it })) {
                         adapter.messages.removeAt(0)
@@ -231,8 +249,13 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
             synchronized(adapter.messages) {
                 val left = (messageLimit ?: requireContext().prefs().getInt(C.CHAT_LIMIT, 600).also { messageLimit = it }) - adapter.messages.size
                 if (left > 0) {
+                    val existingKeys = adapter.messages.mapTo(mutableSetOf()) { message ->
+                        message.id ?: "${message.timestamp}:${message.userLogin}:${message.message}:${message.systemMsg}"
+                    }
                     val items = messages.filter { message ->
-                        (message.reply?.threadParentId == adapter.threadParentId || message.id == adapter.threadParentId) && message.type != ChatMessage.REPLY_MESSAGE
+                        (message.reply?.threadParentId == adapter.threadParentId || message.id == adapter.threadParentId) &&
+                            !message.isReply &&
+                            existingKeys.add(message.id ?: "${message.timestamp}:${message.userLogin}:${message.message}:${message.systemMsg}")
                     }.takeLast(left)
                     adapter.messages.addAll(0, items)
                     adapter.notifyItemRangeInserted(0, items.size)
@@ -259,6 +282,9 @@ class ReplyClickedDialog : BottomSheetDialogFragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        isLoadingHistory = false
+        threadHistoryExhausted = false
+        nextHistoryCursorMs = null
         _binding = null
     }
 }

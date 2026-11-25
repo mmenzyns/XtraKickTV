@@ -2,219 +2,72 @@ package com.github.andreyasadchy.xtra.repository.datasource
 
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
-import com.github.andreyasadchy.xtra.graphql.type.ClipsPeriod
-import com.github.andreyasadchy.xtra.graphql.type.Language
+import com.github.andreyasadchy.xtra.model.kick.ClipsPeriod
 import com.github.andreyasadchy.xtra.model.ui.Clip
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
-import com.github.andreyasadchy.xtra.util.C
-import kotlin.math.max
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import kotlinx.coroutines.CancellationException
+import java.io.IOException
 
 class GameClipsDataSource(
     private val gameId: String?,
     private val gameSlug: String?,
     private val gameName: String?,
-    private val gqlQueryLanguages: List<Language>?,
+    private val sort: String?,
     private val gqlQueryPeriod: ClipsPeriod?,
-    private val gqlLanguages: List<String>?,
     private val gqlPeriod: String?,
     private val startedAt: String?,
     private val endedAt: String?,
-    private val gqlHeaders: Map<String, String>,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixHeaders: Map<String, String>,
-    private val helixRepository: HelixRepository,
-    private val enableIntegrity: Boolean,
-    private val networkLibrary: String?,
-) : PagingSource<Int, Clip>() {
-    private var api: String? = null
-    private var offset: String? = null
+    private val kickRepository: KickRepository,
+) : PagingSource<String, Clip>() {
 
-    override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Clip> {
-        return if (!offset.isNullOrBlank()) {
-            try {
-                loadFromApi(params)
-            } catch (e: Exception) {
-                LoadResult.Error(e)
-            }
-        } else {
-            try {
-                api = C.GQL
-                loadFromApi(params)
-            } catch (e: Exception) {
-                try {
-                    api = C.HELIX
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    try {
-                        api = C.GQL_PERSISTED_QUERY
-                        loadFromApi(params)
-                    } catch (e: Exception) {
-                        LoadResult.Error(e)
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun loadFromApi(params: LoadParams<Int>): LoadResult<Int, Clip> {
-        return when (api) {
-            C.GQL -> gqlQueryLoad(params)
-            C.GQL_PERSISTED_QUERY -> gqlLoad(params)
-            C.HELIX -> if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank() && gqlQueryLanguages.isNullOrEmpty() && gqlLanguages.isNullOrEmpty()) helixLoad(params) else throw Exception()
-            else -> throw Exception()
-        }
-    }
-
-    private suspend fun gqlQueryLoad(params: LoadParams<Int>): LoadResult<Int, Clip> {
-        val response = graphQLRepository.loadQueryGameClips(
-            networkLibrary = networkLibrary,
-            headers = gqlHeaders,
-            id = gameId,
-            slug = gameSlug.takeIf { gameId.isNullOrBlank() },
-            name = gameName.takeIf { gameId.isNullOrBlank() && gameSlug.isNullOrBlank() },
-            languages = gqlQueryLanguages,
-            period = gqlQueryPeriod,
-            first = params.loadSize,
-            after = offset
-        )
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.game!!.clips!!
-        val items = data.edges!!
-        val list = items.mapNotNull { item ->
-            item?.node?.let {
-                Clip(
-                    id = it.slug,
-                    channelId = it.broadcaster?.id,
-                    channelLogin = it.broadcaster?.login,
-                    channelName = it.broadcaster?.displayName,
-                    channelImageURL = it.broadcaster?.profileImageURL,
-                    gameId = gameId,
-                    gameSlug = gameSlug,
-                    gameName = gameName,
-                    title = it.title,
-                    thumbnailURL = it.thumbnailURL,
-                    createdAt = it.createdAt?.toString(),
-                    viewCount = it.viewCount,
-                    durationSeconds = it.durationSeconds,
-                    videoId = it.video?.id,
-                    videoOffsetSeconds = if (it.videoOffsetSeconds != null && it.durationSeconds != null) {
-                        max(it.videoOffsetSeconds - it.durationSeconds, 0)
-                    } else {
-                        it.videoOffsetSeconds
-                    },
-                    videoCreatedAt = it.video?.createdAt?.toString(),
-                    videoAnimatedPreviewURL = it.video?.animatedPreviewURL,
-                )
-            }
-        }
-        offset = items.lastOrNull()?.cursor?.toString()
-        val nextPage = data.pageInfo?.hasNextPage != false
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    private suspend fun gqlLoad(params: LoadParams<Int>): LoadResult<Int, Clip> {
-        val response = graphQLRepository.loadGameClips(networkLibrary, gqlHeaders, gameSlug, gqlPeriod, gqlLanguages, params.loadSize, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.game.clips
-        val items = data.edges
-        val list = items.map { item ->
-            item.node.let {
-                Clip(
-                    id = it.slug,
-                    channelId = it.broadcaster?.id,
-                    channelLogin = it.broadcaster?.login,
-                    channelName = it.broadcaster?.displayName,
-                    channelImageURL = it.broadcaster?.profileImageURL,
-                    gameId = gameId,
-                    gameSlug = gameSlug,
-                    gameName = gameName,
-                    title = it.title,
-                    thumbnailURL = it.thumbnailURL,
-                    createdAt = it.createdAt,
-                    viewCount = it.viewCount,
-                    durationSeconds = it.durationSeconds,
-                )
-            }
-        }
-        offset = items.lastOrNull()?.cursor
-        val nextPage = data.pageInfo?.hasNextPage != false
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    private suspend fun helixLoad(params: LoadParams<Int>): LoadResult<Int, Clip> {
-        val response = helixRepository.getClips(
-            networkLibrary = networkLibrary,
-            headers = helixHeaders,
-            gameId = gameId,
-            startedAt = startedAt,
-            endedAt = endedAt,
-            limit = params.loadSize,
-            offset = offset,
-        )
-        val users = response.data.mapNotNull { it.channelId }.let {
-            helixRepository.getUsers(
-                networkLibrary = networkLibrary,
-                headers = helixHeaders,
-                ids = it,
-            ).data
-        }
-        val list = response.data.map {
-            val user = it.channelId?.let { id ->
-                users.find { user -> user.id == id }
-            }
-            Clip(
-                id = it.id,
-                channelId = it.channelId,
-                channelLogin = user?.login,
-                channelName = it.channelName,
-                channelImageURL = user?.profileImageURL,
-                gameId = gameId,
-                gameSlug = gameSlug,
-                gameName = gameName,
-                title = it.title,
-                thumbnailURL = it.thumbnailURL,
-                createdAt = it.createdAt,
-                viewCount = it.viewCount,
-                durationSeconds = it.duration?.toInt(),
-                videoId = it.videoId,
-                videoOffsetSeconds = if (it.vodOffset != null && it.duration != null) {
-                    max(it.vodOffset - it.duration.toInt(), 0)
-                } else {
-                    it.vodOffset
-                },
+    override suspend fun load(params: LoadParams<String>): LoadResult<String, Clip> {
+        if (gameId.isNullOrBlank() && gameSlug.isNullOrBlank() && gameName.isNullOrBlank()) {
+            return LoadResult.Page(
+                data = emptyList(),
+                prevKey = null,
+                nextKey = null
             )
         }
-        offset = response.pagination?.cursor
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank()) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    override fun getRefreshKey(state: PagingState<Int, Clip>): Int? {
-        return state.anchorPosition?.let { anchorPosition ->
-            val anchorPage = state.closestPageToPosition(anchorPosition)
-            anchorPage?.prevKey?.plus(1) ?: anchorPage?.nextKey?.minus(1)
+        return try {
+            kickLoad(params)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LoadResult.Error(e)
         }
     }
+
+    private suspend fun kickLoad(params: LoadParams<String>): LoadResult<String, Clip> {
+        val slug = gameSlug?.takeIf { it.isNotBlank() }
+            ?: kickRepository.resolveCategorySlug(gameId, gameName)
+            ?: KickApiHelper.toCategorySlug(gameName)
+            ?: throw Exception("Could not resolve category slug")
+        val kickTime = when (gqlQueryPeriod) {
+            ClipsPeriod.LAST_DAY -> "day"
+            ClipsPeriod.LAST_WEEK -> "week"
+            ClipsPeriod.LAST_MONTH -> "month"
+            ClipsPeriod.ALL_TIME -> "all"
+            else -> when (gqlPeriod) {
+                "LAST_DAY" -> "day"
+                "LAST_WEEK" -> "week"
+                "LAST_MONTH" -> "month"
+                "ALL_TIME" -> "all"
+                else -> null
+            }
+        }
+        return loadSortedClipPage(params, sort, startedAt, endedAt) { cursor, limit, serverSort ->
+            kickRepository.getCategoryClipsPage(
+                categorySlug = slug,
+                gameId = gameId,
+                gameName = gameName,
+                limit = limit,
+                sort = serverSort,
+                time = kickTime,
+                cursor = cursor,
+            ) ?: throw IOException("Category clip request failed")
+        }
+    }
+
+    override fun getRefreshKey(state: PagingState<String, Clip>): String? = null
 }

@@ -21,28 +21,37 @@ import coil3.request.crossfade
 import coil3.request.target
 import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
 
 /**
- * Lightweight, zero-blur Twitch channel offline screen overlay shared by the TV main player,
+ * Lightweight, zero-blur Kick channel offline screen overlay shared by the TV main player,
  * Multi-Stream tiles, and PiP windows.
  *
- * Displays the streamer's Twitch offline screen (`offlineImageURL`), or a dark banner/ambient fallback
+ * Displays the streamer's Kick offline banner (`offlineImageUrl`), or a dark banner/ambient fallback
  * when none is configured, together with their profile picture, display name, and offline status.
  */
 object TvOfflineOverlay {
 
-    suspend fun fetchInfo(context: Context, login: String): GraphQLRepository.ChannelOfflineInfo? {
+    data class ChannelOfflineInfo(
+        val displayName: String?,
+        val profileImageUrl: String?,
+        val offlineImageUrl: String?,
+        val bannerImageUrl: String?,
+        val isLive: Boolean,
+    )
+
+    suspend fun fetchInfo(context: Context, login: String): ChannelOfflineInfo? {
         if (login.isBlank()) return null
         val app = context.applicationContext as? XtraApp ?: return null
-        return app.xtraModule.graphQLRepository.fetchChannelOfflineInfo(
-            networkLibrary = context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            headers = TwitchApiHelper.getGQLHeaders(context),
-            channelLogin = login,
-        )
+        return runCatching {
+            val channel = app.xtraModule.kickRepository.getChannel(login, prefetchBadgeCatalog = false, forceRefresh = true)
+            ChannelOfflineInfo(
+                displayName = channel.user?.username ?: channel.slug ?: login,
+                profileImageUrl = channel.user?.profilePic,
+                offlineImageUrl = channel.offlineBannerImage?.src?.takeIf { it.isNotBlank() },
+                bannerImageUrl = channel.bannerUrl,
+                isLive = channel.livestream != null,
+            )
+        }.getOrNull()
     }
 
     fun createView(

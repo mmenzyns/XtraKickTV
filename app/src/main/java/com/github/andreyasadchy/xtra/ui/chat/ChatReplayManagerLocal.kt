@@ -1,302 +1,240 @@
 package com.github.andreyasadchy.xtra.ui.chat
 
 import com.github.andreyasadchy.xtra.model.chat.ChatMessage
-import com.github.andreyasadchy.xtra.model.chat.VideoChatMessage
+import com.github.andreyasadchy.xtra.util.chat.ChatReplayPacing
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.max
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
 
 class ChatReplayManagerLocal(
-    private val createdAt: Long?,
     private val getCurrentPosition: () -> Long?,
     private val getCurrentSpeed: () -> Float?,
     private val coroutineScope: CoroutineScope,
-    private val listener: ChatReplayManager.Listener,
+    private val listener: Listener,
+    private val isPlaybackPlaying: () -> Boolean = { true },
 ) {
-    private var liveMessages: List<ChatMessage>? = null
-    private var messages: List<VideoChatMessage>? = null
+    interface Listener {
+        suspend fun onChatMessage(message: ChatMessage) {}
+        suspend fun onChatMessages(messages: List<ChatMessage>) {}
+        suspend fun clearMessages() {}
+    }
+    companion object {
+        internal fun messageLowerBound(messages: List<ChatMessage>, timestamp: Long): Int {
+            var low = 0
+            var high = messages.size
+            while (low < high) {
+                val middle = (low + high) ushr 1
+                if ((messages[middle].timestamp ?: Long.MAX_VALUE) < timestamp) low = middle + 1 else high = middle
+            }
+            return low
+        }
+        internal fun messageUpperBound(messages: List<ChatMessage>, timestamp: Long): Int {
+            var low = 0
+            var high = messages.size
+            while (low < high) {
+                val middle = (low + high) ushr 1
+                if ((messages[middle].timestamp ?: Long.MAX_VALUE) <= timestamp) low = middle + 1 else high = middle
+            }
+            return low
+        }
+        private const val LARGE_SEEK_THRESHOLD_MS = 20_000L
+        private const val PRELOAD_MAX_AGE_MS = 90_000L
+        private const val PRELOAD_MAX_MESSAGES = 200
+        private const val MIN_SYNC_WAIT_MS = 16L
+        private const val MAX_SYNC_WAIT_MS = 250L
+    }
+
+    private var messages: List<ChatMessage> = emptyList()
     private var startTime = 0L
-    private val liveList = ArrayDeque<ChatMessage>()
-    private val list = ArrayDeque<VideoChatMessage>()
+    private var queuedMessages: List<ChatMessage> = emptyList()
+    private var nextMessageIndex = 0
+    private var remainingInBucket = 0
     private var started = false
-    private var loadGeneration = 0L
     private var loadJob: Job? = null
     private var messageJob: Job? = null
-    private var watchdogJob: Job? = null
     private var lastCheckedPosition = 0L
     private var playbackSpeed: Float? = null
     var isActive = true
 
-    fun setMessages(newLiveMessages: List<ChatMessage>, newMessages: List<VideoChatMessage>, newStartTime: Long) {
-        if (newLiveMessages.isNotEmpty()) {
-            liveMessages = newLiveMessages
-            if (createdAt != null) {
-                startTime = newStartTime - createdAt
-            }
-        } else {
-            messages = newMessages
-            startTime = newStartTime
+    /** Timestamp bucket currently being spread, in ms, or null when no bucket is in flight. */
+    private var spreadBucketStartMs: Long? = null
+
+    /** Running sub-second offset within [spreadBucketStartMs]. See [ChatReplayPacing]. */
+    private var spreadStaggerMs = 0L
+
+    private fun resetSpread() {
+        spreadBucketStartMs = null
+        spreadStaggerMs = 0L
+        remainingInBucket = 0
+    }
+
+    /** Count a timestamp bucket once, then decrement as messages are emitted. */
+    private fun queuedInBucket(timestamp: Long): Int {
+        var count = 0
+        while (true) {
+            val queued = queuedMessages.getOrNull(nextMessageIndex + count) ?: break
+            if (queued.timestamp != timestamp) break
+            count++
         }
-        if (started) {
+        return count
+    }
+
+    fun setMessages(newMessages: List<ChatMessage>, newStartTime: Long) {
+        messages = newMessages
+        startTime = newStartTime
+        if (started && isActive) {
             start()
-        } else {
-            startWhenReady()
-        }
-    }
-
-    fun startWhenReady() {
-        if (!isActive) return
-        ensureWatchdog()
-        if (!started && (!liveMessages.isNullOrEmpty() || !messages.isNullOrEmpty())) {
-            val pos = getCurrentPosition()
-            if (pos != null) {
-                started = true
-                start()
-            }
-        }
-    }
-
-    fun syncWithPlayer() {
-        if (!isActive) return
-        ensureWatchdog()
-        val pos = getCurrentPosition() ?: return
-        if (!started) {
-            startLoad()
-            return
-        }
-        updatePosition(pos)
-    }
-
-    private fun ensureWatchdog() {
-        if (watchdogJob?.isActive == true || !isActive) return
-        watchdogJob = coroutineScope.launch {
-            while (isActive && this@ChatReplayManagerLocal.isActive) {
-                delay(1000.milliseconds)
-                if (!isActive || !this@ChatReplayManagerLocal.isActive) break
-                val pos = getCurrentPosition() ?: continue
-                getCurrentSpeed()?.let { spd -> if (playbackSpeed != spd) playbackSpeed = spd }
-                val hasData = !liveMessages.isNullOrEmpty() || !messages.isNullOrEmpty()
-                if (!hasData) continue
-                if (!started) {
-                    started = true
-                    start()
-                    continue
-                }
-                if (pos < lastCheckedPosition - 2_500L || pos - lastCheckedPosition > 20_000L) {
-                    updatePosition(pos)
-                    continue
-                }
-                lastCheckedPosition = pos
-                if ((liveList.isNotEmpty() || list.isNotEmpty()) && messageJob?.isActive != true && loadJob?.isActive != true) {
-                    startJob()
-                }
-            }
         }
     }
 
     fun startLoad() {
-        if (!isActive) return
-        ensureWatchdog()
-        if (!started) {
+        if (!started || !isActive) {
             started = true
-            if (!liveMessages.isNullOrEmpty() || !messages.isNullOrEmpty()) {
+            isActive = true
+            if (messages.isNotEmpty()) {
                 start()
             }
         }
     }
 
     fun start() {
-        if (!isActive) return
-        ensureWatchdog()
+        loadJob?.cancel()
+        messageJob?.cancel()
+        isActive = true
         val currentPosition = getCurrentPosition() ?: 0
         lastCheckedPosition = currentPosition
         playbackSpeed = getCurrentSpeed()
-        loadGeneration++
-        val gen = loadGeneration
-        loadJob?.cancel()
-        messageJob?.cancel()
-        liveList.clear()
-        list.clear()
-        coroutineScope.launch {
-            listener.clearMessages()
-        }
-        load(currentPosition + startTime, gen)
+        queuedMessages = emptyList()
+        nextMessageIndex = 0
+        resetSpread()
+        load(currentPosition + startTime, preload = true)
     }
 
     fun stop() {
-        loadGeneration++
+        isActive = false
         loadJob?.cancel()
         messageJob?.cancel()
-        watchdogJob?.cancel()
-        isActive = false
     }
 
-    private fun messageOffsetMs(message: VideoChatMessage): Long? {
-        message.offsetSeconds?.let { return it * 1000L }
-        if (createdAt != null && !message.createdAt.isNullOrBlank()) {
-            Instant.parseOrNull(message.createdAt)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let {
-                return (it - createdAt).coerceAtLeast(0L)
-            }
-        }
-        return null
-    }
-
-    private fun load(position: Long, gen: Long = loadGeneration) {
+    private fun load(position: Long, preload: Boolean = false) {
         loadJob?.cancel()
-        val liveSource = liveMessages
-        val vodSource = messages
         loadJob = coroutineScope.launch {
-            val minPos = max(position - 20_000L, 0L)
-            val filteredLive = if (!liveSource.isNullOrEmpty()) {
-                withContext(Dispatchers.Default) {
-                    liveSource.filter { message ->
-                        val messageOffset = if (createdAt != null && message.timestamp != null) {
-                            message.timestamp - createdAt
-                        } else null
-                        messageOffset != null && messageOffset >= minPos
-                    }
+            try {
+                listener.clearMessages()
+                ensureActive()
+                // Upper bound: everything already due pops in at once (one bulk
+                // submit), the future keeps trickling in sync with playback.
+                // Previously messages exactly at the current position streamed
+                // one-by-one with stagger, which made downloaded clips look like
+                // chat was "streaming in weirdly" instead of popping like VODs.
+                val index = messageUpperBound(messages, position)
+                val preloadMessages = if (preload) {
+                    val from = max(messageLowerBound(messages, position - PRELOAD_MAX_AGE_MS), index - PRELOAD_MAX_MESSAGES)
+                    messages.subList(from, index)
+                } else {
+                    emptyList()
                 }
-            } else emptyList()
-            val filteredVod = if (liveSource.isNullOrEmpty() && !vodSource.isNullOrEmpty()) {
-                withContext(Dispatchers.Default) {
-                    vodSource.filter { message ->
-                        val off = messageOffsetMs(message)
-                        off != null && off >= minPos
-                    }
+                messageJob?.cancel()
+                queuedMessages = messages.subList(index, messages.size)
+                nextMessageIndex = 0
+                resetSpread()
+                if (preloadMessages.isNotEmpty()) {
+                    listener.onChatMessages(preloadMessages)
                 }
-            } else emptyList()
-            if (!isActive || !this@ChatReplayManagerLocal.isActive || gen != loadGeneration) return@launch
-            messageJob?.cancel()
-            liveList.clear()
-            list.clear()
-            if (filteredLive.isNotEmpty()) {
-                liveList.addAll(filteredLive)
-            } else if (filteredVod.isNotEmpty()) {
-                list.addAll(filteredVod)
+                startJob()
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             }
-            startJob()
         }
+    }
+
+    private fun reloadIfPositionJumped(position: Long): Boolean {
+        if (position - lastCheckedPosition !in 0..LARGE_SEEK_THRESHOLD_MS) {
+            lastCheckedPosition = position
+            load(position + startTime, preload = true)
+            return true
+        }
+        return false
+    }
+
+    private suspend fun awaitPlaybackOrReloadIfJumped(): Boolean {
+        if (isPlaybackPlaying()) return false
+        ChatReplayPacing.awaitPlayback(isPlaybackPlaying)
+        return reloadIfPositionJumped(getCurrentPosition() ?: 0L)
     }
 
     private fun startJob() {
-        messageJob?.cancel()
         messageJob = coroutineScope.launch {
-            while (isActive && this@ChatReplayManagerLocal.isActive) {
-                if (!liveMessages.isNullOrEmpty()) {
-                    val message = liveList.firstOrNull() ?: break
-                    val messageOffset = if (createdAt != null && message.timestamp != null) {
-                        message.timestamp - createdAt
-                    } else null
-                    if (messageOffset != null) {
-                        while (isActive && this@ChatReplayManagerLocal.isActive) {
-                            val pos = getCurrentPosition()
-                            if (pos == null) {
-                                delay(300.milliseconds)
-                                continue
-                            }
-                            lastCheckedPosition = pos
-                            val currentPosition = pos + startTime
-                            if (currentPosition >= messageOffset) break
-                            val speed = (playbackSpeed ?: getCurrentSpeed() ?: 1f).coerceAtLeast(0.1f)
-                            val timeLeft = ((messageOffset - currentPosition) / speed).toLong()
-                            delay(timeLeft.coerceIn(50L, 1500L).milliseconds)
-                        }
-                        if (!isActive || !this@ChatReplayManagerLocal.isActive) break
-                        if (liveList.firstOrNull() === message) {
-                            liveList.removeFirst()
-                            listener.onChatMessage(message)
-                        }
-                    } else {
-                        if (!isActive || !this@ChatReplayManagerLocal.isActive) break
-                        if (liveList.firstOrNull() === message) {
-                            liveList.removeFirst()
-                        }
+            while (coroutineContext.isActive) {
+                if (awaitPlaybackOrReloadIfJumped()) return@launch
+                val message = queuedMessages.getOrNull(nextMessageIndex) ?: break
+                if (message.timestamp != null) {
+                    val bucketStart = message.timestamp
+                    // Downloaded chat inherits Kick's whole-second offsets, so every message from
+                    // the same second shares one target and the bucket would otherwise go out in
+                    // a single pass of this loop.
+                    if (bucketStart != spreadBucketStartMs) {
+                        spreadBucketStartMs = bucketStart
+                        spreadStaggerMs = 0L
+                        remainingInBucket = queuedInBucket(bucketStart)
                     }
-                } else {
-                    val message = list.firstOrNull() ?: break
-                    val messageOffset = messageOffsetMs(message)
-                    if (messageOffset != null) {
-                        while (isActive && this@ChatReplayManagerLocal.isActive) {
-                            val pos = getCurrentPosition()
-                            if (pos == null) {
-                                delay(300.milliseconds)
-                                continue
-                            }
-                            lastCheckedPosition = pos
-                            val currentPosition = pos + startTime
-                            if (currentPosition >= messageOffset) break
-                            val speed = (playbackSpeed ?: getCurrentSpeed() ?: 1f).coerceAtLeast(0.1f)
-                            val timeLeft = ((messageOffset - currentPosition) / speed).toLong()
-                            delay(timeLeft.coerceIn(50L, 1500L).milliseconds)
-                        }
-                        if (!isActive || !this@ChatReplayManagerLocal.isActive) break
-                        if (list.firstOrNull() === message) {
-                            list.removeFirst()
-                            listener.onChatMessage(
-                                ChatMessage(
-                                    type = ChatMessage.USER_MESSAGE,
-                                    id = message.id,
-                                    userId = message.userId,
-                                    userLogin = message.userLogin,
-                                    userName = message.userName,
-                                    message = message.message,
-                                    color = message.color,
-                                    emotes = message.emotes,
-                                    badges = message.badges,
-                                    bits = 0,
-                                    fullMsg = message.fullMsg,
-                                )
-                            )
-                        }
-                    } else {
-                        if (!isActive || !this@ChatReplayManagerLocal.isActive) break
-                        if (list.firstOrNull() === message) {
-                            list.removeFirst()
-                        }
+                    val stagger = ChatReplayPacing.staggerForEmission(spreadStaggerMs)
+                    val messageOffset = bucketStart + stagger
+                    while (coroutineContext.isActive) {
+                        if (awaitPlaybackOrReloadIfJumped()) return@launch
+                        val position = getCurrentPosition() ?: 0L
+                        if (reloadIfPositionJumped(position)) return@launch
+                        lastCheckedPosition = position
+                        val currentPosition = position + startTime
+                        if (currentPosition >= messageOffset) break
+                        delay(nextSyncDelay(messageOffset - currentPosition))
                     }
-                }
+                    if (!coroutineContext.isActive) {
+                        break
+                    }
+                    if (awaitPlaybackOrReloadIfJumped()) return@launch
+                    listener.onChatMessage(message.copyContent())
+                    // Counted before the head is removed below, so the just-emitted message is
+                    // included - that is what [advanceStagger] expects.
+                    spreadStaggerMs = ChatReplayPacing.advanceStagger(stagger, remainingInBucket)
+                    remainingInBucket--
+                } else if (!coroutineContext.isActive) break
+                nextMessageIndex++
             }
         }
     }
 
+    private fun nextSyncDelay(positionDeltaMs: Long): Long {
+        val speed = getCurrentSpeed()?.takeIf { it > 0f } ?: playbackSpeed?.takeIf { it > 0f } ?: 1f
+        playbackSpeed = speed
+        return max(positionDeltaMs.div(speed).toLong(), MIN_SYNC_WAIT_MS)
+            .coerceAtMost(MAX_SYNC_WAIT_MS)
+    }
+
     fun updatePosition(position: Long) {
-        if (!isActive) return
-        ensureWatchdog()
-        if (!started) {
-            startLoad()
-            return
-        }
-        if ((!liveMessages.isNullOrEmpty() || !messages.isNullOrEmpty()) && lastCheckedPosition != position) {
-            if (position - lastCheckedPosition !in 0..20000) {
-                loadGeneration++
-                val gen = loadGeneration
+        if (started && isActive && messages.isNotEmpty() && lastCheckedPosition != position) {
+            if (position - lastCheckedPosition !in 0..LARGE_SEEK_THRESHOLD_MS) {
                 loadJob?.cancel()
                 messageJob?.cancel()
-                liveList.clear()
-                list.clear()
-                coroutineScope.launch {
-                    listener.clearMessages()
-                }
-                lastCheckedPosition = position
-                load(position + startTime, gen)
+                queuedMessages = emptyList()
+                nextMessageIndex = 0
+                resetSpread()
+                load(position + startTime, preload = true)
             } else {
-                lastCheckedPosition = position
                 messageJob?.cancel()
                 startJob()
             }
+            lastCheckedPosition = position
         }
     }
 
     fun updateSpeed(speed: Float) {
-        playbackSpeed = speed
-        if (started && isActive && (!liveList.isEmpty() || !list.isEmpty())) {
+        if (started && isActive && messages.isNotEmpty() && playbackSpeed != speed) {
+            playbackSpeed = speed
             messageJob?.cancel()
             startJob()
         }

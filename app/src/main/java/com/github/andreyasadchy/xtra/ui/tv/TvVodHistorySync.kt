@@ -5,7 +5,7 @@ import androidx.core.content.edit
 import com.github.andreyasadchy.xtra.XtraModule
 import com.github.andreyasadchy.xtra.model.VideoPosition
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
 import kotlinx.coroutines.CoroutineScope
@@ -75,20 +75,7 @@ object TvVodHistorySync {
         return candidateHeaders(context).isNotEmpty()
     }
 
-    private fun candidateHeaders(context: Context): List<Map<String, String>> {
-        val primary = TwitchApiHelper.getGQLHeaders(context, true)
-        val web = TwitchApiHelper.getGQLWebHeaders(context, true)
-        val result = ArrayList<Map<String, String>>(2)
-        val primaryToken = primary[C.HEADER_TOKEN]?.takeIf { it.isNotBlank() }
-        if (primaryToken != null) {
-            result.add(primary)
-        }
-        val webToken = web[C.HEADER_TOKEN]?.takeIf { it.isNotBlank() }
-        if (webToken != null && (primaryToken == null || web[C.HEADER_CLIENT_ID] != primary[C.HEADER_CLIENT_ID] || webToken != primaryToken)) {
-            result.add(web)
-        }
-        return result
-    }
+    private fun candidateHeaders(context: Context): List<Map<String, String>> = emptyList()
 
     private fun resolveUserId(context: Context): String? =
         context.tokenPrefs().getString(C.USER_ID, null)?.takeIf { it.isNotBlank() }
@@ -426,219 +413,17 @@ object TvVodHistorySync {
     }
 
     /**
-     * Pulls the last viewed VODs from the Twitch account and merges them into [TvResumeHistory] and Room [VideoPosition].
+     * Pulls remote watch history into [TvResumeHistory] and Room [VideoPosition].
+     * Kick does not expose a remote watch-history API yet, so local history stays authoritative.
      */
     suspend fun pullFromTwitch(context: Context, xtraModule: XtraModule, force: Boolean = false) {
         val appCtx = context.applicationContext
         if (!isEnabled(appCtx)) return
-        val headersList = candidateHeaders(appCtx)
-        if (headersList.isEmpty()) return
-        val accountKey = TvAccounts.activeAccountKey(appCtx)
-        val now = System.currentTimeMillis()
-        if (!force && accountKey == lastPullAccountKey && now - lastPullAtMs < MIN_PULL_INTERVAL_MS) {
-            return
-        }
-        pullMutex.withLock {
-            val recheckNow = System.currentTimeMillis()
-            if (!force && accountKey == lastPullAccountKey && recheckNow - lastPullAtMs < MIN_PULL_INTERVAL_MS) {
-                return
-            }
-            val networkLibrary = appCtx.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-            var remoteList: List<com.github.andreyasadchy.xtra.repository.GraphQLRepository.RemoteViewedVideo>? = null
-            for (hdrs in headersList) {
-                val fetched = xtraModule.graphQLRepository.fetchViewedVideos(networkLibrary, hdrs, limit = 25)
-                if (fetched != null) {
-                    remoteList = fetched
-                    break
-                }
-            }
-            val remote = remoteList ?: return
-            lastPullAtMs = System.currentTimeMillis()
-            lastPullAccountKey = accountKey
-            if (remote.isEmpty()) return
-
-            val localList = TvResumeHistory.list(appCtx)
-            val localById = localList.associateBy { it.id }
-            val dismissed = readDismissedMap(appCtx)
-            val explicitOpened = readExplicitOpenedMap(appCtx)
-            val liveSessions = snapshotLiveSessions(appCtx)
-            var dismissedChanged = false
-
-            data class Candidate(val item: TvResumeHistory.Item, val sortScore: Long)
-            val mergedById = LinkedHashMap<String, Candidate>()
-            val baseLegacyTime = 1_000_000L
-
-            // Seed with existing local items first so VODs older than Twitch's top 25 stay intact
-            // (while pruning any entry from a watched live session that was never explicitly opened as a VOD)
-            localList.forEachIndexed { idx, item ->
-                if (!TvBlacklist.isChannelBlocked(item.channelId, item.channelLogin) &&
-                    !TvBlacklist.isCategoryBlocked(item.gameId, null, item.gameName) &&
-                    !TvVideoThumbnail.isMissing(item.thumbnail)
-                ) {
-                    val isExplicit = explicitOpened.containsKey(item.id)
-                    val matchedLive = if (!isExplicit) {
-                        findMatchingLiveSession(
-                            sessions = liveSessions,
-                            videoId = item.id,
-                            channelId = item.channelId,
-                            channelLogin = item.channelLogin,
-                            createdAt = item.createdAt,
-                            durationSeconds = item.durationSeconds,
-                            broadcastType = item.type,
-                        )
-                    } else null
-                    if (matchedLive == null) {
-                        val score = if (item.updatedAtMs > 0L) item.updatedAtMs else (baseLegacyTime - idx)
-                        mergedById[item.id] = Candidate(item, score)
-                    } else {
-                        item.id.toLongOrNull()?.let { idNum ->
-                            runCatching { xtraModule.playerRepository.saveVideoPosition(VideoPosition(idNum, 0L)) }
-                        }
-                    }
-                }
-            }
-
-            remote.forEachIndexed { remoteIdx, r ->
-                if (TvBlacklist.isChannelBlocked(r.channelId, r.channelLogin)) return@forEachIndexed
-                if (TvBlacklist.isCategoryBlocked(r.gameId, null, r.gameName)) return@forEachIndexed
-
-                // Filter 1: Ongoing live broadcast recording (status != RECORDED, 404_processing thumbnail, or active stream)
-                if (isOngoingLiveRecording(
-                        videoId = r.id,
-                        status = r.status,
-                        thumbnailUrl = r.thumbnailUrl ?: "",
-                        createdAt = r.createdAt,
-                        ownerLiveStreamCreatedAt = r.ownerLiveStreamCreatedAt,
-                        ownerLiveArchiveVideoId = r.ownerLiveArchiveVideoId,
-                    )
-                ) {
-                    if (!explicitOpened.containsKey(r.id)) {
-                        if (mergedById.remove(r.id) != null) {
-                            r.id.toLongOrNull()?.let { idNum ->
-                                runCatching { xtraModule.playerRepository.saveVideoPosition(VideoPosition(idNum, 0L)) }
-                            }
-                        }
-                    }
-                    return@forEachIndexed
-                }
-
-                // Filter 2: Live broadcast watched in Xtra TV — never auto-import its archive VOD until explicitly opened as a VOD
-                if (!explicitOpened.containsKey(r.id)) {
-                    val matchedLive = findMatchingLiveSession(
-                        sessions = liveSessions,
-                        videoId = r.id,
-                        channelId = r.channelId,
-                        channelLogin = r.channelLogin,
-                        createdAt = r.createdAt,
-                        durationSeconds = r.durationSeconds,
-                        broadcastType = r.broadcastType,
-                    )
-                    if (matchedLive != null) {
-                        // Also cache the resolved archiveVideoId on the live session for O(1) future matching
-                        if (matchedLive.archiveVideoId != r.id) {
-                            recordLiveStreamSession(
-                                context = appCtx,
-                                channelId = r.channelId ?: matchedLive.channelId,
-                                channelLogin = r.channelLogin ?: matchedLive.channelLogin,
-                                streamId = matchedLive.streamId,
-                                streamCreatedAt = r.createdAt,
-                                archiveVideoId = r.id,
-                            )
-                        }
-                        if (mergedById.remove(r.id) != null) {
-                            r.id.toLongOrNull()?.let { idNum ->
-                                runCatching { xtraModule.playerRepository.saveVideoPosition(VideoPosition(idNum, 0L)) }
-                            }
-                        }
-                        return@forEachIndexed
-                    }
-                }
-
-                val dismissedTs = dismissed[r.id]
-                if (dismissedTs != null) {
-                    if (r.updatedAtMs <= 0L || r.updatedAtMs <= dismissedTs + 5_000L) {
-                        return@forEachIndexed
-                    } else {
-                        // Watched again on another device after dismissal
-                        dismissed.remove(r.id)
-                        dismissedChanged = true
-                    }
-                }
-
-                val remotePosMs = r.positionSeconds * 1000L
-                val local = localById[r.id]
-                val durationSec = r.durationSeconds ?: local?.durationSeconds
-                val durationMs = (durationSec ?: 0) * 1000L
-
-                val remoteIsNewer = when {
-                    local == null -> true
-                    r.updatedAtMs > 0L && local.updatedAtMs > 0L -> r.updatedAtMs > local.updatedAtMs + 2_000L
-                    else -> remotePosMs > local.positionMs
-                }
-
-                val chosenPosMs = if (remoteIsNewer) remotePosMs else local!!.positionMs
-                val chosenUpdatedAt = when {
-                    remoteIsNewer && r.updatedAtMs > 0L -> r.updatedAtMs
-                    local != null && local.updatedAtMs > 0L -> local.updatedAtMs
-                    r.updatedAtMs > 0L -> r.updatedAtMs
-                    else -> baseLegacyTime - remoteIdx
-                }
-
-                // Sync Room VideoPosition when remote has a newer valid progress
-                if (remoteIsNewer && remotePosMs >= 30_000L) {
-                    r.id.toLongOrNull()?.let { idNum ->
-                        runCatching {
-                            val currentDb = xtraModule.playerRepository.getVideoPosition(idNum)?.position ?: 0L
-                            if (abs(currentDb - remotePosMs) >= 3_000L) {
-                                xtraModule.playerRepository.saveVideoPosition(VideoPosition(idNum, remotePosMs))
-                            }
-                        }
-                    }
-                }
-
-                val started = chosenPosMs >= 30_000L
-                val finished = durationMs > 0L && chosenPosMs > durationMs - 60_000L
-                if (started && !finished) {
-                    val resolvedThumb = r.thumbnailUrl?.let { TwitchApiHelper.getVideoThumbnail(it) } ?: local?.thumbnail
-                    val resolvedAvatar = r.channelImageUrl?.let { TwitchApiHelper.getProfileImage(it) } ?: local?.channelImage
-                    val mergedItem = TvResumeHistory.Item(
-                        id = r.id,
-                        title = r.title ?: local?.title,
-                        channelId = r.channelId ?: local?.channelId,
-                        channelLogin = r.channelLogin ?: local?.channelLogin,
-                        channelName = r.channelName ?: local?.channelName,
-                        channelImage = resolvedAvatar,
-                        gameId = r.gameId ?: local?.gameId,
-                        gameName = r.gameName ?: local?.gameName,
-                        thumbnail = resolvedThumb,
-                        createdAt = r.createdAt ?: local?.createdAt,
-                        durationSeconds = durationSec,
-                        positionMs = chosenPosMs,
-                        type = r.broadcastType ?: local?.type ?: "ARCHIVE",
-                        updatedAtMs = if (chosenUpdatedAt > baseLegacyTime) chosenUpdatedAt else 0L,
-                    )
-                    mergedById[r.id] = Candidate(mergedItem, chosenUpdatedAt)
-                } else if (remoteIsNewer && (finished || chosenPosMs < 30_000L)) {
-                    // Finished or reset on another device: remove from Continue Watching
-                    mergedById.remove(r.id)
-                }
-            }
-
-            if (dismissedChanged) {
-                writeDismissedMap(appCtx, dismissed)
-            }
-
-            val finalItems = mergedById.values
-                .sortedByDescending { it.sortScore }
-                .map { it.item }
-                .take(20)
-            TvResumeHistory.replaceAll(appCtx, finalItems)
-        }
+        if (candidateHeaders(appCtx).isEmpty()) return
     }
 
     /**
-     * Resolves the freshest resume position when opening a VOD with no explicit offset (`savedPosition == null`),
-     * bounded to 1.2s so playback start is never delayed on slow networks.
+     * Resolves the freshest resume position when opening a VOD with no explicit offset (`savedPosition == null`).
      */
     suspend fun resolvePositionOnOpen(
         context: Context,
@@ -646,89 +431,11 @@ object TvVodHistorySync {
         videoId: String,
         localDbPositionMs: Long?,
     ): Long? {
-        val appCtx = context.applicationContext
-        if (!isEnabled(appCtx) || videoId.isBlank()) return localDbPositionMs
-        val headersList = candidateHeaders(appCtx)
-        if (headersList.isEmpty()) return localDbPositionMs
-        val networkLibrary = appCtx.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-
-        val remote = withTimeoutOrNull(1_200L) {
-            var found: com.github.andreyasadchy.xtra.repository.GraphQLRepository.SingleVideoViewingHistory? = null
-            for (hdrs in headersList) {
-                val res = xtraModule.graphQLRepository.fetchSingleVideoViewingHistory(networkLibrary, hdrs, videoId)
-                if (res != null) {
-                    found = res
-                    break
-                }
-            }
-            found
-        } ?: return localDbPositionMs
-
-        // Ignore remote live-stream recording timestamps if this video is still recording
-        if (isOngoingLiveRecording(
-                videoId = videoId,
-                status = remote.status,
-                thumbnailUrl = null,
-                createdAt = remote.createdAt,
-                ownerLiveStreamCreatedAt = remote.ownerLiveStreamCreatedAt,
-                ownerLiveArchiveVideoId = remote.ownerLiveArchiveVideoId,
-            )
-        ) {
-            return localDbPositionMs
-        }
-
-        // If the VOD has no local progress yet and its remote timestamp came from a live session watched in Xtra TV
-        // before the user explicitly opened the VOD, start cleanly instead of jumping to the live stream's exit point
-        if (localDbPositionMs == null || localDbPositionMs <= 0L) {
-            val matchedLive = findMatchingLiveSession(
-                sessions = snapshotLiveSessions(appCtx),
-                videoId = videoId,
-                channelId = remote.channelId,
-                channelLogin = remote.channelLogin,
-                createdAt = remote.createdAt,
-                durationSeconds = remote.durationSeconds,
-                broadcastType = remote.broadcastType,
-            )
-            if (matchedLive != null) {
-                val explicitTs = explicitOpenedAt(appCtx, videoId)
-                if (explicitTs == null || remote.updatedAtMs <= 0L || remote.updatedAtMs <= maxOf(matchedLive.lastSeenAtMs + 10 * 60_000L, explicitTs + 2_000L)) {
-                    return localDbPositionMs
-                }
-            }
-        }
-
-        val dismissedTs = dismissedAt(appCtx, videoId)
-        if (dismissedTs != null && (remote.updatedAtMs <= 0L || remote.updatedAtMs <= dismissedTs + 5_000L)) {
-            return localDbPositionMs
-        }
-
-        val remotePosMs = remote.positionSeconds * 1000L
-        if (remotePosMs < 30_000L) return localDbPositionMs
-        val durationMs = (remote.durationSeconds ?: 0) * 1000L
-        if (durationMs > 0L && remotePosMs > durationMs - 60_000L) {
-            return localDbPositionMs
-        }
-
-        val localItem = TvResumeHistory.list(appCtx).find { it.id == videoId }
-        val useRemote = when {
-            localDbPositionMs == null || localDbPositionMs <= 0L -> true
-            localItem != null && localItem.updatedAtMs > 0L && remote.updatedAtMs > 0L ->
-                remote.updatedAtMs > localItem.updatedAtMs + 2_000L
-            else -> remotePosMs > localDbPositionMs + 5_000L
-        }
-        if (useRemote) {
-            if (dismissedTs != null) clearDismissed(appCtx, videoId)
-            videoId.toLongOrNull()?.let { idNum ->
-                runCatching { xtraModule.playerRepository.saveVideoPosition(VideoPosition(idNum, remotePosMs)) }
-            }
-            return remotePosMs
-        }
         return localDbPositionMs
     }
 
     /**
-     * Pushes VOD playback position to Twitch (`updateUserViewedVideo`), throttled during continuous playback
-     * and immediate when `force == true` (pause, stop, or seek-save).
+     * Records VOD playback position locally ([TvResumeHistory] handles local persistence on Kick).
      */
     fun pushPositionAsync(
         context: Context,
@@ -742,42 +449,13 @@ object TvVodHistorySync {
         if (positionMs >= 30_000L) {
             clearDismissed(appCtx, cleanId)
         }
-        if (!isEnabled(appCtx)) return
-        val userId = resolveUserId(appCtx) ?: return
-        val headersList = candidateHeaders(appCtx)
-        if (headersList.isEmpty()) return
-
         val posSec = (positionMs.coerceAtLeast(0L) / 1000L).toInt()
-        if (!force && posSec < 5) return
-
-        val now = System.currentTimeMillis()
-        val lastAt = lastPushTimeByVideo[cleanId] ?: 0L
-        if (!force && now - lastAt < PERIODIC_PUSH_INTERVAL_MS) {
-            return
-        }
-        if (lastPushedSecByVideo[cleanId] == posSec && (!force || now - lastAt < 10_000L)) {
-            return
-        }
-        lastPushTimeByVideo[cleanId] = now
         lastPushedSecByVideo[cleanId] = posSec
-
-        val networkLibrary = appCtx.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        syncScope.launch {
-            for (hdrs in headersList) {
-                val ok = xtraModule.graphQLRepository.updateViewedVideoPosition(
-                    networkLibrary = networkLibrary,
-                    headers = hdrs,
-                    userId = userId,
-                    videoId = cleanId,
-                    positionSeconds = posSec,
-                )
-                if (ok) break
-            }
-        }
+        lastPushTimeByVideo[cleanId] = System.currentTimeMillis()
     }
 
     /**
-     * Removes a VOD from local history and resets its resume position to `0` on Twitch so it disappears across devices.
+     * Removes a VOD from local history and resets its Room resume position to `0`.
      */
     fun removeFromHistory(
         context: Context,
@@ -797,20 +475,6 @@ object TvVodHistorySync {
             }
             onLocalDone?.let { cb ->
                 kotlinx.coroutines.withContext(Dispatchers.Main) { cb() }
-            }
-            if (!isEnabled(appCtx)) return@launch
-            val userId = resolveUserId(appCtx) ?: return@launch
-            val headersList = candidateHeaders(appCtx)
-            val networkLibrary = appCtx.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-            for (hdrs in headersList) {
-                val ok = xtraModule.graphQLRepository.updateViewedVideoPosition(
-                    networkLibrary = networkLibrary,
-                    headers = hdrs,
-                    userId = userId,
-                    videoId = videoId,
-                    positionSeconds = 0,
-                )
-                if (ok) break
             }
         }
     }

@@ -44,7 +44,7 @@ import com.github.andreyasadchy.xtra.ui.team.TeamViewModel.Companion.TeamViewMod
 import com.github.andreyasadchy.xtra.ui.top.TopStreamsFragmentDirections
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.HeadingFixPlugin
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
@@ -79,8 +79,7 @@ class TeamFragment : PagedListFragment(), Scrollable, IntegrityDialog.Listener {
             if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                 appBar.setExpanded(false, false)
             }
-            val isLoggedIn = !TwitchApiHelper.getGQLHeaders(requireContext(), true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                    !TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()
+            val isLoggedIn = KickApiHelper.isLoggedIn(requireContext())
             val navController = findNavController()
             val appBarConfiguration = AppBarConfiguration(setOf(R.id.rootGamesFragment, R.id.rootTopFragment, R.id.followPagerFragment, R.id.followMediaFragment, R.id.savedPagerFragment, R.id.savedMediaFragment))
             toolbar.setupWithNavController(navController, appBarConfiguration)
@@ -111,7 +110,7 @@ class TeamFragment : PagedListFragment(), Scrollable, IntegrityDialog.Listener {
                     R.id.share -> {
                         startActivity(Intent.createChooser(Intent().apply {
                             action = Intent.ACTION_SEND
-                            putExtra(Intent.EXTRA_TEXT, "https://twitch.tv/team/${args.teamName}")
+                            putExtra(Intent.EXTRA_TEXT, "https://kick.com/${args.teamName}")
                             args.teamName?.let {
                                 putExtra(Intent.EXTRA_TITLE, it)
                             }
@@ -159,9 +158,6 @@ class TeamFragment : PagedListFragment(), Scrollable, IntegrityDialog.Listener {
     override fun initialize() {
         viewModel.loadTeamInfo(
             teamName = args.teamName,
-            networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
-            enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
         )
         viewLifecycleOwner.lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -206,7 +202,7 @@ class TeamFragment : PagedListFragment(), Scrollable, IntegrityDialog.Listener {
                 teamMembers.text = resources.getQuantityString(
                     R.plurals.members,
                     count,
-                    TwitchApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                    KickApiHelper.formatCount(count, requireContext().prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                 )
                 if (team.bannerUrl != null) {
                     teamMembers.setTextColor(Color.LTGRAY)
@@ -294,9 +290,6 @@ class TeamFragment : PagedListFragment(), Scrollable, IntegrityDialog.Listener {
     override fun onNetworkRestored() {
         viewModel.loadTeamInfo(
             teamName = args.teamName,
-            networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
-            enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
         )
         pagingAdapter.retry()
     }
@@ -307,7 +300,7 @@ class TeamFragment : PagedListFragment(), Scrollable, IntegrityDialog.Listener {
                 viewModel.loadTeamInfo(
                     teamName = args.teamName,
                     networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
+                    gqlHeaders = emptyMap(),
                     enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                 )
                 pagingAdapter.refresh()

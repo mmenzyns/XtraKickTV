@@ -17,15 +17,13 @@ import com.github.andreyasadchy.xtra.model.ui.LocalChannelFollow
 import com.github.andreyasadchy.xtra.model.ui.Stream
 import com.github.andreyasadchy.xtra.model.ui.User
 import com.github.andreyasadchy.xtra.repository.BookmarksRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.LocalChannelFollowsRepository
 import com.github.andreyasadchy.xtra.repository.NotificationsRepository
 import com.github.andreyasadchy.xtra.repository.PlayerRepository
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.NetworkUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,8 +59,7 @@ class PlayerViewModel(
     private val cronetExecutor: Lazy<ExecutorService>,
     private val okHttpClient: Lazy<OkHttpClient>,
     private val json: Json,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
     private val playerRepository: PlayerRepository,
     private val bookmarksRepository: BookmarksRepository,
     private val localChannelFollowsRepository: LocalChannelFollowsRepository,
@@ -75,22 +72,12 @@ class PlayerViewModel(
     private var streamUpdateJob: Job? = null
     val unlistedVideoQualities = MutableStateFlow<String?>(null)
 
-    /**
-     * The VOD being recorded of a live (its last archive, started with the stream): its id gives the chat of the
-     * broadcast when the live is watched back in time. Null when the channel keeps no VOD of it.
-     */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun findArchiveVideoId(networkLibrary: String?, headers: Map<String, String>, channelId: String?, channelLogin: String?, streamCreatedAt: String?): String? {
-        return try {
-            val started = streamCreatedAt?.let { kotlin.time.Instant.parseOrNull(it)?.toEpochMilliseconds() } ?: return null
-            val node = graphQLRepository.loadQueryUserVideos(
-                networkLibrary, headers, channelId, channelLogin.takeIf { channelId.isNullOrBlank() },
-                com.github.andreyasadchy.xtra.graphql.type.VideoSort.TIME, listOf(com.github.andreyasadchy.xtra.graphql.type.BroadcastType.ARCHIVE), 1, null
-            ).data?.user?.videos?.edges?.firstOrNull()?.node ?: return null
-            val created = node.createdAt?.toString()?.let { kotlin.time.Instant.parseOrNull(it)?.toEpochMilliseconds() } ?: return null
-            node.id.takeIf { kotlin.math.abs(created - started) < 15 * 60_000L }
-        } catch (e: Exception) {
-            null
-        }
+        val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() }
+            ?: channelId?.trim()?.takeIf { it.isNotBlank() }
+            ?: return null
+        return runCatching { kickRepository.getLivestreamVodId(slug) }.getOrNull()
     }
     val isBookmarked = MutableStateFlow<Boolean?>(null)
     val gamesList = MutableStateFlow<List<Game>?>(null)
@@ -145,264 +132,53 @@ class PlayerViewModel(
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private suspend fun updateStreamInfo(channelId: String?, channelLogin: String?, networkLibrary: String?, helixHeaders: Map<String, String>, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
-        stream.value = try {
-            val response = graphQLRepository.loadQueryUsersStream(
-                networkLibrary = networkLibrary,
-                headers = gqlHeaders,
-                ids = channelId?.let { listOf(it) },
-                logins = if (channelId.isNullOrBlank()) channelLogin?.let { listOf(it) } else null,
-            )
-            if (enableIntegrity) {
-                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-            }
-            response.data!!.users?.firstOrNull()?.let {
-                Stream(
-                    id = it.stream?.id,
-                    channelId = it.id,
-                    channelLogin = it.login,
-                    channelName = it.displayName,
-                    channelImageURL = it.profileImageURL,
-                    gameId = it.stream?.game?.id,
-                    gameSlug = it.stream?.game?.slug,
-                    gameName = it.stream?.game?.displayName,
-                    title = it.stream?.broadcaster?.broadcastSettings?.title,
-                    thumbnailURL = it.stream?.previewImageURL,
-                    createdAt = it.stream?.createdAt?.toString(),
-                    viewerCount = it.stream?.viewersCount,
-                    tags = it.stream?.freeformTags?.mapNotNull { tag -> tag.name },
-                )
-            }
-        } catch (e: Exception) {
-            if (e.message == C.FAILED_INTEGRITY_CHECK) throw e
-            if (helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) throw Exception()
-            try {
-                helixRepository.getStreams(
-                    networkLibrary = networkLibrary,
-                    headers = helixHeaders,
-                    ids = channelId?.let { listOf(it) },
-                    logins = if (channelId.isNullOrBlank()) channelLogin?.let { listOf(it) } else null
-                ).data.firstOrNull()?.let {
-                    Stream(
-                        id = it.id,
-                        channelId = it.channelId,
-                        channelLogin = it.channelLogin,
-                        channelName = it.channelName,
-                        gameId = it.gameId,
-                        gameName = it.gameName,
-                        title = it.title,
-                        thumbnailURL = it.thumbnailURL,
-                        createdAt = it.startedAt,
-                        viewerCount = it.viewerCount,
-                        tags = it.tags,
-                    )
-                }
-            } catch (e: Exception) {
-                val response = graphQLRepository.loadViewerCount(networkLibrary, gqlHeaders, channelLogin)
-                if (enableIntegrity) {
-                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { throw Exception(it.message) }
-                }
-                response.data!!.user.stream?.let {
-                    Stream(
-                        id = it.id,
-                        viewerCount = it.viewersCount,
-                    )
-                }
-            }
-        }
+        val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() } ?: channelId?.trim()?.takeIf { it.isNotBlank() } ?: return
+        val channel = runCatching { kickRepository.getChannel(slug, prefetchBadgeCatalog = false, forceRefresh = true) }.getOrNull() ?: return
+        val live = channel.livestream ?: return
+        stream.value = Stream(
+            id = live.id?.toString(),
+            source = C.KICK,
+            channelId = channel.id?.toString() ?: channelId,
+            channelLogin = channel.slug ?: channelLogin ?: slug,
+            channelName = channel.user?.username ?: channel.slug ?: channelLogin,
+            playbackUrl = live.playbackUrl ?: channel.playbackUrl,
+            gameId = live.category?.id?.toString(),
+            gameSlug = live.category?.slug,
+            gameName = live.category?.name,
+            title = live.title,
+            viewerCount = live.viewerCount,
+            startedAt = live.createdAt,
+            thumbnailUrl = live.thumbnail?.url,
+            profileImageUrl = channel.user?.profilePic,
+            tags = live.tags,
+        )
     }
 
-    @SuppressLint("NewApi")
+    @Suppress("UNUSED_PARAMETER")
     fun findUnlistedVideo(networkLibrary: String?, qualities: List<VideoQuality>?, streamId: String?, channelLogin: String?, streamCreatedAt: String?) {
-        val createdAtSeconds = streamCreatedAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { time -> time > 0 }?.div(1000) }
-        if (!qualities.isNullOrEmpty() && streamId != null && channelLogin != null && createdAtSeconds != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val semaphore = Semaphore(10)
-                val winner = java.util.concurrent.atomic.AtomicReference<String?>(null)
-                coroutineScope {
-                    val probeJob = SupervisorJob(coroutineContext[Job])
-                    val probeScope = CoroutineScope(Dispatchers.IO + probeJob)
-                    val offsetList = listOf(0, -1)
-                    for (offset in offsetList) {
-                        if (winner.get() != null) break
-                        val data = "${channelLogin}_${streamId}_${createdAtSeconds + offset}"
-                        val messageDigest = MessageDigest.getInstance("SHA-1")
-                        messageDigest.update(data.toByteArray())
-                        val hash = messageDigest.digest().toHexString().take(20)
-                        for (domain in TwitchApiHelper.vodDomains) {
-                            if (winner.get() != null) break
-                            val url = "${domain}/${hash}_${data}/chunked/index-dvr.m3u8"
-                            probeScope.launch {
-                                semaphore.withPermit {
-                                    if (winner.get() != null) return@withPermit
-                                    val found = try {
-                                        when {
-                                            networkLibrary == C.HTTP_ENGINE && httpEngine.value != null -> {
-                                                val response = suspendCancellableCoroutine { continuation ->
-                                                    val timeout = NetworkUtils.HttpEngineTimeout()
-                                                    val request = httpEngine.value!!.newUrlRequestBuilder(
-                                                        url,
-                                                        cronetExecutor.value,
-                                                        NetworkUtils.ByteArrayUrlCallback(continuation, timeout)
-                                                    ).apply {
-                                                        addHeader("Range", "bytes=0-63")
-                                                    }.build()
-                                                    timeout.start(request, continuation)
-                                                    request.start()
-                                                    continuation.invokeOnCancellation {
-                                                        request.cancel()
-                                                        timeout.stop()
-                                                    }
-                                                }
-                                                response.info.httpStatusCode in 200..299
-                                            }
-                                            networkLibrary == C.CRONET && cronetEngine.value != null -> {
-                                                val response = suspendCancellableCoroutine { continuation ->
-                                                    val timeout = NetworkUtils.CronetTimeout()
-                                                    val request = cronetEngine.value!!.newUrlRequestBuilder(
-                                                        url,
-                                                        NetworkUtils.ByteArrayCronetCallback(continuation, timeout),
-                                                        cronetExecutor.value
-                                                    ).apply {
-                                                        addHeader("Range", "bytes=0-63")
-                                                    }.build()
-                                                    timeout.start(request, continuation)
-                                                    request.start()
-                                                    continuation.invokeOnCancellation {
-                                                        request.cancel()
-                                                        timeout.stop()
-                                                    }
-                                                }
-                                                response.info.httpStatusCode in 200..299
-                                            }
-                                            else -> {
-                                                okHttpClient.value.newCall(
-                                                    Request.Builder()
-                                                        .url(url)
-                                                        .header("Range", "bytes=0-63")
-                                                        .build()
-                                                ).executeAsync().use { response ->
-                                                    response.isSuccessful
-                                                }
-                                            }
-                                        }
-                                    } catch (e: CancellationException) {
-                                        ensureActive()
-                                        false
-                                    } catch (_: Exception) {
-                                        false
-                                    }
-                                    if (found && winner.compareAndSet(null, url)) {
-                                        probeJob.cancel()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    probeJob.complete()
-                    probeJob.join()
-                }
-                val resultUrl = winner.get()
-                unlistedVideoQualities.value = if (resultUrl != null) {
-                    val videoQualities = qualities.mapIndexed { index, quality ->
-                        val url = if (index == 0) {
-                            resultUrl
-                        } else {
-                            resultUrl.replace("chunked", quality.name.toString())
-                        }
-                        VideoQuality(quality.name, quality.resolution, quality.frameRate, quality.bitrate, quality.codecs, url)
-                    }
-                    buildJsonArray {
-                        videoQualities.forEach {
-                            add(json.encodeToJsonElement(it))
-                        }
-                    }.toString()
-                } else {
-                    ""
-                }
-            }
-        }
+        unlistedVideoQualities.value = null
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun loadGamesList(videoId: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
         if (gamesList.value == null) {
-            viewModelScope.launch {
-                try {
-                    val response = graphQLRepository.loadQueryVideoMoments(networkLibrary, gqlHeaders, videoId)
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refreshVideo")
-                            return@launch
-                        }
-                    }
-                    gamesList.value = response.data!!.video!!.moments!!.edges!!.map { item ->
-                        item.node!!.let {
-                            Game(
-                                id = it.details?.onGameChangeMomentDetails?.game?.id,
-                                name = it.details?.onGameChangeMomentDetails?.game?.displayName,
-                                boxArtURL = it.details?.onGameChangeMomentDetails?.game?.boxArtURL,
-                                vodPosition = it.positionMilliseconds,
-                                vodDuration = it.durationMilliseconds,
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-                    try {
-                        val response = graphQLRepository.loadVideoGames(networkLibrary, gqlHeaders, videoId)
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refreshVideo")
-                                return@launch
-                            }
-                        }
-                        gamesList.value = response.data!!.video.moments.edges.map { item ->
-                            item.node.let {
-                                Game(
-                                    id = it.details?.game?.id,
-                                    name = it.details?.game?.displayName,
-                                    boxArtURL = it.details?.game?.boxArtURL,
-                                    vodPosition = it.positionMilliseconds,
-                                    vodDuration = it.durationMilliseconds,
-                                )
-                            }
-                        }
-                    } catch (e: Exception) {
-
-                    }
-                }
-            }
+            gamesList.value = emptyList()
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun loadMutedSegments(
         videoId: String?,
         networkLibrary: String?,
         webHeaders: Map<String, String>,
         fallbackHeaders: Map<String, String>,
     ) {
-        if (videoId.isNullOrBlank()) {
-            mutedSegmentsJob?.cancel()
-            mutedSegmentsVideoId = null
-            mutedSegmentsLoadedOk = false
-            mutedSegments.value = emptyList()
-            return
-        }
-        if (videoId == mutedSegmentsVideoId && (mutedSegmentsJob?.isActive == true || mutedSegmentsLoadedOk)) {
-            return
-        }
         mutedSegmentsJob?.cancel()
-        if (videoId != mutedSegmentsVideoId) {
-            mutedSegmentsVideoId = videoId
-            mutedSegmentsLoadedOk = false
-            mutedSegments.value = emptyList()
-        }
-        mutedSegmentsJob = viewModelScope.launch {
-            val segments = graphQLRepository.loadVideoMutedSegments(networkLibrary, webHeaders, fallbackHeaders, videoId)
-            if (mutedSegmentsVideoId == videoId && segments != null) {
-                mutedSegmentsLoadedOk = true
-                mutedSegments.value = segments
-            }
-        }
+        mutedSegmentsVideoId = videoId
+        mutedSegmentsLoadedOk = true
+        mutedSegments.value = emptyList()
     }
 
     fun checkBookmark(id: String) {
@@ -553,47 +329,7 @@ class PlayerViewModel(
                         path
                     }
                 }
-                val userTypes = channelId?.let {
-                    try {
-                        val response = graphQLRepository.loadQueryUsersType(networkLibrary, gqlHeaders, listOf(channelId))
-                        response.data!!.users?.firstOrNull()?.let {
-                            User(
-                                id = it.id,
-                                broadcasterType = when {
-                                    it.roles?.isPartner == true -> "partner"
-                                    it.roles?.isAffiliate == true -> "affiliate"
-                                    else -> null
-                                },
-                                type = when {
-                                    it.roles?.isStaff == true -> "staff"
-                                    else -> null
-                                },
-                            )
-                        }
-                    } catch (e: Exception) {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            try {
-                                helixRepository.getUsers(
-                                    networkLibrary = networkLibrary,
-                                    headers = helixHeaders,
-                                    ids = listOf(channelId)
-                                ).data.firstOrNull()?.let {
-                                    User(
-                                        id = it.id,
-                                        login = it.login,
-                                        name = it.displayName,
-                                        profileImageURL = it.profileImageURL,
-                                        type = it.type,
-                                        broadcasterType = it.broadcasterType,
-                                        createdAt = it.createdAt,
-                                    )
-                                }
-                            } catch (e: Exception) {
-                                null
-                            }
-                        } else null
-                    }
-                }
+                val userTypes = channelId?.let { User(channelId = it) }
                 bookmarksRepository.save(
                     Bookmark(
                         videoId = videoId,
@@ -618,143 +354,111 @@ class PlayerViewModel(
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun isFollowingChannel(userId: String?, channelId: String?, channelLogin: String?, setting: Int, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>) {
         if (_isFollowing.value == null) {
             viewModelScope.launch {
                 try {
-                    if (!channelId.isNullOrBlank()) {
-                        val hasTokens = !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() || !helixHeaders[C.HEADER_TOKEN].isNullOrBlank()
-                        val isOwnChannel = !userId.isNullOrBlank() && userId == channelId
+                    val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() }
+                    val id = channelId?.trim()?.takeIf { it.isNotBlank() }
+                    if (id != null || slug != null) {
+                        val isOwnChannel = !userId.isNullOrBlank() && userId == id
                         if (isOwnChannel) {
                             _accountFollowKnown.value = true
                         }
-                        val queryAccountFollowMs: suspend () -> Long? = {
-                            val self = if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                                try {
-                                    graphQLRepository.loadQueryFollowingUser(
-                                        networkLibrary = networkLibrary,
-                                        headers = gqlHeaders,
-                                        id = channelId,
-                                        login = null,
-                                    ).data?.user?.self
-                                } catch (e: Exception) {
-                                    null
-                                }
+                        val hasAccount = !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() || !helixHeaders[C.HEADER_TOKEN].isNullOrBlank() || slug != null
+                        val queryAccountFollowMs: suspend () -> Boolean? = {
+                            if (slug != null && !isOwnChannel) {
+                                runCatching { kickRepository.getKickAccountFollowState(slug) }.getOrNull()
                             } else null
-                            when {
-                                self != null -> self.follower?.followedAt?.toString()?.let {
-                                    Instant.parseOrNull(it)?.toEpochMilliseconds() ?: 1L
-                                }
-                                !helixHeaders[C.HEADER_TOKEN].isNullOrBlank() && !userId.isNullOrBlank() -> {
-                                    val first = helixRepository.getUserFollows(networkLibrary, helixHeaders, userId, channelId).data.firstOrNull()
-                                    first?.let { f -> f.followedAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds() } ?: 1L }
-                                }
-                                else -> null
-                            }
                         }
-                        val accountFollows = setting == 0 && !isOwnChannel && hasTokens
+                        val accountFollows = setting == 0 && !isOwnChannel && hasAccount
                         if (accountFollows) {
-                            val followedMs = queryAccountFollowMs()
-                            _accountFollowedAtMs.value = followedMs
-                            _accountFollowKnown.value = true
-                            _isFollowing.value = followedMs != null
-                        } else {
-                            _isFollowing.value = localChannelFollowsRepository.getById(channelId) != null
-                            if (!isOwnChannel && hasTokens) {
-                                runCatching {
-                                    _accountFollowedAtMs.value = queryAccountFollowMs()
-                                    _accountFollowKnown.value = true
-                                }
+                            val following = queryAccountFollowMs()
+                            if (following != null) {
+                                _accountFollowedAtMs.value = if (following) 1L else null
+                                _accountFollowKnown.value = true
+                                _isFollowing.value = following
+                            } else {
+                                _isFollowing.value = id?.let { localChannelFollowsRepository.getById(it) != null } ?: false
                             }
+                        } else {
+                            _isFollowing.value = id?.let { localChannelFollowsRepository.getById(it) != null } ?: false
                         }
                     }
-                } catch (e: Exception) {
-
+                } catch (_: Exception) {
                 }
             }
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun saveFollowChannel(userId: String?, channelId: String?, channelLogin: String?, channelName: String?, setting: Int, liveNotificationsEnabled: Boolean, disableNotifications: Boolean, startedAt: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
         viewModelScope.launch {
             try {
-                if (!channelId.isNullOrBlank()) {
-                    if (setting == 0 && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() && userId != channelId) {
-                        val errorMessage = graphQLRepository.loadFollowUser(networkLibrary, gqlHeaders, channelId, disableNotifications).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("follow")
-                                    return@launch
-                                }
+                val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() }
+                val id = channelId?.trim()?.takeIf { it.isNotBlank() } ?: slug
+                if (!id.isNullOrBlank()) {
+                    var accountSaved = false
+                    var errorMessage: String? = null
+                    if (setting == 0 && userId != id && !slug.isNullOrBlank()) {
+                        runCatching { kickRepository.setKickAccountFollow(slug, true) }
+                            .onSuccess { applied ->
+                                accountSaved = applied
+                                if (!applied) errorMessage = "Follow rejected"
                             }
-                        }.extractErrorOrRejection()
-                        if (!errorMessage.isNullOrBlank()) {
-                            follow.value = Pair(true, errorMessage)
-                        } else {
-                            _isFollowing.value = true
+                            .onFailure { err -> errorMessage = err.message ?: err.toString() }
+                    }
+                    if (accountSaved || setting != 0) {
+                        localChannelFollowsRepository.save(LocalChannelFollow(id, channelLogin, channelName))
+                        _isFollowing.value = true
+                        if (accountSaved) {
                             _accountFollowedAtMs.value = System.currentTimeMillis()
                             _accountFollowKnown.value = true
-                            follow.value = Pair(true, null)
-                            if (liveNotificationsEnabled) {
-                                startedAt.takeUnless { it.isNullOrBlank() }?.let {
-                                    Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }
-                                }?.let {
-                                    notificationsRepository.saveList(listOf(ShownNotification(channelId, it)))
-                                }
-                            }
                         }
-                    } else {
-                        localChannelFollowsRepository.save(LocalChannelFollow(channelId, channelLogin, channelName))
-                        _isFollowing.value = true
                         follow.value = Pair(true, null)
                         if (!disableNotifications) {
-                            notificationsRepository.saveUser(NotificationUser(channelId))
+                            notificationsRepository.saveUser(NotificationUser(id))
                         }
                         if (liveNotificationsEnabled) {
                             startedAt.takeUnless { it.isNullOrBlank() }?.let {
                                 Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }
                             }?.let {
-                                notificationsRepository.saveList(listOf(ShownNotification(channelId, it)))
+                                notificationsRepository.saveList(listOf(ShownNotification(id, it)))
                             }
                         }
+                    } else if (!errorMessage.isNullOrBlank()) {
+                        follow.value = Pair(true, errorMessage)
                     }
                 }
-            } catch (e: Exception) {
-
+            } catch (_: Exception) {
             }
         }
     }
 
-    fun deleteFollowChannel(userId: String?, channelId: String?, setting: Int, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    @Suppress("UNUSED_PARAMETER")
+    fun deleteFollowChannel(userId: String?, channelId: String?, setting: Int, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean, channelLogin: String? = null) {
         viewModelScope.launch {
             try {
-                if (!channelId.isNullOrBlank()) {
-                    if (setting == 0 && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() && userId != channelId) {
-                        val errorMessage = graphQLRepository.loadUnfollowUser(networkLibrary, gqlHeaders, channelId).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("unfollow")
-                                    return@launch
-                                }
-                            }
-                        }.errors?.firstOrNull()?.message
-                        if (!errorMessage.isNullOrBlank()) {
-                            follow.value = Pair(false, errorMessage)
-                        } else {
-                            _isFollowing.value = false
-                            _accountFollowedAtMs.value = null
-                            _accountFollowKnown.value = true
-                            follow.value = Pair(false, null)
-                        }
-                    } else {
-                        localChannelFollowsRepository.getById(channelId)?.let { localChannelFollowsRepository.delete(it) }
-                        _isFollowing.value = false
-                        follow.value = Pair(false, null)
-                        notificationsRepository.deleteUser(NotificationUser(channelId))
-                    }
+                val id = channelId?.trim()?.takeIf { it.isNotBlank() } ?: return@launch
+                val existing = localChannelFollowsRepository.getById(id)
+                val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() } ?: existing?.userLogin
+                var errorMessage: String? = null
+                if (setting == 0 && userId != id && !slug.isNullOrBlank()) {
+                    runCatching { kickRepository.setKickAccountFollow(slug, false) }
+                        .onFailure { err -> errorMessage = err.message ?: err.toString() }
                 }
-            } catch (e: Exception) {
-
+                if (!errorMessage.isNullOrBlank()) {
+                    follow.value = Pair(false, errorMessage)
+                } else {
+                    existing?.let { localChannelFollowsRepository.delete(it) }
+                    _isFollowing.value = false
+                    _accountFollowedAtMs.value = null
+                    _accountFollowKnown.value = true
+                    follow.value = Pair(false, null)
+                    notificationsRepository.deleteUser(NotificationUser(id))
+                }
+            } catch (_: Exception) {
             }
         }
     }
@@ -764,7 +468,7 @@ class PlayerViewModel(
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                PlayerViewModel(xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient, xtraModule.json, xtraModule.graphQLRepository, xtraModule.helixRepository, xtraModule.playerRepository, xtraModule.bookmarksRepository, xtraModule.localChannelFollowsRepository, xtraModule.notificationsRepository)
+                PlayerViewModel(xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient, xtraModule.json, xtraModule.kickRepository, xtraModule.playerRepository, xtraModule.bookmarksRepository, xtraModule.localChannelFollowsRepository, xtraModule.notificationsRepository)
             }
         }
     }

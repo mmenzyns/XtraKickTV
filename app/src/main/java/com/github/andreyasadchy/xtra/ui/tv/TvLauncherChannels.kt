@@ -18,7 +18,7 @@ import com.github.andreyasadchy.xtra.model.ui.Stream
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.view.TvUi
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -70,8 +70,7 @@ object TvLauncherChannels {
     suspend fun syncFollowedLiveBackground(context: Context): Boolean = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !TvUi.isTv(context)) return@withContext false
         val appContext = context.applicationContext
-        val loggedIn = !TwitchApiHelper.getGQLHeaders(appContext, true)[C.HEADER_TOKEN].isNullOrBlank() ||
-            !TwitchApiHelper.getHelixHeaders(appContext)[C.HEADER_TOKEN].isNullOrBlank()
+        val loggedIn = KickApiHelper.isLoggedIn(appContext)
         val hasLocalFollows = runCatching {
             (appContext as XtraApp).xtraModule.localChannelFollowsRepository.getAll().isNotEmpty()
         }.getOrDefault(false)
@@ -126,7 +125,7 @@ object TvLauncherChannels {
                 stream.channelImage
             }
             val providerId = stream.id?.takeIf { it.isNotBlank() }?.let { "live_${login}_$it" } ?: "live_$login"
-            val deepLink = Uri.parse("https://www.twitch.tv/$login").buildUpon()
+            val deepLink = Uri.parse("https://kick.com/$login").buildUpon()
                 .appendQueryParameter("xtratv_play", "1")
                 .apply {
                     stream.id?.let { appendQueryParameter("id", it) }
@@ -268,7 +267,7 @@ object TvLauncherChannels {
         items.forEachIndexed { index, item ->
             val providerId = "vod_${item.id}"
             val seconds = (item.positionMs / 1000L).coerceAtLeast(0L)
-            val deepLink = Uri.parse("https://www.twitch.tv/videos/${item.id}?t=${seconds}s")
+            val deepLink = Uri.parse("https://kick.com/videos/${item.id}?t=${seconds}s")
             val intentUri = Intent(Intent.ACTION_VIEW, deepLink)
                 .setPackage(context.packageName)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

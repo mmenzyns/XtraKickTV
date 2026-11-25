@@ -41,7 +41,7 @@ import com.github.andreyasadchy.xtra.ui.tv.TvToast
 import com.github.andreyasadchy.xtra.ui.view.TvCards
 import com.github.andreyasadchy.xtra.ui.view.TvStreamPreview
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
@@ -1389,7 +1389,7 @@ object TvStreamSwitcher {
                     viewers.text = context.resources.getQuantityString(
                         R.plurals.viewers,
                         count,
-                        TwitchApiHelper.formatCount(count, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
+                        KickApiHelper.formatCount(count, context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true))
                     )
                 } else {
                     viewers.visibility = View.GONE

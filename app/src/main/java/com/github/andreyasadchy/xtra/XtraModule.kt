@@ -11,16 +11,26 @@ import com.github.andreyasadchy.xtra.db.AppDatabase
 import com.github.andreyasadchy.xtra.repository.AuthRepository
 import com.github.andreyasadchy.xtra.repository.BookmarksRepository
 import com.github.andreyasadchy.xtra.repository.ChannelSortRepository
+import com.github.andreyasadchy.xtra.repository.FollowedLiveStreamsRepository
 import com.github.andreyasadchy.xtra.repository.GameSortRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickAccountMutedUsersStore
+import com.github.andreyasadchy.xtra.repository.KickOfficialApiClient
+import com.github.andreyasadchy.xtra.repository.KickPublicApiRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.repository.KickRewardsRepository
 import com.github.andreyasadchy.xtra.repository.LocalChannelFollowsRepository
 import com.github.andreyasadchy.xtra.repository.LocalGameFollowsRepository
+import com.github.andreyasadchy.xtra.repository.MutedChatUsersRepository
 import com.github.andreyasadchy.xtra.repository.NotificationsRepository
+import com.github.andreyasadchy.xtra.repository.NotificationUsersRepository
 import com.github.andreyasadchy.xtra.repository.OfflineVideosRepository
 import com.github.andreyasadchy.xtra.repository.PlayerRepository
 import com.github.andreyasadchy.xtra.repository.RecentSearchesRepository
 import com.github.andreyasadchy.xtra.repository.SavedFiltersRepository
+import com.github.andreyasadchy.xtra.repository.ShownNotificationsRepository
+import com.github.andreyasadchy.xtra.ui.following.KickFollowImporter
+import com.github.andreyasadchy.xtra.ui.following.KickFollowSync
+import com.github.andreyasadchy.xtra.ui.following.KickWebSessionManager
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
@@ -35,11 +45,11 @@ class XtraModule(application: Application) {
     val httpEngine = lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7) {
             HttpEngine.Builder(application).apply {
-                addQuicHint("gql.twitch.tv", 443, 443)
-                addQuicHint("www.twitch.tv", 443, 443)
+                addQuicHint("kick.com", 443, 443)
+                addQuicHint("api.kick.com", 443, 443)
+                addQuicHint("web.kick.com", 443, 443)
                 addQuicHint("7tv.io", 443, 443)
                 addQuicHint("cdn.7tv.app", 443, 443)
-                addQuicHint("api.betterttv.net", 443, 443)
             }.build()
         } else {
             null
@@ -53,11 +63,11 @@ class XtraModule(application: Application) {
                 setUserAgent(userAgent)
                 @QuicOptions.Experimental
                 setQuicOptions(QuicOptions.builder().setHandshakeUserAgent(userAgent).build())
-                addQuicHint("gql.twitch.tv", 443, 443)
-                addQuicHint("www.twitch.tv", 443, 443)
+                addQuicHint("kick.com", 443, 443)
+                addQuicHint("api.kick.com", 443, 443)
+                addQuicHint("web.kick.com", 443, 443)
                 addQuicHint("7tv.io", 443, 443)
                 addQuicHint("cdn.7tv.app", 443, 443)
-                addQuicHint("api.betterttv.net", 443, 443)
             }.build().also {
                 if (BuildConfig.DEBUG) {
                     it.addRequestFinishedListener(object : RequestFinishedInfo.Listener(Executors.newSingleThreadExecutor()) {
@@ -395,6 +405,12 @@ class XtraModule(application: Application) {
                 Migration(40, 41) { db ->
                     db.execSQL("UPDATE videos SET lastSegmentUrl = NULL")
                 },
+                Migration(41, 42) { db ->
+                    db.execSQL("ALTER TABLE local_follows ADD COLUMN sourceMask INTEGER NOT NULL DEFAULT 1")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS muted_chat_users (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, userId TEXT, userLogin TEXT, userName TEXT)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS index_muted_chat_users_userId ON muted_chat_users(userId)")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS index_muted_chat_users_userLogin ON muted_chat_users(userLogin)")
+                },
             )
         }.build()
     }
@@ -423,24 +439,71 @@ class XtraModule(application: Application) {
         GameSortRepository(database.gameSort())
     }
 
-    val graphQLRepository by lazy {
-        GraphQLRepository(httpEngine, cronetEngine, cronetExecutor, okHttpClient, json)
-    }
-
-    val helixRepository by lazy {
-        HelixRepository(httpEngine, cronetEngine, cronetExecutor, okHttpClient, json)
-    }
-
     val localChannelFollowsRepository by lazy {
-        LocalChannelFollowsRepository(database.localChannelFollows(), database.offlineVideos(), database.bookmarks())
+        LocalChannelFollowsRepository(database.localChannelFollows(), database.offlineVideos(), database.bookmarks(), database)
+    }
+
+    val mutedChatUsersRepository by lazy {
+        MutedChatUsersRepository(database.mutedChatUsers())
+    }
+
+    val kickOfficialApiClient by lazy {
+        KickOfficialApiClient(application, okHttpClient.value, json)
+    }
+
+    val kickPublicApiRepository by lazy {
+        KickPublicApiRepository(httpEngine, cronetEngine, cronetExecutor.value, okHttpClient.value, json)
+    }
+
+    val kickRepository by lazy {
+        KickRepository(application, okHttpClient.value, cronetEngine, cronetExecutor.value, json, authRepository, kickOfficialApiClient)
+    }
+
+    val kickRewardsRepository by lazy {
+        KickRewardsRepository(kickRepository, json)
+    }
+
+    val kickAccountMutedUsersStore by lazy {
+        KickAccountMutedUsersStore(kickRepository)
+    }
+
+    val followedLiveStreamsRepository by lazy {
+        FollowedLiveStreamsRepository(application, localChannelFollowsRepository, kickPublicApiRepository, kickRepository, json)
+    }
+
+    val kickWebSessionManager by lazy {
+        KickWebSessionManager(application)
+    }
+
+    val kickFollowSync by lazy {
+        KickFollowSync(application, kickRepository, localChannelFollowsRepository)
+    }
+
+    val kickFollowImporter by lazy {
+        KickFollowImporter(application, localChannelFollowsRepository, kickRepository, kickFollowSync)
     }
 
     val localGameFollowsRepository by lazy {
         LocalGameFollowsRepository(database.localGameFollows())
     }
 
+    val trustManager: javax.net.ssl.X509TrustManager? = null
+
+    val notificationUsersRepository by lazy {
+        NotificationUsersRepository(application, database.notificationUsers(), kickRepository, lazy { localChannelFollowsRepository })
+    }
+
+    val shownNotificationsRepository by lazy {
+        ShownNotificationsRepository(application, database.shownNotifications(), kickRepository, kickPublicApiRepository, notificationUsersRepository, localChannelFollowsRepository)
+    }
+
     val notificationsRepository by lazy {
-        NotificationsRepository(database.shownNotifications(), database.notificationUsers(), graphQLRepository, helixRepository)
+        NotificationsRepository(
+            database.shownNotifications(),
+            database.notificationUsers(),
+            shownNotificationsRepository,
+            notificationUsersRepository,
+        )
     }
 
     val offlineVideosRepository by lazy {
@@ -448,7 +511,7 @@ class XtraModule(application: Application) {
     }
 
     val playerRepository by lazy {
-        PlayerRepository(httpEngine, cronetEngine, cronetExecutor, okHttpClient, json, database.recentEmotes(), database.translatedChannels(), database.customProxies(), database.streamProxies(), database.videoSwap(), database.videoPositions(), database.playbackStates(), graphQLRepository, helixRepository)
+        PlayerRepository(application, httpEngine, cronetEngine, cronetExecutor, okHttpClient, json, kickRepository, database.recentEmotes(), database.translatedChannels(), database.customProxies(), database.streamProxies(), database.videoSwap(), database.videoPositions(), database.playbackStates())
     }
 
     val recentSearchesRepository by lazy {

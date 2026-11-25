@@ -1,48 +1,44 @@
 package com.github.andreyasadchy.xtra.ui.chat
 
-import android.graphics.drawable.Animatable
-import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.LayerDrawable
+import android.content.Context
 import android.text.Spannable
-import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
 import android.text.TextUtils
 import android.text.method.LinkMovementMethod
-import android.text.style.ImageSpan
-import android.util.Patterns
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.appcompat.widget.TooltipCompat
 import androidx.core.text.getSpans
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.recyclerview.widget.RecyclerView
 import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.model.chat.ChatMessage
-import com.github.andreyasadchy.xtra.model.chat.CheerEmote
 import com.github.andreyasadchy.xtra.model.chat.Emote
 import com.github.andreyasadchy.xtra.model.chat.NamePaint
-import com.github.andreyasadchy.xtra.model.chat.STVBadge
-import com.github.andreyasadchy.xtra.model.chat.STVUser
-import com.github.andreyasadchy.xtra.model.chat.TwitchBadge
-import com.github.andreyasadchy.xtra.model.chat.TwitchEmote
+import com.github.andreyasadchy.xtra.model.chat.StvBadge
+import com.github.andreyasadchy.xtra.model.chat.StvUser
+import com.github.andreyasadchy.xtra.model.chat.ChatBadge
+import com.github.andreyasadchy.xtra.model.chat.ChatEmote
 import com.github.andreyasadchy.xtra.ui.view.NamePaintImageSpan
 import com.github.andreyasadchy.xtra.util.chat.ChatAdapterUtils
+import com.github.andreyasadchy.xtra.util.chat.ChatBackgroundUtils
+import com.github.andreyasadchy.xtra.util.chat.ChatListParityUtils
 import java.util.Random
 
 class MessageClickedChatAdapter(
-    messages: List<ChatMessage>,
-    private val localTwitchEmotes: List<TwitchEmote>,
+    private val sourceMessages: List<ChatMessage>,
+    private val localChatEmotes: List<ChatEmote>,
     private val thirdPartyEmotes: List<Emote>,
-    private val globalBadges: List<TwitchBadge>,
-    private val channelBadges: List<TwitchBadge>,
-    private val cheerEmotes: List<CheerEmote>,
+    private val globalBadges: List<ChatBadge>,
+    private val channelBadges: List<ChatBadge>,
     private val namePaints: List<NamePaint>,
-    private val stvBadges: List<STVBadge>,
+    private val stvBadges: List<StvBadge>,
     private val personalEmoteSets: Map<String, List<Emote>>,
-    private val stvUsers: List<STVUser>,
+    private val stvUsers: List<StvUser>,
     private val enableTimestamps: Boolean,
     private val timestampFormat: String?,
     private val firstMsgVisibility: Int,
@@ -59,194 +55,298 @@ class MessageClickedChatAdapter(
     private val nameDisplay: String?,
     private val useBoldNames: Boolean,
     private val showNamePaints: Boolean,
-    private val showSTVBadges: Boolean,
+    private val showStvBadges: Boolean,
+    private val showKickBadges: Boolean,
     private val showPersonalEmotes: Boolean,
+    private val enableAlternatingLineShadows: Boolean,
+    private val alternatingLineShadowStrength: Int,
     private val showSystemMessageEmotes: Boolean,
     private val chatUrl: String?,
     private val getEmoteBytes: ((String, Pair<Long, Int>) -> ByteArray?)?,
     private val fragment: Fragment,
     private val backgroundColor: Int,
-    private val imageLibrary: String?,
     private val messageTextSize: Float,
     private val emoteSize: Int,
     private val badgeSize: Int,
-    private val gifSize: Int,
-    private val showGifMessages: Boolean,
     private val emoteQuality: String,
     private val animateGifs: Boolean,
     private val enableOverlayEmotes: Boolean,
-    private val translateAllMessages: Boolean,
-    private val translateMessage: (ChatMessage, String?) -> Unit,
-    private val showLanguageDownloadDialog: (ChatMessage, String) -> Unit,
     private val random: Random,
     private val userColors: HashMap<String, Int>,
     private val savedColors: HashMap<String, Int>,
-    private val savedLocalTwitchEmotes: MutableMap<String, ByteArray>,
+    private val savedLocalChatEmotes: MutableMap<String, ByteArray>,
     private val savedLocalBadges: MutableMap<String, ByteArray>,
-    private val savedLocalCheerEmotes: MutableMap<String, ByteArray>,
     private val savedLocalEmotes: MutableMap<String, ByteArray>,
     private val loggedInUser: String?,
     var selectedMessage: ChatMessage?,
 ) : RecyclerView.Adapter<MessageClickedChatAdapter.ViewHolder>() {
 
-    val type = selectedMessage?.type
-    val userId = selectedMessage?.userId
-    val userLogin = selectedMessage?.userLogin
-    val messages = if (type == ChatMessage.USER_MESSAGE) {
-        if (!userId.isNullOrBlank() || !userLogin.isNullOrBlank()) {
-            synchronized(messages) {
-                messages.filter {
-                    (!userId.isNullOrBlank() && (it.userId == userId || it.replyParent?.userId == userId)) ||
-                            (!userLogin.isNullOrBlank() && (it.userLogin == userLogin || it.replyParent?.userLogin == userLogin))
-                }.toMutableList()
-            }
-        } else null
-    } else {
-        synchronized(messages) {
-            messages.filter { it.type == type }.toMutableList()
+    val userId = selectedMessage?.userId?.takeIf { it.isNotBlank() }
+    val userLogin = selectedMessage?.userLogin?.takeIf { it.isNotBlank() }
+    val userName = selectedMessage?.userName?.takeIf { it.isNotBlank() }
+
+    private fun equalsIgnoreCase(left: String?, right: String?): Boolean {
+        return !left.isNullOrBlank() && !right.isNullOrBlank() && left.equals(right, true)
+    }
+
+    fun matchesSelectedUser(message: ChatMessage): Boolean {
+        if (message.isReply) return false
+        return (!userId.isNullOrBlank() && message.userId == userId) ||
+            (!userLogin.isNullOrBlank() && (
+                equalsIgnoreCase(message.userLogin, userLogin) ||
+                    equalsIgnoreCase(message.userName, userLogin)
+                )) ||
+            (!userName.isNullOrBlank() && (
+                equalsIgnoreCase(message.userName, userName) ||
+                    equalsIgnoreCase(message.userLogin, userName)
+                ))
+    }
+
+    fun resolveSelectedStvBadge(): StvBadge? {
+        if (!showStvBadges || userId.isNullOrBlank()) {
+            return null
         }
-    }?.ifEmpty { null } ?: selectedMessage?.let { mutableListOf(it) } ?: mutableListOf()
+        val badgeId = synchronized(stvUsers) {
+            stvUsers.find { it.userId == userId }?.badgeId
+        } ?: return null
+        return synchronized(stvBadges) {
+            stvBadges.find { it.id == badgeId }
+        }
+    }
+
+    val messages = if (!userId.isNullOrBlank() || !userLogin.isNullOrBlank() || !userName.isNullOrBlank()) {
+        synchronized(sourceMessages) {
+            sourceMessages.filter(::matchesSelectedUser).toMutableList().ifEmpty { null }
+        }
+    } else {
+        null
+    } ?: selectedMessage?.let { mutableListOf(it) } ?: mutableListOf()
+    var muted = false
 
     var messageClickListener: ((ChatMessage, ChatMessage?) -> Unit)? = null
+    private var renderGeneration = 0L
+    private val renderConfigSignature: Long = run {
+        var result = 1L
+        result = 31L * result + (if (enableTimestamps) 1 else 0)
+        result = 31L * result + (timestampFormat?.hashCode() ?: 0)
+        result = 31L * result + firstMsgVisibility
+        result = 31L * result + firstChatMsg.hashCode()
+        result = 31L * result + redeemedChatMsg.hashCode()
+        result = 31L * result + redeemedNoMsg.hashCode()
+        result = 31L * result + rewardChatMsg.hashCode()
+        result = 31L * result + replyMessage.hashCode()
+        result = 31L * result + (if (useRandomColors) 1 else 0)
+        result = 31L * result + (if (useReadableColors) 1 else 0)
+        result = 31L * result + (if (isLightTheme) 1 else 0)
+        result = 31L * result + (nameDisplay?.hashCode() ?: 0)
+        result = 31L * result + (if (useBoldNames) 1 else 0)
+        result = 31L * result + (if (showNamePaints) 1 else 0)
+        result = 31L * result + (if (showStvBadges) 1 else 0)
+        result = 31L * result + (if (showKickBadges) 1 else 0)
+        result = 31L * result + (if (showPersonalEmotes) 1 else 0)
+        result = 31L * result + (if (showSystemMessageEmotes) 1 else 0)
+        result = 31L * result + (chatUrl?.hashCode() ?: 0)
+        result = 31L * result + (loggedInUser?.hashCode() ?: 0)
+        result
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         return ViewHolder(LayoutInflater.from(parent.context).inflate(R.layout.chat_list_item, parent, false))
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        bindMessage(holder, position)
+    }
+
+    override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty()) {
+            bindMessage(holder, position)
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
+    fun invalidateFormatting() {
+        renderGeneration += 1L
+        synchronized(messages) {
+            messages.forEach(ChatAdapterUtils::invalidatePreparedMessage)
+        }
+    }
+
+    private fun renderSignature(): Long = renderConfigSignature * 31L + renderGeneration
+
+    private fun bindMessage(holder: ViewHolder, position: Int) {
         val chatMessage = synchronized(messages) {
             messages.getOrNull(position)
         } ?: return
-        if (animateGifs) {
-            ChatAdapterUtils.stopAnimatedSpans(holder.textView)
-        }
+        ChatAdapterUtils.beginImageBinding(holder.textView)
         val result = ChatAdapterUtils.prepareChatMessage(
-            chatMessage, fragment.requireContext(), holder.textView, enableTimestamps, timestampFormat, firstMsgVisibility, firstChatMsg,
-            redeemedChatMsg, redeemedNoMsg, rewardChatMsg, replyMessage, { url, name, format, isAnimated, source, thirdParty, emoteId -> imageClick(url, name, format, isAnimated, source, thirdParty, emoteId) },
-            useRandomColors, random, useReadableColors, isLightTheme, nameDisplay, useBoldNames, showNamePaints, namePaints, showSTVBadges,
-            stvBadges, showGifMessages, showPersonalEmotes, personalEmoteSets, stvUsers, showSystemMessageEmotes, enableOverlayEmotes, loggedInUser, chatUrl,
-            getEmoteBytes, userColors, savedColors, translateAllMessages, translateMessage, showLanguageDownloadDialog, false, localTwitchEmotes,
-            thirdPartyEmotes, globalBadges, channelBadges, cheerEmotes, savedLocalTwitchEmotes, savedLocalBadges, savedLocalCheerEmotes, savedLocalEmotes
+            chatMessage, renderSignature(), enableTimestamps, timestampFormat, firstMsgVisibility, firstChatMsg, redeemedChatMsg, redeemedNoMsg,
+            rewardChatMsg, replyMessage, { url, name, format, isAnimated, source, thirdParty, emoteId -> imageClick(url, name, format, isAnimated, source, thirdParty, emoteId) },
+            useRandomColors, random, useReadableColors, isLightTheme, nameDisplay, useBoldNames, showNamePaints, namePaints, showStvBadges,
+            showKickBadges, stvBadges, showPersonalEmotes, personalEmoteSets, stvUsers, enableOverlayEmotes, showSystemMessageEmotes, loggedInUser, chatUrl,
+            getEmoteBytes, userColors, savedColors, localChatEmotes,
+            thirdPartyEmotes, globalBadges, channelBadges, savedLocalChatEmotes, savedLocalBadges, savedLocalEmotes, holder.textView.context
         )
+        holder.bind(chatMessage, result.builder, position, result.backgroundRes)
         if (chatMessage == selectedMessage) {
-            holder.textView.setBackgroundResource(R.color.chatMessageSelected)
+            holder.textView.setBackgroundColor(resolveSelectedBackgroundColor(holder.textView.context))
         }
-        holder.bind(chatMessage, result.builder)
-        ChatAdapterUtils.loadImages(
-            fragment, holder.textView, { if (holder.boundMessage === chatMessage) holder.bind(chatMessage, it) }, result.images, result.imagePaint, result.userName, result.userNameStartIndex,
-            backgroundColor, imageLibrary, result.builder, result.translated, emoteSize, badgeSize, gifSize, emoteQuality, animateGifs, enableOverlayEmotes,
-            chatMessage, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, false
-        )
+        if (result.images.isNotEmpty() || result.imagePaint != null) {
+            ChatAdapterUtils.loadImages(
+                fragment, holder.textView, {
+                    holder.bind(chatMessage, it, position, result.backgroundRes)
+                    if (chatMessage == selectedMessage) {
+                        holder.textView.setBackgroundColor(resolveSelectedBackgroundColor(holder.textView.context))
+                    }
+                }, result.images, result.imagePaint, result.userName, result.userNameStartIndex,
+                backgroundColor, result.builder, emoteSize.coerceAtLeast(1), badgeSize.coerceAtLeast(1), emoteQuality, animateGifs, enableOverlayEmotes
+            )
+        }
+        if (chatMessage == selectedMessage) {
+            holder.textView.setBackgroundColor(resolveSelectedBackgroundColor(holder.textView.context))
+        }
     }
 
     fun updateBackground(chatMessage: ChatMessage, item: TextView) {
-        if (chatMessage.message.isNullOrBlank()) {
-            item.setBackgroundResource(0)
-        } else {
-            when {
-                chatMessage.isFirst && firstMsgVisibility < 2 -> item.setBackgroundResource(R.color.chatMessageFirst)
-                chatMessage.reward?.id != null && firstMsgVisibility < 2 -> item.setBackgroundResource(R.color.chatMessageReward)
-                chatMessage.systemMsg != null || chatMessage.msgId != null -> item.setBackgroundResource(R.color.chatMessageNotice)
-                loggedInUser?.let { user ->
-                    if (chatMessage.userId != null && chatMessage.userLogin != user) {
-                        item.text.split(" ").find {
-                            !Patterns.WEB_URL.matcher(it).matches() && it.contains(user, true)
-                        } != null
-                    } else false
-                } == true -> item.setBackgroundResource(R.color.chatMessageMention)
-                else -> item.setBackgroundResource(0)
-            }
-        }
-        (item.text as? Spannable)?.let { view ->
-            view.getSpans<NamePaintImageSpan>().forEach {
-                it.backgroundColor = (item.background as? ColorDrawable)?.color
-                view.setSpan(it, view.getSpanStart(it), view.getSpanEnd(it), SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-        }
-    }
-
-    fun updateTranslation(chatMessage: ChatMessage, item: TextView, previousTranslation: String?) {
-        (item.text as? SpannableString)?.let { text ->
-            val builder = SpannableStringBuilder()
-            builder.append(
-                if (previousTranslation != null) {
-                    text.dropLast(previousTranslation.length + 1)
-                } else {
-                    text
-                }
-            )
-            ChatAdapterUtils.addTranslation(chatMessage, builder, builder.length, savedColors, useReadableColors, isLightTheme, showLanguageDownloadDialog, false)
-            item.text = builder
-            ChatAdapterUtils.bindAnimatedSpans(item, animateGifs)
-        }
+        val backgroundRes = getBackgroundRes(chatMessage, item)
+        ChatListParityUtils.updateMessageRowBackground(
+            messages = messages,
+            chatMessage = chatMessage,
+            item = item,
+            backgroundRes = backgroundRes,
+            resolveBackgroundColor = ::resolveMessageBackgroundColor,
+            resolveDividerColors = ::resolveDividerColor,
+        )
     }
 
     override fun getItemCount(): Int = synchronized(messages) {
         messages.size
     }
 
+    fun applyMutedState(muted: Boolean) {
+        if (this.muted == muted) return
+        this.muted = muted
+        synchronized(messages) {
+            messages.clear()
+            if (!muted) {
+                val rebuilt = if (!userId.isNullOrBlank() || !userLogin.isNullOrBlank() || !userName.isNullOrBlank()) {
+                    synchronized(sourceMessages) {
+                        sourceMessages.filter(::matchesSelectedUser).toMutableList()
+                    }
+                } else {
+                    selectedMessage?.let { mutableListOf(it) } ?: mutableListOf()
+                }
+                messages.addAll(rebuilt)
+            }
+        }
+        notifyDataSetChanged()
+    }
+
+    private fun getBackgroundRes(chatMessage: ChatMessage, item: TextView): Int =
+        ChatListParityUtils.resolveMessageBackgroundRes(chatMessage, firstMsgVisibility, loggedInUser, item.text)
+
+    private fun resolveMessageBackgroundColor(context: Context, position: Int, backgroundRes: Int): Int =
+        ChatListParityUtils.resolveMessageBackgroundColor(
+            messages = messages,
+            context = context,
+            position = position,
+            surfaceColor = backgroundColor,
+            backgroundRes = backgroundRes,
+            enableAlternatingLineShadows = enableAlternatingLineShadows,
+            alternatingLineShadowStrength = alternatingLineShadowStrength,
+        )
+
+    private fun resolveCurrentMessagePosition(chatMessage: ChatMessage, adapterPosition: Int, fallbackPosition: Int): Int =
+        ChatListParityUtils.resolveCurrentMessagePosition(messages, chatMessage, adapterPosition, fallbackPosition)
+
+    private fun resolveSelectedBackgroundColor(context: Context): Int =
+        ChatListParityUtils.resolveSelectedBackgroundColor(context, backgroundColor)
+
+    private fun resolveDividerColor(position: Int, backgroundColor: Int): ChatBackgroundUtils.DividerColors? =
+        ChatListParityUtils.resolveDividerColor(
+            messages = messages,
+            position = position,
+            surfaceColor = backgroundColor,
+            enableAlternatingLineShadows = enableAlternatingLineShadows,
+            alternatingLineShadowStrength = alternatingLineShadowStrength,
+        )
+
     override fun onViewAttachedToWindow(holder: ViewHolder) {
         super.onViewAttachedToWindow(holder)
-        ChatAdapterUtils.bindAnimatedSpans(holder.textView, animateGifs)
+        if (animateGifs) {
+            ChatAdapterUtils.startSpanAnimations(holder.textView.text)
+        }
     }
 
     override fun onViewDetachedFromWindow(holder: ViewHolder) {
         super.onViewDetachedFromWindow(holder)
         if (animateGifs) {
-            ChatAdapterUtils.stopAnimatedSpans(holder.textView)
+            ChatAdapterUtils.stopSpanAnimations(holder.textView.text)
         }
     }
 
+    override fun onViewRecycled(holder: ViewHolder) {
+        ChatAdapterUtils.clearImageBinding(holder.textView)
+        if (animateGifs) ChatAdapterUtils.stopSpanAnimations(holder.textView.text)
+        super.onViewRecycled(holder)
+    }
+
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
-        val childCount = recyclerView.childCount
-        if (animateGifs) {
-            for (i in 0 until childCount) {
-                (recyclerView.getChildAt(i) as? TextView)?.let {
-                    ChatAdapterUtils.stopAnimatedSpans(it)
-                }
-            }
+        for (i in 0 until recyclerView.childCount) {
+            val textView = recyclerView.getChildAt(i).findViewById<TextView>(R.id.chatMessageText) ?: continue
+            ChatAdapterUtils.clearImageBinding(textView)
+            if (animateGifs) ChatAdapterUtils.stopSpanAnimations(textView.text)
         }
         super.onDetachedFromRecyclerView(recyclerView)
     }
 
     inner class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
 
-        val textView = itemView as TextView
-        var boundMessage: ChatMessage? = null
+        private val dividerView: View = itemView.findViewById(R.id.chatLineDivider)
+        private val dividerHighlightView: View = itemView.findViewById(R.id.chatLineDividerHighlight)
+        private val dividerShadowView: View = itemView.findViewById(R.id.chatLineDividerShadow)
+        val textView: TextView = itemView.findViewById(R.id.chatMessageText)
 
-        fun bind(chatMessage: ChatMessage, formattedMessage: SpannableStringBuilder) {
-            boundMessage = chatMessage
+        fun bind(chatMessage: ChatMessage, formattedMessage: SpannableStringBuilder, position: Int, backgroundRes: Int) {
+            val currentPosition = resolveCurrentMessagePosition(chatMessage, bindingAdapterPosition, position)
+            val resolvedBackgroundColor = resolveMessageBackgroundColor(textView.context, currentPosition, backgroundRes)
+            val dividerColors = resolveDividerColor(currentPosition, resolvedBackgroundColor)
             textView.apply {
+                movementMethod = if (chatMessage.isReply) null else LinkMovementMethod.getInstance()
+                maxLines = if (chatMessage.isReply) 2 else Int.MAX_VALUE
+                ellipsize = if (chatMessage.isReply) TextUtils.TruncateAt.END else null
                 text = formattedMessage
-                ChatAdapterUtils.bindAnimatedSpans(this, animateGifs)
                 textSize = messageTextSize
-                if (chatMessage.type == ChatMessage.REPLY_MESSAGE) {
-                    movementMethod = null
-                    maxLines = 2
-                    ellipsize = TextUtils.TruncateAt.END
+                alpha = if (chatMessage.isDeleted) 0.62f else 1f
+                setBackgroundColor(resolvedBackgroundColor)
+                setLineSpacing(0f, 1.12f)
+                if (chatMessage.isReply) {
                     TooltipCompat.setTooltipText(this, chatMessage.replyParent?.message ?: chatMessage.replyParent?.systemMsg)
                     setOnClickListener {
-                        chatMessage.replyParent?.let { replyClick(it) }
+                        chatMessage.replyParent?.takeIf(ChatAdapterUtils::hasUserIdentity)?.let { replyClick(it) }
                     }
                 } else {
-                    movementMethod = LinkMovementMethod.getInstance()
-                    maxLines = Int.MAX_VALUE
-                    ellipsize = null
                     TooltipCompat.setTooltipText(this, chatMessage.message ?: chatMessage.systemMsg)
                     setOnClickListener {
-                        if (selectionStart == -1 && selectionEnd == -1 && chatMessage != selectedMessage) {
+                        if (selectionStart == -1 && selectionEnd == -1 && chatMessage != selectedMessage && ChatAdapterUtils.hasUserIdentity(chatMessage)) {
                             messageClickListener?.invoke(chatMessage, selectedMessage)
                             selectedMessage = chatMessage
-                            setBackgroundResource(R.color.chatMessageSelected)
+                            setBackgroundColor(resolveSelectedBackgroundColor(context))
                             (text as? Spannable)?.let { view ->
                                 view.getSpans<NamePaintImageSpan>().forEach {
-                                    it.backgroundColor = (background as? ColorDrawable)?.color
+                                    it.backgroundColor = resolveSelectedBackgroundColor(context)
                                     view.setSpan(it, view.getSpanStart(it), view.getSpanEnd(it), SPAN_EXCLUSIVE_EXCLUSIVE)
                                 }
                             }
                         }
                     }
                 }
+            }
+            dividerView.isVisible = dividerColors != null
+            dividerColors?.let {
+                dividerHighlightView.setBackgroundColor(it.highlightColor)
+                dividerShadowView.setBackgroundColor(it.shadowColor)
             }
         }
     }

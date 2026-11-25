@@ -1,102 +1,254 @@
 package com.github.andreyasadchy.xtra.ui.chat
 
 import android.content.Context
-import android.os.Build
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
+import android.os.CountDownTimer
+import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.text.method.LinkMovementMethod
 import android.text.format.DateUtils
+import android.util.Log
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.MultiAutoCompleteTextView
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.content.res.use
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
+import androidx.core.view.setPadding
 import androidx.core.view.updateLayoutParams
 import androidx.core.widget.addTextChangedListener
-import androidx.fragment.app.Fragment
+import androidx.core.view.doOnLayout
 import androidx.fragment.app.viewModels
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.fragment.findNavController
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import androidx.viewpager2.adapter.FragmentStateAdapter
+import com.github.andreyasadchy.xtra.ui.view.SafeLinearLayoutManager
 import coil3.imageLoader
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.request.target
 import coil3.request.transformations
 import coil3.transform.CircleCropTransformation
 import com.github.andreyasadchy.xtra.R
+import com.github.andreyasadchy.xtra.BuildConfig
 import com.github.andreyasadchy.xtra.databinding.FragmentChatBinding
 import com.github.andreyasadchy.xtra.model.chat.ChatMessage
+import com.github.andreyasadchy.xtra.model.chat.Chatter
 import com.github.andreyasadchy.xtra.model.chat.Emote
+import com.github.andreyasadchy.xtra.model.chat.KickGiftTrain
+import com.github.andreyasadchy.xtra.model.chat.Prediction
+import com.github.andreyasadchy.xtra.model.chat.RecentEmote
+import com.github.andreyasadchy.xtra.model.chat.RoomState
 import com.github.andreyasadchy.xtra.model.ui.Stream
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.ui.channel.ChannelPagerFragmentDirections
-import com.github.andreyasadchy.xtra.ui.chat.ChatViewModel.Companion.ChatViewModelFactory
 import com.github.andreyasadchy.xtra.ui.common.BaseNetworkFragment
+import com.github.andreyasadchy.xtra.ui.login.LoginActivity
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
+import com.github.andreyasadchy.xtra.ui.player.MultiStreamFragment
 import com.github.andreyasadchy.xtra.ui.player.PlayerFragment
+import com.github.andreyasadchy.xtra.ui.view.GridAutofitLayoutManager
 import com.github.andreyasadchy.xtra.ui.view.AutoCompleteAdapter
+import com.github.andreyasadchy.xtra.ui.view.SlashCommand
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.AuthStateHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import com.github.andreyasadchy.xtra.util.app
+import com.github.andreyasadchy.xtra.util.chat.ChatAdapterUtils
+import com.github.andreyasadchy.xtra.util.chat.ChatBackgroundUtils
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
-import com.github.andreyasadchy.xtra.util.reduceDragSensitivity
 import com.github.andreyasadchy.xtra.util.tokenPrefs
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.tabs.TabLayoutMediator
-import com.google.mlkit.nl.languageid.LanguageIdentification
-import com.google.mlkit.nl.languageid.LanguageIdentifier
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.Translator
-import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.text.DateFormat
 import java.text.NumberFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickListener, ReplyClickedDialog.OnButtonClickListener {
-
     private var _binding: FragmentChatBinding? = null
     private val binding get() = _binding!!
-    private val viewModel: ChatViewModel by viewModels { ChatViewModelFactory }
-
-    private var raidAutoSwitchJob: kotlinx.coroutines.Job? = null
-    private var pinnedAutoHideJob: kotlinx.coroutines.Job? = null
-    private var autoCollapsedPinId: String? = null
-    private var manuallyHiddenPinId: String? = null
-
-    /** A raid was announced and its stream will be opened (switch to raids on): the player waits for it. */
-    fun isRaidPending(): Boolean {
-        return context?.prefs()?.getBoolean(C.CHAT_RAIDS_AUTO_SWITCH, true) == true &&
-            ((viewModel.raid.value != null && !viewModel.raidClosed) || raidAutoSwitchJob?.isActive == true)
-    }
+    private val viewModel: ChatViewModel by viewModels { ChatViewModel.ChatViewModelFactory }
     private var adapter: ChatAdapter? = null
 
+    private val kickRepository: KickRepository by lazy {
+        requireContext().app().xtraModule.kickRepository
+    }
+
+    private val rewardsUiHelper by lazy {
+        KickRewardsUiHelper(
+            fragment = this,
+            kickRepository = kickRepository,
+            getNetworkLibrary = ::currentNetworkLibrary,
+            getChannelLogin = ::currentChannelLogin,
+            onRewardStateChanged = ::refreshKickRewardState,
+        )
+    }
+
+    private val pollPredictionUiHelper by lazy {
+        KickPollPredictionUiHelper(
+            fragment = this,
+            kickRepository = kickRepository,
+            viewModel = viewModel,
+            getChannelLogin = ::currentChannelLogin,
+            onRewardStateChanged = ::refreshKickRewardState,
+        )
+    }
+
+    private val pinnedGiftUiHelper by lazy {
+        ChatPinnedGiftUiHelper(
+            fragment = this,
+            viewModel = viewModel,
+            getBinding = { _binding },
+            getChatUrl = { requireArguments().getString(KEY_CHAT_URL) },
+            onHeaderBadgesLayoutNeeded = ::updateHeaderBadgeLayout,
+            onOpenPinnedHistory = { seed ->
+                pinnedMessageDialogSeed = seed
+                val isContentLive = requireArguments().getBoolean(KEY_IS_LIVE, false) && !isLiveRewound
+                MessageClickedDialog.newInstance(
+                    messagingEnabled,
+                    requireArguments().getString(KEY_CHANNEL_ID),
+                    requireArguments().getString(KEY_CHANNEL_LOGIN),
+                    isLive = isContentLive,
+                ).show(childFragmentManager, "messageDialog")
+            },
+        )
+    }
+
     private var isChatTouched = false
+    private var followChatTail = true
+
+    // True while a programmatic tail-follow scroll (scrollChatToBottom) is in flight, so the
+    // scroll-down pill is driven by user gestures only and never flashes from layout passes.
+    private var programmaticTailScroll = false
+    private val scrollDownButtonThresholdPx get() = 112.dp()
+
+    // Desired pill state; repeated calls with the same value must not restart the fade animation.
+    private var scrollDownButtonShown = false
+    private var lastMessageDialogOpenedAt = 0L
     private var showChatStatus = false
-    private var hasRecentEmotes = false
-    private var latestRecentEmoteNames = emptyList<String>()
+    private var recentEmotes = emptyList<RecentEmote>()
+    private var delayBadgeActive = false
+    private var roomModeBadgeText: String? = null
+    private var lastRoomStateSignature: String? = null
+    private var delayBadgeFirstShown = false
+    private var raidCountdownTimer: CountDownTimer? = null
+
+    fun isRaidPending(): Boolean {
+        return context?.prefs()?.getBoolean(C.CHAT_RAIDS_AUTO_SWITCH, true) == true &&
+            (viewModel.raid.value != null && !viewModel.raidClosed)
+    }
+
+    fun onChatShown() {
+        if (!isAdded) return
+    }
+
+    fun onChatHidden() {
+        if (!isAdded) return
+    }
+
+    fun getTranslateAllMessages(): Boolean {
+        return isAdded && viewModel.translateAllMessages.value == true
+    }
+
+    fun saveTranslatedChannel(channelId: String) {
+        if (!isAdded) return
+        viewModel.translateAllMessages.value = true
+        viewModel.saveTranslatedChannel(channelId)
+    }
+
+    fun deleteTranslatedChannel(channelId: String) {
+        if (!isAdded) return
+        viewModel.translateAllMessages.value = false
+        viewModel.deleteTranslatedChannel(channelId)
+    }
+    private var giftTrainAdapter: GiftTrainCardsAdapter? = null
+    private var giftTrainTimer: CountDownTimer? = null
+    private val hideDelayBadgeRunnable = Runnable {
+        _binding?.chatDelayText?.visibility = View.GONE
+        updateHeaderBadgeLayout()
+    }
+    private val hideRoomModeBadgeRunnable = Runnable {
+        _binding?.chatModeText?.apply {
+            isSelected = false
+            visibility = View.GONE
+        }
+        updateHeaderBadgeLayout()
+    }
     private var messagingEnabled = false
+    var isLiveRewound = false
+    private var pinnedMessageDialogSeed: ChatMessage? = null
+    private var tappedMessageDialogSeed: ChatMessage? = null
+    private var channelPointsDialog: AlertDialog? = null
+    private var rebuildingChannelPointsDialog = false
+    private var scrollToBottomQueued = false
+    private var pendingScrollToBottomPosition: Int? = null
+    private val chatPreferenceChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key in LIVE_CHAT_RENDER_SETTING_KEYS) {
+            refreshLiveChatRenderSettings()
+        }
+        if (key == C.CHAT_DISABLE_GIFT_TRAIN_BANNER) {
+            viewModel.dismissGiftTrain()
+        }
+    }
 
-    private var autoCompleteAdapter: AutoCompleteAdapter<Any>? = null
+    private var autoCompleteAdapter: AutoCompleteAdapter? = null
+    private val spaceTokenizer = SpaceTokenizer()
+    private var emoteSectionAdapter: EmoteSectionAdapter? = null
+    private var emoteSearchQuery = ""
+    private val emoteSectionExpansion = mutableMapOf<String, Boolean>()
+    private val prewarmedEmoteUrls = LinkedHashSet<String>()
+    private var pickerWarmupQueued = false
 
-    private val backPressedCallback = object : OnBackPressedCallback(true) {
+    private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
+            if (_binding?.autoCompleteContainer?.isVisible == true) {
+                hideAutoComplete()
+                return
+            }
             toggleEmoteMenu(false)
         }
     }
@@ -107,8 +259,1154 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
     private val replyDialog: ReplyClickedDialog?
         get() = childFragmentManager.findFragmentByTag("replyDialog") as? ReplyClickedDialog
 
-    private var languageIdentifier: LanguageIdentifier? = null
-    private val translators = mutableMapOf<String, Translator>()
+    private fun openRaidTarget(raid: com.github.andreyasadchy.xtra.model.chat.Raid) {
+        (requireActivity() as? MainActivity)?.startStream(
+            Stream(
+                source = C.KICK,
+                channelId = raid.targetId,
+                channelLogin = raid.targetLogin,
+                channelName = raid.targetName,
+                profileImageUrl = raid.targetProfileImage,
+            )
+        )
+    }
+
+    private fun formatRaidTargetName(raid: com.github.andreyasadchy.xtra.model.chat.Raid): String? {
+        return if (raid.targetLogin != null && !raid.targetLogin.equals(raid.targetName, true)) {
+            when (requireContext().prefs().getString(C.UI_NAME_DISPLAY, "1")) {
+                "0" -> "${raid.targetName}(${raid.targetLogin})"
+                "1" -> raid.targetName
+                else -> raid.targetLogin
+            }
+        } else {
+            raid.targetName ?: raid.targetLogin
+        }
+    }
+
+    private fun setRaidBannerText(raid: com.github.andreyasadchy.xtra.model.chat.Raid, secondsLeft: Int? = null) {
+        val baseText = getString(
+            R.string.raid_text,
+            formatRaidTargetName(raid),
+            raid.viewerCount ?: 0
+        )
+        binding.raidText.text = secondsLeft?.takeIf { it > 0 }?.let {
+            "$baseText - switching in ${it}s"
+        } ?: baseText
+    }
+
+    private fun dismissRaidBanner() {
+        raidCountdownTimer?.cancel()
+        raidCountdownTimer = null
+        binding.raidLayout.visibility = View.GONE
+        viewModel.raidClosed = true
+    }
+
+    private val chatLoginLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val isLoggedIn = AuthStateHelper.isKickLoggedIn(requireContext())
+            AuthStateHelper.notifyAuthStateChanged(isLoggedIn)
+            updateMessagingState(isLoggedIn)
+            if (isLoggedIn) {
+                reconnect()
+            }
+        }
+    }
+
+    private fun configureRaidAction(raid: com.github.andreyasadchy.xtra.model.chat.Raid) {
+        val autoSwitch = requireContext().prefs().getBoolean(C.CHAT_RAIDS_AUTO_SWITCH, true) && parentFragment is PlayerFragment
+        val countdownActive = (raid.countdownSeconds ?: 0) > 0
+        if (autoSwitch && countdownActive) {
+            binding.raidAction.setText(R.string.raid_stay)
+            binding.raidAction.setOnClickListener { dismissRaidBanner() }
+        } else {
+            binding.raidAction.setText(R.string.raid_join)
+            binding.raidAction.setOnClickListener {
+                dismissRaidBanner()
+                openRaidTarget(raid)
+            }
+        }
+    }
+
+    private fun startRaidCountdown(raid: com.github.andreyasadchy.xtra.model.chat.Raid, seconds: Int) {
+        raidCountdownTimer?.cancel()
+        setRaidBannerText(raid, seconds)
+        raidCountdownTimer = object : CountDownTimer(seconds * 1000L, 1000L) {
+            override fun onTick(millisUntilFinished: Long) {
+                setRaidBannerText(raid, ((millisUntilFinished + 999L) / 1000L).toInt())
+            }
+
+            override fun onFinish() {
+                if (requireContext().prefs().getBoolean(C.CHAT_RAIDS_AUTO_SWITCH, true) && parentFragment is PlayerFragment) {
+                    dismissRaidBanner()
+                    openRaidTarget(raid)
+                } else {
+                    raidCountdownTimer = null
+                    setRaidBannerText(raid)
+                    configureRaidAction(raid)
+                }
+            }
+        }.also { it.start() }
+    }
+
+    private fun renderGiftTrain(train: KickGiftTrain?) {
+        val binding = _binding ?: return
+        giftTrainTimer?.cancel()
+        giftTrainTimer = null
+        if (train == null) {
+            binding.giftTrainLayout.visibility = View.GONE
+            return
+        }
+        binding.giftTrainLayout.visibility = View.VISIBLE
+        binding.giftTrainTitle.text = buildGiftTrainTitle(train)
+        val nameColor = giftTrainNameColor(train)
+        binding.giftTrainIcon.imageTintList = android.content.res.ColorStateList.valueOf(nameColor)
+        binding.giftTrainProgress.progressTintList = android.content.res.ColorStateList.valueOf(nameColor)
+        giftTrainAdapter?.submit(train.gifterName, train.giftees, nameColor)
+        val durationMs = train.displayDurationMs
+        val remainingMs = (train.lastUpdatedAtMs + durationMs - SystemClock.elapsedRealtime()).coerceIn(1L, durationMs)
+        binding.giftTrainProgress.progress = ((remainingMs.toFloat() / durationMs) * binding.giftTrainProgress.max).toInt()
+        giftTrainTimer = object : CountDownTimer(remainingMs, 100L) {
+            override fun onTick(millisUntilFinished: Long) {
+                val binding = _binding ?: return
+                binding.giftTrainProgress.progress = ((millisUntilFinished.toFloat() / durationMs) * binding.giftTrainProgress.max).toInt()
+            }
+
+            override fun onFinish() {
+                giftTrainTimer = null
+                _binding?.giftTrainLayout?.visibility = View.GONE
+            }
+        }.also { it.start() }
+    }
+
+    private fun giftTrainNameColor(train: KickGiftTrain): Int = ChatAdapterUtils.getSavedColor(
+        train.gifterColor ?: "#00E701",
+        hashMapOf(),
+        requireContext().prefs().getBoolean(C.CHAT_THEME_ADAPTED_USERNAME_COLOR, true),
+        isLightTheme = false,
+    )
+
+    private fun buildGiftTrainTitle(train: KickGiftTrain): CharSequence {
+        val binding = _binding ?: return ""
+        val gifter = train.gifterName ?: binding.root.context.getString(R.string.kick_gift_train_someone)
+        val text = if (train.totalGifted > 1) {
+            binding.root.context.getString(R.string.kick_gift_train_banner, gifter, train.totalGifted)
+        } else {
+            binding.root.context.getString(R.string.kick_gift_train_banner_one, gifter)
+        }
+        return SpannableStringBuilder(text).apply {
+            val start = text.indexOf(gifter)
+            if (start >= 0) {
+                setSpan(StyleSpan(Typeface.BOLD), start, start + gifter.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(giftTrainNameColor(train)), start, start + gifter.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+    }
+
+    private fun setupEmotePicker() {
+        val binding = _binding ?: return
+        if (emoteSectionAdapter == null) {
+            emoteSectionAdapter = EmoteSectionAdapter(
+                fragment = this,
+                onToggle = ::toggleEmoteSection,
+                onEmoteClick = ::appendEmote,
+                emoteQuality = requireContext().prefs().getString(C.CHAT_IMAGE_QUALITY, "4") ?: "4",
+            )
+        }
+        binding.emoteSections.itemAnimator = null
+        val columnWidth = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 52f, resources.displayMetrics).toInt()
+        val gridLayoutManager = (binding.emoteSections.layoutManager as? GridAutofitLayoutManager)
+            ?: GridAutofitLayoutManager(requireContext(), columnWidth)
+        gridLayoutManager.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int): Int {
+                val adapter = emoteSectionAdapter ?: return gridLayoutManager.spanCount
+                return adapter.getSpanSize(position, gridLayoutManager.spanCount)
+            }
+        }
+        binding.emoteSections.layoutManager = gridLayoutManager
+        binding.emoteSections.adapter = emoteSectionAdapter
+        binding.emoteSections.setHasFixedSize(true)
+        binding.emoteSections.setItemViewCacheSize(64)
+        // setupEmotePicker re-runs on every messaging-state change; listeners stack.
+        if (binding.emoteSections.tag == null) {
+            binding.emoteSections.tag = true
+            binding.emoteSections.addOnScrollListener(scrollActivityListener())
+            viewLifecycleOwner.lifecycleScope.launch {
+                EmoteImageLoader.warmingCacheEvents.collect {
+                    emoteSectionAdapter?.notifyDataSetChanged()
+                    delay(2_000)
+                }
+            }
+        }
+        if (binding.emoteSearch.tag == null) {
+            binding.emoteSearch.setText(emoteSearchQuery)
+            binding.emoteSearch.addTextChangedListener(onTextChanged = { text, _, _, _ ->
+                val nextQuery = text?.toString().orEmpty()
+                if (nextQuery != emoteSearchQuery) {
+                    emoteSearchQuery = nextQuery
+                    refreshEmotePickerSections()
+                }
+            })
+            binding.emoteSearch.tag = true
+        }
+        refreshEmotePickerSections()
+    }
+
+    private fun toggleEmoteSection(section: EmotePickerSection) {
+        if (emoteSearchQuery.isNotBlank()) return
+        val expanded = emoteSectionExpansion[section.key] ?: section.expandedByDefault
+        emoteSectionExpansion[section.key] = !expanded
+        refreshEmotePickerSections()
+    }
+
+    private fun refreshEmotePickerSections() {
+        val adapter = emoteSectionAdapter ?: return
+        val hasQuery = emoteSearchQuery.isNotBlank()
+        val sections = viewModel.getEmotePickerSections(recentEmotes, emoteSearchQuery).map { section ->
+            section.copy(
+                expanded = if (hasQuery) true else emoteSectionExpansion[section.key] ?: section.expandedByDefault
+            )
+        }
+        adapter.submitSections(sections)
+        queueEmotePickerWarmup(sections)
+    }
+
+    private fun queueEmotePickerWarmup(sections: List<EmotePickerSection>) {
+        if (pickerWarmupQueued || sections.isEmpty()) return
+        pickerWarmupQueued = true
+        binding.emoteSections.post {
+            pickerWarmupQueued = false
+            prewarmEmotePickerAssets(sections)
+        }
+    }
+
+    private fun prewarmEmotePickerAssets(sections: List<EmotePickerSection>) {
+        val context = context ?: return
+        val quality = context.prefs().getString(C.CHAT_IMAGE_QUALITY, "4") ?: "4"
+        val warmupCandidates = sections
+            .take(4)
+            .flatMapIndexed { index, section ->
+                section.emotes.take(if (index == 0) 18 else 10)
+            }
+            .distinctBy { it.name }
+            .take(36)
+
+        warmupCandidates.forEach { emote ->
+            val url = when (quality) {
+                "4" -> emote.url4x ?: emote.url3x ?: emote.url2x ?: emote.url1x
+                "3" -> emote.url3x ?: emote.url2x ?: emote.url1x
+                "2" -> emote.url2x ?: emote.url1x
+                else -> emote.url1x
+            } ?: return@forEach
+            if (!prewarmedEmoteUrls.add(url)) {
+                return@forEach
+            }
+            context.imageLoader.enqueue(
+                ImageRequest.Builder(context).apply {
+                    data(url)
+                    size(40.dp(), 40.dp())
+                    if (emote.thirdParty) {
+                        httpHeaders(
+                            NetworkHeaders.Builder()
+                                .add("User-Agent", "Xtra/" + BuildConfig.VERSION_NAME)
+                                .build()
+                        )
+                    }
+                    crossfade(false)
+                }.build()
+            )
+        }
+    }
+
+    private fun renderBufferedMessages() {
+        val binding = _binding ?: return
+        val adapter = adapter ?: return
+        val snapshot = synchronized(viewModel.chatMessages) { viewModel.chatMessages.toList() }
+        adapter.submitList(snapshot) {
+            val active = _binding === binding && this.adapter === adapter && adapter.itemCount > 0 && !isChatTouched
+            if (active && followChatTail) {
+                scrollChatToBottom(adapter.itemCount - 1)
+            } else if (active) {
+                // Deferred so the measurement sees the layout this submit produces, not the stale one.
+                binding.recyclerView.post {
+                    if (_binding === binding && this.adapter === adapter && !isChatTouched && !programmaticTailScroll) {
+                        val recyclerView = binding.recyclerView
+                        if (recyclerView.canScrollVertically(1) && distanceFromBottom(recyclerView) >= scrollDownButtonThresholdPx) {
+                            setScrollDownButtonVisible(true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setScrollDownButtonVisible(visible: Boolean) {
+        val btn = _binding?.btnDown ?: return
+        if (visible == scrollDownButtonShown) return
+        scrollDownButtonShown = visible
+        btn.animate().cancel()
+        if (visible) {
+            btn.visibility = View.VISIBLE
+            btn.scaleX = 0.8f
+            btn.scaleY = 0.8f
+            btn.alpha = 0f
+            btn.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(160L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        } else {
+            btn.animate()
+                .alpha(0f)
+                .scaleX(0.8f)
+                .scaleY(0.8f)
+                .setDuration(120L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction {
+                    if (!scrollDownButtonShown) {
+                        btn.visibility = View.GONE
+                        btn.scaleX = 1f
+                        btn.scaleY = 1f
+                    }
+                }
+                .start()
+        }
+    }
+
+    private fun scrollChatToBottom(position: Int) {
+        val binding = _binding ?: return
+        if (position < 0) return
+        programmaticTailScroll = true
+        pendingScrollToBottomPosition = position
+        if (scrollToBottomQueued) return
+        scrollToBottomQueued = true
+        val recyclerView = binding.recyclerView
+        recyclerView.post {
+            val activeBinding = _binding ?: return@post
+            scrollToBottomQueued = false
+            val targetPosition = pendingScrollToBottomPosition ?: return@post
+            pendingScrollToBottomPosition = null
+            activeBinding.recyclerView.scrollToPosition(targetPosition)
+            activeBinding.recyclerView.doOnLayout { view ->
+                val laidOutRecyclerView = view as? RecyclerView
+                if (laidOutRecyclerView != null && laidOutRecyclerView.canScrollVertically(1)) {
+                    laidOutRecyclerView.scrollBy(0, laidOutRecyclerView.computeVerticalScrollRange())
+                }
+                programmaticTailScroll = false
+            }
+        }
+    }
+
+    private fun distanceFromBottom(recyclerView: RecyclerView): Int {
+        return recyclerView.computeVerticalScrollRange() - recyclerView.computeVerticalScrollOffset() - recyclerView.computeVerticalScrollExtent()
+    }
+
+    private fun currentChannelLogin(): String? {
+        return requireArguments().getString(KEY_CHANNEL_LOGIN)
+    }
+
+    private fun refreshKickRewardState() {
+        if (!currentChatSource().equals(C.KICK, true)) {
+            return
+        }
+        viewModel.refreshKickChannelPointState(
+            networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, "OkHttp"),
+            channelId = requireArguments().getString(KEY_CHANNEL_ID),
+            channelLogin = currentChannelLogin(),
+        )
+    }
+
+    private fun currentChatSource(): String? {
+        return requireArguments().getString(KEY_SOURCE)
+    }
+
+    private fun hasVisibleChannelPointState(): Boolean {
+        val summary = viewModel.channelPointsSummary.value
+        return summary.balance != null || summary.rewards.isNotEmpty() || summary.rewardsAvailable
+    }
+
+    private fun buildChannelPointsButtonText(): String {
+        val summary = viewModel.channelPointsSummary.value
+        val balanceText = summary.balance?.let { getString(R.string.channel_points_balance, NumberFormat.getInstance().format(it)) }
+        val rewardCountText = if (summary.rewards.isNotEmpty()) {
+            resources.getQuantityString(R.plurals.kick_reward_count, summary.rewards.size, summary.rewards.size)
+        } else {
+            null
+        }
+        return listOfNotNull(balanceText, rewardCountText).joinToString(" • ").ifBlank {
+            getString(R.string.channel_points_rewards_title)
+        }
+    }
+
+    private fun renderChannelPointsButton() {
+        val binding = _binding ?: return
+        val isKickChat = currentChatSource().equals(C.KICK, true)
+        val visible = hasVisibleChannelPointState()
+        binding.channelPointsButton.isGone = true
+        binding.channelPointsInputButton.isVisible = isKickChat
+        binding.channelPointsInputButton.alpha = 1f
+        binding.channelPointsInputButton.contentDescription = buildChannelPointsButtonText()
+        binding.channelPointsInputButton.setOnClickListener {
+            if (visible) {
+                showChannelPointRewardsDialog()
+            } else {
+                refreshKickRewardState()
+                Toast.makeText(requireContext(), getString(R.string.channel_points_loading), Toast.LENGTH_SHORT).show()
+            }
+        }
+        binding.channelPointsInputButton.setOnLongClickListener {
+            if (currentChatSource().equals(C.KICK, true) &&
+                rewardsUiHelper.isKickRewardsOwnerChannel() &&
+                rewardsUiHelper.hasAnyKickScope("channel:rewards:read", "channel:rewards:write")
+            ) {
+                rewardsUiHelper.showKickChannelPointActionsDialog()
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun Int.dp(): Int = (this * resources.displayMetrics.density).roundToInt()
+
+    private fun parseRewardBackgroundColor(color: String?): Int? {
+        if (color.isNullOrBlank()) return null
+        return runCatching { Color.parseColor(color) }.getOrNull()
+    }
+
+    private fun createViewerRewardTile(
+        reward: com.github.andreyasadchy.xtra.model.chat.ChannelPointReward,
+        tileWidth: Int,
+        onClick: () -> Unit,
+    ): View {
+        val context = requireContext()
+        val rewardColor = parseRewardBackgroundColor(reward.backgroundColor)
+            ?: ContextCompat.getColor(context, R.color.accent)
+        val tileBackground = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 10.dp().toFloat()
+            setColor(rewardColor)
+        }
+        val title = reward.title ?: reward.prompt ?: reward.id ?: getString(R.string.channel_points_rewards_title)
+        val metadata = buildList {
+            if (reward.isUserInputRequired == true) add(getString(R.string.channel_points_reward_input_required))
+            if (reward.isEnabled == false) add(getString(R.string.channel_points_reward_disabled))
+        }.joinToString(" • ")
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = GridLayout.LayoutParams().apply {
+                width = tileWidth
+                height = GridLayout.LayoutParams.WRAP_CONTENT
+                setMargins(0, 0, 8.dp(), 10.dp())
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED)
+            }
+
+            addView(FrameLayout(context).apply {
+                background = tileBackground
+                foreground = ContextCompat.getDrawable(context, android.R.drawable.list_selector_background)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+                minimumHeight = tileWidth
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    tileWidth
+                )
+
+                addView(ImageView(context).apply {
+                    setImageResource(R.drawable.ic_channel_points_black_24)
+                    imageTintList = android.content.res.ColorStateList.valueOf(ColorUtils.setAlphaComponent(Color.BLACK, 215))
+                    layoutParams = FrameLayout.LayoutParams(18.dp(), 18.dp()).apply {
+                        topMargin = 10.dp()
+                        gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                    }
+                })
+
+                addView(TextView(context).apply {
+                    text = NumberFormat.getInstance().format(reward.cost ?: 0)
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    textSize = 12f
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 11.dp().toFloat()
+                        setColor(ColorUtils.setAlphaComponent(Color.BLACK, 130))
+                    }
+                    setPadding(10.dp(), 4.dp(), 10.dp(), 4.dp())
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = 10.dp()
+                        gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+                    }
+                })
+
+                if (reward.isUserInputRequired == true) {
+                    addView(TextView(context).apply {
+                        setText(R.string.chat_reward_input_required_abbreviation)
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        textSize = 10f
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = 9.dp().toFloat()
+                            setColor(ColorUtils.setAlphaComponent(Color.BLACK, 118))
+                        }
+                        setPadding(7.dp(), 3.dp(), 7.dp(), 3.dp())
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.WRAP_CONTENT
+                        ).apply {
+                            rightMargin = 10.dp()
+                            topMargin = 10.dp()
+                            gravity = android.view.Gravity.TOP or android.view.Gravity.END
+                        }
+                    })
+                }
+            })
+
+            addView(TextView(context).apply {
+                text = title.uppercase()
+                setTypeface(typeface, Typeface.BOLD)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_LabelLarge)
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                minLines = 1
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(2.dp(), 6.dp(), 2.dp(), 0)
+            })
+        }
+    }
+
+    private fun getChannelPointsDialogPrediction(): Prediction? {
+        return viewModel.prediction.value ?: viewModel.latestPrediction.value
+    }
+
+    private fun formatCompactPoints(value: Long): String {
+        fun compact(amount: Double, suffix: String): String {
+            val rounded = (amount * 10).roundToInt() / 10.0
+            val text = if (rounded % 1.0 == 0.0) {
+                rounded.toInt().toString()
+            } else {
+                rounded.toString()
+            }
+            return "$text$suffix"
+        }
+        return when {
+            value >= 1_000_000_000L -> compact(value / 1_000_000_000.0, "B")
+            value >= 1_000_000L -> compact(value / 1_000_000.0, "M")
+            value >= 1_000L -> compact(value / 1_000.0, "K")
+            else -> NumberFormat.getInstance().format(value)
+        }
+    }
+
+    private fun buildChannelPointsPredictionStatusText(prediction: Prediction): String {
+        val totalPoints = prediction.outcomes.orEmpty().sumOf { it.totalPoints?.toLong() ?: 0L }
+        val statusText = when (prediction.status) {
+            "ACTIVE" -> {
+                val secondsLeft = (
+                    if (viewModel.prediction.value?.id == prediction.id) {
+                        viewModel.predictionSecondsLeft.value
+                    } else {
+                        null
+                    }
+                    ) ?: prediction.createdAt?.let { createdAt ->
+                    prediction.predictionWindowSeconds?.let { duration ->
+                        (((createdAt + (duration * 1000L)) - System.currentTimeMillis()) / 1000L).toInt()
+                    }
+                }
+                if (secondsLeft != null && secondsLeft > 0) {
+                    getString(R.string.remaining_time, DateUtils.formatElapsedTime(secondsLeft.toLong()))
+                } else {
+                    getString(R.string.channel_points_prediction_open)
+                }
+            }
+            "LOCKED" -> getString(R.string.prediction_locked)
+            "CANCELED", "CANCEL_PENDING" -> getString(R.string.prediction_refunded)
+            else -> getString(R.string.channel_points_prediction_closed)
+        }
+        val poolText = getString(R.string.channel_points_prediction_pool, formatCompactPoints(totalPoints))
+        return "$statusText • $poolText"
+    }
+
+    private fun formatPredictionOdds(returnRate: Double?): String? {
+        if (returnRate == null || returnRate <= 0.0) return null
+        val rounded = (returnRate * 10).roundToInt() / 10.0
+        val text = if (rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
+        return getString(R.string.channel_points_prediction_odds, text)
+    }
+
+    private fun isPastPrediction(prediction: Prediction): Boolean {
+        return when (prediction.status) {
+            "RESOLVED", "RESOLVE_PENDING", "CANCELED", "CANCEL_PENDING" -> true
+            "ACTIVE", "LOCKED" -> false
+            else -> prediction.endedAt != null
+        }
+    }
+
+    private fun predictionFinishedAt(prediction: Prediction): Long? {
+        return prediction.endedAt ?: prediction.createdAt?.let { createdAt ->
+            prediction.predictionWindowSeconds?.let { duration -> createdAt + (duration * 1000L) }
+        }
+    }
+
+    private fun formatPredictionFinishedAt(prediction: Prediction): String? {
+        val finishedAt = predictionFinishedAt(prediction) ?: return null
+        return DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(finishedAt))
+    }
+
+    private fun buildChannelPointsPredictionSummaryText(prediction: Prediction): String? {
+        val userVote = prediction.userVote ?: return null
+        val stake = userVote.totalVoteAmount ?: return null
+        val selectedOutcome = prediction.outcomes.orEmpty().firstOrNull { it.id == userVote.outcomeId }
+        val payout = selectedOutcome?.returnRate
+            ?.takeIf { it > 0.0 }
+            ?.let { (stake * it).roundToInt() }
+            ?.let { NumberFormat.getInstance().format(it) }
+        return when {
+            payout != null -> {
+                getString(
+                    R.string.channel_points_prediction_summary_full,
+                    NumberFormat.getInstance().format(stake),
+                    payout,
+                )
+            }
+            else -> {
+                getString(
+                    R.string.channel_points_prediction_summary_basic,
+                    NumberFormat.getInstance().format(stake),
+                )
+            }
+        }
+    }
+
+    private fun buildResolvedPredictionResultText(prediction: Prediction): String? {
+        if (prediction.status != "RESOLVED" && prediction.status != "RESOLVE_PENDING") return null
+        val userVote = prediction.userVote ?: return null
+        val stake = userVote.totalVoteAmount ?: return null
+        val selectedOutcome = prediction.outcomes.orEmpty().firstOrNull { it.id == userVote.outcomeId }
+        val won = selectedOutcome?.isWinner == true || (prediction.winningOutcomeId != null && prediction.winningOutcomeId == userVote.outcomeId)
+        return if (won) {
+            val payout = selectedOutcome?.returnRate
+                ?.takeIf { it > 0.0 }
+                ?.let { (stake * it).roundToInt() }
+                ?: stake
+            getString(R.string.prediction_result_won, formatCompactPoints(payout.toLong()))
+        } else {
+            getString(R.string.prediction_result_lost, formatCompactPoints(stake.toLong()))
+        }
+    }
+
+
+    private fun createChannelPointsPredictionCard(
+        prediction: Prediction,
+        compact: Boolean = false,
+    ): View {
+        val context = requireContext()
+        val surfaceBaseColor = MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurfaceContainerHighest, Color.DKGRAY)
+        val surfaceColor = ColorUtils.blendARGB(surfaceBaseColor, Color.WHITE, 0.06f)
+        val onSurfaceVariant = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.LTGRAY)
+        val primaryColor = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, Color.WHITE)
+        val titleText = prediction.title?.takeIf { it.isNotBlank() }
+            ?: getString(R.string.channel_points_prediction_fallback_title)
+        val summaryText = buildChannelPointsPredictionSummaryText(prediction)
+        val totalPoints = prediction.outcomes.orEmpty().sumOf { it.totalPoints?.toLong() ?: 0L }
+        val resolved = prediction.status == "RESOLVED" || prediction.status == "RESOLVE_PENDING"
+        val selectedOutcomeId = prediction.userVote?.outcomeId
+        val pastPrediction = isPastPrediction(prediction)
+        val metaText = buildString {
+            append(getString(if (pastPrediction) R.string.channel_points_prediction_past_label else R.string.channel_points_prediction_current_label))
+            formatPredictionFinishedAt(prediction)?.let {
+                append('\n')
+                append(getString(R.string.channel_points_prediction_closed_at, it))
+            } ?: run {
+                append('\n')
+                append(buildChannelPointsPredictionStatusText(prediction))
+            }
+            append('\n')
+            append(getString(R.string.channel_points_prediction_pool, formatCompactPoints(totalPoints)))
+        }
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12.dp().toFloat()
+                setColor(surfaceColor)
+                setStroke(1.dp(), ColorUtils.setAlphaComponent(Color.WHITE, 42))
+            }
+            setPadding(14.dp(), 12.dp(), 14.dp(), 12.dp())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = 12.dp()
+            }
+
+            addView(TextView(context).apply {
+                text = titleText
+                setTypeface(typeface, Typeface.BOLD)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            })
+
+            addView(TextView(context).apply {
+                text = metaText
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                setTextColor(onSurfaceVariant)
+                setPadding(0, 4.dp(), 0, 0)
+            })
+
+            summaryText?.let {
+                addView(TextView(context).apply {
+                    text = it
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                    setPadding(0, 8.dp(), 0, 0)
+                })
+            }
+
+            val outcomes = prediction.outcomes.orEmpty()
+            val visibleOutcomes = if (compact) {
+                outcomes.filter { outcome ->
+                    resolved && (outcome.isWinner == true || (prediction.winningOutcomeId != null && prediction.winningOutcomeId == outcome.id))
+                }.ifEmpty {
+                    outcomes.take(1)
+                }
+            } else {
+                outcomes
+            }
+            visibleOutcomes.forEach { outcome ->
+                val isSelected = selectedOutcomeId != null && outcome.id == selectedOutcomeId
+                val isWinner = resolved && (outcome.isWinner == true || (prediction.winningOutcomeId != null && prediction.winningOutcomeId == outcome.id))
+                val percent = (((outcome.totalPoints ?: 0).toLong() * 100.0) / max(totalPoints, 1)).roundToInt()
+                val details = listOfNotNull(
+                    getString(R.string.channel_points_prediction_percent, percent),
+                    getString(R.string.channel_points_prediction_points_short, outcome.totalPoints?.let { NumberFormat.getInstance().format(it) }),
+                    getString(R.string.channel_points_prediction_votes_short, outcome.totalUsers?.let { NumberFormat.getInstance().format(it) }),
+                    formatPredictionOdds(outcome.returnRate),
+                ).joinToString("  ")
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    if (isWinner || isSelected) {
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = 8.dp().toFloat()
+                            if (isWinner) {
+                                setColor(ColorUtils.setAlphaComponent(primaryColor, 34))
+                                setStroke(1.dp(), ColorUtils.setAlphaComponent(primaryColor, 120))
+                            } else {
+                                setColor(ColorUtils.setAlphaComponent(Color.WHITE, 24))
+                            }
+                        }
+                    }
+                    setPadding(if (isWinner || isSelected) 8.dp() else 0, 7.dp(), if (isWinner || isSelected) 8.dp() else 0, 7.dp())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        topMargin = 6.dp()
+                    }
+                    addView(TextView(context).apply {
+                        text = if (isWinner) {
+                            getString(R.string.channel_points_prediction_outcome_winner_title, outcome.title)
+                        } else {
+                            outcome.title
+                        }
+                        setTypeface(typeface, if (isWinner || isSelected) Typeface.BOLD else Typeface.NORMAL)
+                        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                    })
+                    addView(TextView(context).apply {
+                        text = details
+                        setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+                        setTextColor(onSurfaceVariant)
+                        setPadding(0, 2.dp(), 0, 0)
+                    })
+                })
+            }
+        }
+    }
+
+    private fun showChannelPointRewardsDialog() {
+        val context = requireContext()
+        val balanceText = getString(
+            R.string.channel_points_rewards_balance,
+            viewModel.channelPointsBalance.value?.let { NumberFormat.getInstance().format(it) } ?: "?"
+        )
+        val rewards = viewModel.channelPointRewards.value
+        val prediction = getChannelPointsDialogPrediction()
+        val dialogHorizontalPadding = 14.dp()
+        val tileGap = 8.dp()
+        val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+        val isWideViewport = screenWidth > screenHeight
+        val useCompactPrediction = isWideViewport && prediction != null
+        val useWidePanels = useCompactPrediction && screenWidth >= 700.dp()
+        val landscapeHeightLimit = (screenHeight - 24.dp()).coerceAtLeast(240.dp())
+        val landscapeScrollableHeight = (landscapeHeightLimit - 112.dp()).coerceAtLeast(160.dp())
+        val dialogWidth = (
+            if (isWideViewport) {
+                (screenWidth * 0.72f).roundToInt()
+            } else {
+                screenWidth - 16.dp()
+            }
+            ).coerceAtLeast(if (isWideViewport) 520.dp() else 280.dp())
+            .coerceAtMost(screenWidth - 16.dp())
+        val tileColumns = 3
+        // AlertDialog adds its own horizontal insets around a custom view, so reserve space for them
+        // before dividing the remaining width into equal tiles.
+        val rewardsWidth = if (useWidePanels) {
+            ((dialogWidth - 48.dp() - (dialogHorizontalPadding * 2) - 12.dp()) * 0.48f).roundToInt()
+        } else {
+            dialogWidth - 48.dp() - (dialogHorizontalPadding * 2)
+        }
+        val tileWidth = (
+            rewardsWidth - (tileGap * (tileColumns - 1))
+            ).div(tileColumns)
+            .coerceAtLeast(if (useWidePanels) 58.dp() else 72.dp())
+        val dialogContent = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dialogHorizontalPadding, 10.dp(), dialogHorizontalPadding, 6.dp())
+        }
+        val closeButton = TextView(context).apply {
+            text = getString(R.string.close)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+            setTextColor(MaterialColors.getColor(context, androidx.appcompat.R.attr.colorAccent, Color.WHITE))
+            gravity = android.view.Gravity.CENTER
+            setPadding(18.dp(), 6.dp(), 0, 8.dp())
+        }
+        dialogContent.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, 8.dp())
+            addView(TextView(context).apply {
+                text = getString(R.string.channel_points_rewards_title)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_HeadlineSmall)
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                )
+            })
+            addView(closeButton)
+        })
+        val scrollContent = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val content = LinearLayout(context).apply {
+            orientation = if (useWidePanels) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val rewardsContent = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            if (useWidePanels) {
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                ).apply {
+                    leftMargin = 12.dp()
+                }
+            }
+        }
+        prediction?.let {
+            val predictionView = createChannelPointsPredictionCard(it, compact = useCompactPrediction && !useWidePanels)
+            if (useWidePanels) {
+                content.addView(predictionView.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1.08f
+                    )
+                })
+            } else {
+                content.addView(predictionView)
+            }
+        }
+        rewardsContent.addView(TextView(context).apply {
+            text = balanceText
+            setTypeface(typeface, Typeface.BOLD)
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+            setPadding(0, 0, 0, 10.dp())
+        })
+        val rewardsContainer = GridLayout(context).apply {
+            columnCount = tileColumns
+            useDefaultMargins = false
+            alignmentMode = GridLayout.ALIGN_BOUNDS
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        rewardsContent.addView(rewardsContainer)
+        content.addView(rewardsContent)
+        scrollContent.addView(content)
+        dialogContent.addView(ScrollView(context).apply {
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            if (isWideViewport) {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    landscapeScrollableHeight
+                )
+            } else {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            addView(scrollContent)
+        })
+        val builder = context.getAlertDialogBuilder()
+            .setView(dialogContent)
+        if (rewards.isEmpty()) {
+            rewardsContainer.addView(TextView(context).apply {
+                text = getString(R.string.channel_points_rewards_unavailable)
+                setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodyMedium)
+                setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.LTGRAY))
+                layoutParams = GridLayout.LayoutParams().apply {
+                    width = GridLayout.LayoutParams.WRAP_CONTENT
+                    columnSpec = GridLayout.spec(0, 2)
+                }
+            })
+        }
+        if (currentChatSource().equals(C.KICK, true) &&
+            rewardsUiHelper.isKickRewardsOwnerChannel() &&
+            rewardsUiHelper.hasAnyKickScope("channel:rewards:read", "channel:rewards:write")
+        ) {
+            builder
+                .setPositiveButton(getString(R.string.kick_manage_rewards)) { _, _ ->
+                    rewardsUiHelper.openRewardsManager()
+                }
+                .setNeutralButton(getString(R.string.kick_manage_redemptions)) { _, _ ->
+                    rewardsUiHelper.openRedemptionsManager()
+                }
+        }
+        val dialog = builder.show()
+        closeButton.setOnClickListener {
+            dialog.dismiss()
+        }
+        channelPointsDialog = dialog
+        dialog.setOnDismissListener {
+            if (channelPointsDialog === dialog) {
+                channelPointsDialog = null
+            }
+        }
+        if (rewards.isNotEmpty()) {
+            rewards.forEach { reward ->
+                rewardsContainer.addView(createViewerRewardTile(reward, tileWidth) {
+                    dialog.dismiss()
+                    showViewerKickRewardRedeemDialog(reward)
+                })
+            }
+        }
+        dialog.window?.setLayout(
+            dialogWidth,
+            if (isWideViewport) landscapeHeightLimit else WindowManager.LayoutParams.WRAP_CONTENT
+        )
+        dialog.window?.decorView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (channelPointsDialog === dialog && (resources.displayMetrics.widthPixels > resources.displayMetrics.heightPixels) != isWideViewport) {
+                rebuildChannelPointsDialogAfterLayoutChange()
+            }
+        }
+    }
+
+    private fun rebuildChannelPointsDialogAfterLayoutChange() {
+        if (channelPointsDialog?.isShowing == true && !rebuildingChannelPointsDialog) {
+            rebuildingChannelPointsDialog = true
+            channelPointsDialog?.dismiss()
+            _binding?.root?.post {
+                rebuildingChannelPointsDialog = false
+                if (_binding != null && isAdded) {
+                    showChannelPointRewardsDialog()
+                }
+            }
+        }
+    }
+
+
+    private fun showViewerKickRewardRedeemDialog(reward: com.github.andreyasadchy.xtra.model.chat.ChannelPointReward) {
+        val channelLogin = currentChannelLogin() ?: return
+        val rewardId = reward.id ?: return
+        val rewardTitle = reward.title ?: reward.prompt ?: rewardId
+        if (reward.isUserInputRequired == true) {
+            val input = EditText(requireContext()).apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                hint = getString(R.string.kick_reward_redeem_input_hint)
+                minLines = 3
+            }
+            requireContext().getAlertDialogBuilder()
+                .setTitle(rewardTitle)
+                .setView(input)
+                .setPositiveButton(getString(R.string.kick_reward_redeem)) { _, _ ->
+                    redeemViewerKickReward(channelLogin, rewardId, rewardTitle, input.text?.toString())
+                }
+                .setNegativeButton(getString(R.string.close)) { _, _ ->
+                    showChannelPointRewardsDialog()
+                }
+                .show()
+        } else {
+            requireContext().getAlertDialogBuilder()
+                .setTitle(rewardTitle)
+                .setMessage(getString(R.string.kick_reward_redeem_confirm, rewardTitle))
+                .setPositiveButton(getString(R.string.kick_reward_redeem)) { _, _ ->
+                    redeemViewerKickReward(channelLogin, rewardId, rewardTitle, null)
+                }
+                .setNegativeButton(getString(R.string.close)) { _, _ ->
+                    showChannelPointRewardsDialog()
+                }
+                .show()
+        }
+    }
+
+    private fun redeemViewerKickReward(
+        channelLogin: String,
+        rewardId: String,
+        rewardTitle: String,
+        userInput: String?,
+    ) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            runCatching {
+                kickRepository.redeemKickWebReward(
+                    channelSlug = channelLogin,
+                    rewardId = rewardId,
+                    userInput = userInput,
+                )
+            }.onSuccess {
+                val ctx = context ?: return@onSuccess
+                if (_binding == null) return@onSuccess
+                Toast.makeText(ctx, ctx.getString(R.string.kick_reward_redeemed, rewardTitle), Toast.LENGTH_SHORT).show()
+                refreshKickRewardState()
+            }.onFailure(::showKickApiError)
+        }
+    }
+
+    private fun updateHeaderBadgeLayout() {
+        val binding = _binding ?: return
+        val row = binding.chatHeaderBadges
+        val applyLayout = {
+            val density = resources.displayMetrics.density
+            val minWidthPx = (HEADER_BADGE_MIN_WIDTH_DP * density).roundToInt()
+            val horizontalMarginPx = (HEADER_BADGE_HORIZONTAL_MARGIN_DP * density).roundToInt()
+            val siblingsWidth = listOf(binding.chatDelayText, binding.pinnedGiftRestore)
+                .filter { it.visibility == View.VISIBLE }
+                .sumOf { view ->
+                    val layoutParams = view.layoutParams as? ViewGroup.MarginLayoutParams
+                    view.width + (layoutParams?.leftMargin ?: 0) + (layoutParams?.rightMargin ?: 0)
+                }
+            val availableWidth = (row.width - siblingsWidth - horizontalMarginPx).coerceAtLeast(minWidthPx)
+            if (binding.chatModeText.maxWidth != availableWidth) {
+                binding.chatModeText.maxWidth = availableWidth
+            }
+        }
+        if (row.width > 0) {
+            applyLayout()
+        } else {
+            row.doOnLayout { applyLayout() }
+        }
+    }
+
+    private fun renderRoomModeBadge() {
+        val binding = _binding ?: return
+        binding.chatModeText.text = roomModeBadgeText
+        if (roomModeBadgeText == null) {
+            binding.chatModeText.removeCallbacks(hideRoomModeBadgeRunnable)
+            binding.chatModeText.isSelected = false
+            binding.chatModeText.visibility = View.GONE
+        }
+        updateHeaderBadgeLayout()
+        featureDebugLog("roomModeBadge visible=${binding.chatModeText.visibility == View.VISIBLE} text=${roomModeBadgeText ?: "-"}")
+    }
+
+    private fun buildRoomStateSignature(roomState: RoomState): String {
+        return listOf(
+            roomState.followers,
+            roomState.slow,
+            roomState.subs,
+            roomState.emote,
+            roomState.unique,
+        ).joinToString(separator = "|") { it ?: "null" }
+    }
+
+    private fun isFeatureDebugLoggingEnabled(): Boolean {
+        val ctx = context ?: return false
+        return BuildConfig.DEBUG && ctx.prefs().getBoolean(C.DEBUG_KICK_CHAT_UI_LOGS, false)
+    }
+
+    private fun featureDebugLog(message: String) {
+        if (isFeatureDebugLoggingEnabled()) {
+            Log.d(FEATURE_LOG_TAG, message)
+        }
+    }
+
+    private fun flashRoomModeBadge() {
+        val b = _binding ?: return
+        b.chatModeText.removeCallbacks(hideRoomModeBadgeRunnable)
+        val visible = !roomModeBadgeText.isNullOrBlank()
+        b.chatModeText.isSelected = visible
+        b.chatModeText.visibility = if (visible) View.VISIBLE else View.GONE
+        updateHeaderBadgeLayout()
+        featureDebugLog("modeBadgeFlash visible=$visible text=${roomModeBadgeText ?: "-"}")
+        if (visible) {
+            b.chatModeText.postDelayed(hideRoomModeBadgeRunnable, HEADER_BADGE_FLASH_DURATION_MS)
+        }
+    }
+
+    private fun flashHeaderBadges() {
+        if (!roomModeBadgeText.isNullOrBlank()) {
+            flashRoomModeBadge()
+        }
+        flashDelayBadge()
+    }
+
+    private fun buildRoomModeBadgeText(
+        followers: String?,
+        slow: String?,
+        subs: String?,
+        emote: String?,
+        unique: String?,
+    ): String? {
+        val statuses = mutableListOf<String>()
+        if (slow != null && slow != "0") {
+            statuses += getString(
+                R.string.chat_mode_slow,
+                KickApiHelper.getDurationFromSeconds(requireContext(), slow)
+            )
+        }
+        if (followers != null) {
+            when (followers) {
+                "-1" -> Unit
+                "0" -> statuses += getString(R.string.chat_mode_followers_only)
+                else -> statuses += getString(
+                    R.string.chat_mode_followers_for,
+                    KickApiHelper.getDurationFromSeconds(requireContext(), (followers.toInt() * 60).toString())
+                )
+            }
+        }
+        if (subs == "1") statuses += getString(R.string.chat_mode_subs_only)
+        if (emote == "1") statuses += getString(R.string.chat_mode_emote_only)
+        if (unique == "1") statuses += getString(R.string.chat_mode_unique)
+        featureDebugLog("roomModes raw followers=$followers slow=$slow subs=$subs emote=$emote unique=$unique parsed=${statuses.joinToString(" | ").ifBlank { "-" }}")
+        return statuses.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+    }
+
+    private fun currentNetworkLibrary(): String? {
+        return requireContext().prefs().getString(C.NETWORK_LIBRARY, "OkHttp")
+    }
+
+    private fun showKickApiError(error: Throwable) {
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        val ctx = context ?: return
+        if (_binding == null) return
+        Toast.makeText(ctx, error.message ?: ctx.getString(R.string.connection_error), Toast.LENGTH_LONG).show()
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentChatBinding.inflate(inflater, container, false)
@@ -117,83 +1415,53 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        // delay of the live chat: the picture of the player
-        val delayLogin = arguments?.getString(KEY_CHANNEL_LOGIN)
-        viewModel.programTime = {
-            when (val parent = parentFragment) {
-                is com.github.andreyasadchy.xtra.ui.player.PlayerFragment -> parent.getLivePictureTime()
-                // multi-stream: each chat with the picture of its own stream
-                is com.github.andreyasadchy.xtra.ui.player.MultiStreamFragment -> parent.getLivePictureTime(delayLogin)
-                else -> null
-            }
-        }
-        viewModel.forceAutoDelay = {
-            when (val parent = parentFragment) {
-                is com.github.andreyasadchy.xtra.ui.player.PlayerFragment -> parent.shouldHoldExperimentalChat()
-                is com.github.andreyasadchy.xtra.ui.player.MultiStreamFragment -> parent.shouldHoldExperimentalChat(delayLogin)
-                else -> false
-            }
-        }
-        viewModel.streamMetadataProvider = {
-            when (val parent = parentFragment) {
-                is com.github.andreyasadchy.xtra.ui.player.PlayerFragment -> parent.getStreamWatchMetadata()
-                is com.github.andreyasadchy.xtra.ui.player.MultiStreamFragment -> parent.getStreamWatchMetadata(delayLogin)
-                else -> null
-            }
-        }
-        (parentFragment as? com.github.andreyasadchy.xtra.ui.player.PlayerFragment)?.onChatFragmentReady(this)
-        viewLifecycleOwner.lifecycleScope.launch {
-            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.integrity.collect {
-                    (requireActivity() as? MainActivity)?.getNewIntegrityToken(it, childFragmentManager)
-                }
-            }
-        }
+        requireContext().prefs().registerOnSharedPreferenceChangeListener(chatPreferenceChangeListener)
         with(binding) {
             if (!requireContext().prefs().getBoolean(C.CHAT_DISABLE, false)) {
                 val args = requireArguments()
                 val channelId = args.getString(KEY_CHANNEL_ID)
                 val channelLogin = args.getString(KEY_CHANNEL_LOGIN)
                 val isLive = args.getBoolean(KEY_IS_LIVE)
-                val accountLogin = requireContext().tokenPrefs().getString(C.USERNAME, null)
-                val isLoggedIn = !accountLogin.isNullOrBlank() &&
-                        (!TwitchApiHelper.getGQLHeaders(requireContext(), true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                                !TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank())
+                val accountLogin = requireContext().tokenPrefs().getString(C.KICK_USER_LOGIN, null)
+                val isLoggedIn = AuthStateHelper.isKickLoggedIn(requireContext())
                 val chatUrl = args.getString(KEY_CHAT_URL)
-                if (isLive || (args.getString(KEY_VIDEO_ID) != null && args.getInt(KEY_START_TIME) != -1) || chatUrl != null) {
+                val suppressReplayUnavailable = args.getBoolean(KEY_SUPPRESS_REPLAY_UNAVAILABLE)
+                val kickReplayFallback = args.getBoolean(KEY_KICK_REPLAY_FALLBACK)
+                if (isLive || (args.getString(KEY_VIDEO_ID) != null && args.getInt(KEY_START_TIME) != -1) || chatUrl != null || kickReplayFallback) {
                     val enableMessaging = isLive && isLoggedIn
-                    val sizeModifier = (requireContext().prefs().getInt(C.CHAT_SIZE_MODIFIER, 100).toFloat() / 100f)
+                    val liveSettings = createLiveChatRenderSettings()
                     adapter = ChatAdapter(
-                        messages = viewModel.chatMessages,
-                        localTwitchEmotes = viewModel.localTwitchEmotes,
+                        initialMessages = viewModel.chatMessages,
+                        localChatEmotes = viewModel.localChatEmotes,
                         thirdPartyEmotes = viewModel.thirdPartyEmotes,
                         globalBadges = viewModel.globalBadges,
                         channelBadges = viewModel.channelBadges,
-                        cheerEmotes = viewModel.cheerEmotes,
                         namePaints = viewModel.namePaints,
                         stvBadges = viewModel.stvBadges,
                         personalEmoteSets = viewModel.personalEmoteSets,
                         stvUsers = viewModel.stvUsers,
-                        enableTimestamps = requireContext().prefs().getBoolean(C.CHAT_TIMESTAMPS, false),
-                        timestampFormat = requireContext().prefs().getString(C.CHAT_TIMESTAMP_FORMAT, "0"),
-                        firstMsgVisibility = requireContext().prefs().getString(C.CHAT_FIRST_MSG_VISIBILITY, "0")?.toIntOrNull() ?: 0,
+                        enableTimestamps = liveSettings.enableTimestamps,
+                        timestampFormat = liveSettings.timestampFormat,
+                        firstMsgVisibility = liveSettings.firstMsgVisibility,
                         firstChatMsg = getString(R.string.chat_first),
                         redeemedChatMsg = getString(R.string.redeemed),
                         redeemedNoMsg = getString(R.string.user_redeemed),
                         rewardChatMsg = getString(R.string.chat_reward),
-                        // TV: the line above a reply short ("↪ @name : the start of the message")
-                        replyMessage = if (resources.getBoolean(R.bool.isTv)) "↪ @%1\$s : %2\$s" else getString(R.string.replying_to_message),
-                        useRandomColors = requireContext().prefs().getBoolean(C.CHAT_RANDOM_COLOR, true),
-                        useReadableColors = requireContext().prefs().getBoolean(C.CHAT_THEME_ADAPTED_USERNAME_COLOR, true),
+                        replyMessage = getString(R.string.replying_to_message),
+                        useRandomColors = liveSettings.useRandomColors,
+                        useReadableColors = liveSettings.useReadableColors,
                         isLightTheme = requireContext().obtainStyledAttributes(intArrayOf(androidx.appcompat.R.attr.isLightTheme)).use {
                             it.getBoolean(0, false)
                         },
-                        nameDisplay = requireContext().prefs().getString(C.UI_NAME_DISPLAY, "0"),
-                        useBoldNames = requireContext().prefs().getBoolean(C.CHAT_BOLD_NAMES, false),
-                        showNamePaints = requireContext().prefs().getBoolean(C.CHAT_SHOW_PAINTS, true),
-                        showSTVBadges = requireContext().prefs().getBoolean(C.CHAT_SHOW_STV_BADGES, true),
-                        showPersonalEmotes = requireContext().prefs().getBoolean(C.CHAT_SHOW_PERSONAL_EMOTES, true),
-                        showSystemMessageEmotes = requireContext().prefs().getBoolean(C.CHAT_SYSTEM_MESSAGE_EMOTES, true),
+                        nameDisplay = requireContext().prefs().getString(C.UI_NAME_DISPLAY, "1"),
+                        useBoldNames = liveSettings.useBoldNames,
+                        showNamePaints = liveSettings.showNamePaints,
+                        showStvBadges = liveSettings.showStvBadges,
+                        showKickBadges = liveSettings.showKickBadges,
+                        showPersonalEmotes = liveSettings.showPersonalEmotes,
+                        enableAlternatingLineShadows = liveSettings.enableAlternatingLineShadows,
+                        alternatingLineShadowStrength = liveSettings.alternatingLineShadowStrength,
+                        showSystemMessageEmotes = liveSettings.showSystemMessageEmotes,
                         chatUrl = chatUrl,
                         getEmoteBytes = viewModel::getEmoteBytes,
                         fragment = this@ChatFragment,
@@ -206,189 +1474,265 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                 com.google.android.material.R.attr.colorSurface
                             }
                         ),
-                        imageLibrary = requireContext().prefs().getString(C.CHAT_IMAGE_LIBRARY, "0"),
-                        messageTextSize = (requireContext().prefs().getString(C.CHAT_TEXT_SIZE, "14")?.toFloatOrNull() ?: 14f) * sizeModifier,
-                        emoteSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, (requireContext().prefs().getString(C.CHAT_EMOTE_SIZE, "29.5")?.toFloatOrNull() ?: 29.5f) * sizeModifier, resources.displayMetrics).toInt(),
-                        badgeSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, (requireContext().prefs().getString(C.CHAT_BADGE_SIZE, "18.5")?.toFloatOrNull() ?: 18.5f) * sizeModifier, resources.displayMetrics).toInt(),
-                        gifSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, (requireContext().prefs().getString(C.CHAT_GIF_SIZE, "79.5")?.toFloatOrNull() ?: 79.5f) * sizeModifier, resources.displayMetrics).toInt(),
-                        showGifMessages = requireContext().prefs().getBoolean(C.CHAT_SHOW_GIF_MESSAGES, true),
-                        emoteQuality = requireContext().prefs().getString(C.CHAT_IMAGE_QUALITY, "4") ?: "4",
-                        animateGifs = requireContext().prefs().getBoolean(C.ANIMATED_EMOTES, true),
-                        enableOverlayEmotes = requireContext().prefs().getBoolean(C.CHAT_ZERO_WIDTH, true),
-                        translateMessage = this@ChatFragment::onTranslateMessageClicked,
-                        showLanguageDownloadDialog = this@ChatFragment::showLanguageDownloadDialog,
+                        messageTextSize = liveSettings.messageTextSize,
+                        emoteSize = liveSettings.emoteSize,
+                        badgeSize = liveSettings.badgeSize,
+                        emoteQuality = liveSettings.emoteQuality,
+                        animateGifs = liveSettings.animateGifs,
+                        animatedEmoteFps = liveSettings.animatedEmoteFps,
+                        enableOverlayEmotes = liveSettings.enableOverlayEmotes,
                         channelId = channelId,
                         loggedInUser = if (enableMessaging) accountLogin else null,
-                        messageClickListener = { channelId ->
-                            (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(editText.windowToken, 0)
-                            editText.clearFocus()
-                            MessageClickedDialog.newInstance(enableMessaging, channelId).show(this@ChatFragment.childFragmentManager, "messageDialog")
+                        messageClickListener = { channelId, tappedMessage ->
+                            // Fragment transactions are async, so a multi-pointer palm burst can
+                            // stack dialogs before the first one is findable by tag; the debounce
+                            // closes that window. 400L matches the default long-press timeout.
+                            val now = SystemClock.elapsedRealtime()
+                            if (ChatAdapterUtils.hasUserIdentity(tappedMessage) &&
+                                !isChatTouched &&
+                                now - lastMessageDialogOpenedAt >= 400L &&
+                                this@ChatFragment.childFragmentManager.findFragmentByTag("messageDialog") == null &&
+                                this@ChatFragment.childFragmentManager.findFragmentByTag("replyDialog") == null
+                            ) {
+                                lastMessageDialogOpenedAt = now
+                                (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(editText.windowToken, 0)
+                                editText.clearFocus()
+                                tappedMessageDialogSeed = tappedMessage
+                                val isContentLive = isLive && !isLiveRewound
+                                val canMessage = isContentLive && AuthStateHelper.isKickLoggedIn(requireContext())
+                                MessageClickedDialog.newInstance(
+                                    canMessage,
+                                    channelId,
+                                    requireArguments().getString(KEY_CHANNEL_LOGIN),
+                                    isLive = isContentLive,
+                                ).show(this@ChatFragment.childFragmentManager, "messageDialog")
+                            }
                         },
                         replyClickListener = {
-                            (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(editText.windowToken, 0)
-                            editText.clearFocus()
-                            ReplyClickedDialog.newInstance(enableMessaging).show(this@ChatFragment.childFragmentManager, "replyDialog")
+                            if (this@ChatFragment.childFragmentManager.findFragmentByTag("replyDialog") == null) {
+                                (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(editText.windowToken, 0)
+                                editText.clearFocus()
+                                val canMessage = isLive && AuthStateHelper.isKickLoggedIn(requireContext())
+                                ReplyClickedDialog.newInstance(canMessage).show(this@ChatFragment.childFragmentManager, "replyDialog")
+                            }
+                        },
+                        replyModeClickListener = { tappedMessage ->
+                            onReplyClicked(
+                                tappedMessage.id,
+                                tappedMessage.userLogin,
+                                tappedMessage.userName,
+                                tappedMessage.message,
+                            )
                         },
                         imageClickListener = { url, name, format, isAnimated, source, thirdParty, emoteId ->
                             (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(editText.windowToken, 0)
                             editText.clearFocus()
-                            ImageClickedDialog.newInstance(url, name, format, isAnimated, source, thirdParty, emoteId).show(this@ChatFragment.childFragmentManager, "imageDialog")
+                            if (this@ChatFragment.childFragmentManager.findFragmentByTag("imageDialog") == null) {
+                                ImageClickedDialog.newInstance(url, name, format, isAnimated, source, thirdParty, emoteId).show(this@ChatFragment.childFragmentManager, "imageDialog")
+                            }
                         },
                     )
                     recyclerView.let {
                         it.adapter = adapter
                         it.itemAnimator = null
-                        it.layoutManager = LinearLayoutManager(context).apply { stackFromEnd = true }
+                        it.layoutManager = SafeLinearLayoutManager(context).apply { stackFromEnd = true }
                         it.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
                                 super.onScrollStateChanged(recyclerView, newState)
-                                isChatTouched = newState == RecyclerView.SCROLL_STATE_DRAGGING
-                                val offset = recyclerView.computeVerticalScrollOffset()
-                                if (offset < 0 || this@ChatFragment.adapter?.singleLine == true) {
-                                    btnDown.isVisible = false
-                                } else {
-                                    val extent = recyclerView.computeVerticalScrollExtent()
-                                    val range = recyclerView.computeVerticalScrollRange()
-                                    val percentage = (100f * offset / (range - extent).toFloat())
-                                    btnDown.isVisible = percentage < 100f
+                                isChatTouched = newState != RecyclerView.SCROLL_STATE_IDLE
+                                if (isChatTouched) onScrollActivity?.invoke()
+                                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                                    programmaticTailScroll = false
+                                } else if (newState == RecyclerView.SCROLL_STATE_IDLE && !programmaticTailScroll) {
+                                    followChatTail = !recyclerView.canScrollVertically(1)
+                                    if (!recyclerView.canScrollVertically(1)) {
+                                        setScrollDownButtonVisible(false)
+                                    } else if (distanceFromBottom(recyclerView) >= scrollDownButtonThresholdPx) {
+                                        setScrollDownButtonVisible(true)
+                                    }
                                 }
-                                // not on the one line chat: it slides at every message, the box would never go away
-                                if (showChatStatus && chatStatus.isGone && this@ChatFragment.adapter?.singleLine != true) {
+                                if (showChatStatus && chatStatus.isGone) {
                                     chatStatus.visibility = View.VISIBLE
                                     chatStatus.postDelayed({ chatStatus.visibility = View.GONE }, 5000)
+                                }
+                                if ((!roomModeBadgeText.isNullOrBlank() && chatModeText.isGone) || (delayBadgeActive && chatDelayText.isGone)) {
+                                    flashHeaderBadges()
+                                }
+                            }
+
+                            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                                super.onScrolled(recyclerView, dx, dy)
+                                // Follow-chat tail-scrolls are programmatic: they must not
+                                // count as user activity or the 60 Hz cap never engages.
+                                if (dy != 0 && !programmaticTailScroll) onScrollActivity?.invoke()
+                                if (!recyclerView.canScrollVertically(1)) {
+                                    setScrollDownButtonVisible(false)
+                                } else if (!programmaticTailScroll && dy < 0 &&
+                                    distanceFromBottom(recyclerView) >= scrollDownButtonThresholdPx
+                                ) {
+                                    setScrollDownButtonVisible(true)
                                 }
                             }
                         })
                     }
-                    // TV chat on one line under the stream
-                    if (resources.getBoolean(R.bool.isTv) && requireContext().prefs().getInt(C.TV_CHAT_MODE, 0) == 2 &&
-                        requireContext().prefs().getInt(C.TV_CHAT_LINES, 3) == 1
-                    ) {
-                        setSingleLine(true)
+                    isChatTouched = false
+                    followChatTail = true
+                    programmaticTailScroll = false
+                    scrollDownButtonShown = false
+                    scrollToBottomQueued = false
+                    pendingScrollToBottomPosition = null
+                    renderBufferedMessages()
+                    pinnedGiftUiHelper.renderPinnedGift()
+                    renderChannelPointsButton()
+                    giftTrainAdapter = GiftTrainCardsAdapter()
+                    binding.giftTrainCards.apply {
+                        layoutManager = SafeLinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
+                        adapter = giftTrainAdapter
+                    }
+                    binding.giftTrainClose.setOnClickListener {
+                        viewModel.dismissGiftTrain()
+                    }
+                    pinnedGiftClose.setOnClickListener {
+                        viewModel.dismissPinnedGift()
+                    }
+                    pinnedGiftExpand.setOnClickListener {
+                        viewModel.togglePinnedGiftExpanded()
+                    }
+                    pinnedGiftRestore.setOnClickListener {
+                        viewModel.restorePinnedGift()
                     }
                     btnDown.setOnClickListener {
+                        hideAutoComplete()
+                        recyclerView.stopScroll()
+                        followChatTail = true
                         view.post {
-                            val lastIndex = synchronized(viewModel.chatMessages) {
-                                viewModel.chatMessages.lastIndex
+                            if (_binding !== binding) return@post
+                            val lastIndex = adapter?.itemCount?.minus(1) ?: -1
+                            scrollChatToBottom(lastIndex)
+                            setScrollDownButtonVisible(false)
+                        }
+                    }
+                    editText.setOnFocusChangeListener { _, hasFocus ->
+                        if (!hasFocus) {
+                            hideAutoComplete()
+                        } else {
+                            updateAutoComplete(editText.text)
+                        }
+                    }
+                    editText.addTextChangedListener(onTextChanged = { text, _, _, _ ->
+                        if (text?.isNotBlank() == true) {
+                            send.visibility = View.VISIBLE
+                            clear.visibility = View.VISIBLE
+                        } else {
+                            send.visibility = View.GONE
+                            clear.visibility = View.GONE
+                        }
+                        updateAutoComplete(text)
+                    })
+                    editText.setTokenizer(spaceTokenizer)
+                    editText.setOnKeyListener { _, keyCode, event ->
+                        if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
+                            sendMessage()
+                        } else {
+                            false
+                        }
+                    }
+                    clear.setOnClickListener {
+                        val text = editText.text.toString().trimEnd()
+                        editText.setText(text.substring(0, max(text.lastIndexOf(' '), 0)))
+                        editText.setSelection(editText.length())
+                        hideAutoComplete()
+                    }
+                    clear.setOnLongClickListener {
+                        editText.text.clear()
+                        hideAutoComplete()
+                        true
+                    }
+                    replyView.visibility = View.GONE
+                    send.setOnClickListener { sendMessage() }
+                    emotes.setOnClickListener {
+                        if (emoteMenu.isGone) {
+                            toggleEmoteMenu(true)
+                        } else {
+                            toggleEmoteMenu(false)
+                        }
+                    }
+                    if (BuildConfig.DEBUG) {
+                        emotes.setOnLongClickListener {
+                            viewModel.simulateGiftTrain()
+                            true
+                        }
+                    }
+                    btnGuestLoginChat.setOnClickListener {
+                        chatLoginLauncher.launch(Intent(requireContext(), LoginActivity::class.java))
+                    }
+
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.recentEmotes.collectLatest {
+                                recentEmotes = it
+                                refreshEmotePickerSections()
                             }
-                            recyclerView.scrollToPosition(lastIndex)
-                            it.visibility = View.GONE
                         }
                     }
                     viewLifecycleOwner.lifecycleScope.launch {
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
-                            com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.version.collect {
-                                viewModel.purgeFilteredMessages()
-                                adapter?.notifyDataSetChanged()
+                            viewModel.userEmotesUpdated.collectLatest {
+                                refreshEmotePickerSections()
                             }
                         }
                     }
-                    if (enableMessaging) {
-                        viewModel.loadRecentEmotes()
-                        viewLifecycleOwner.lifecycleScope.launch {
-                            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                                viewModel.recentEmotes.collectLatest { list ->
-                                    latestRecentEmoteNames = list.mapNotNull { it.name }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.thirdPartyEmotesUpdated.collectLatest {
+                                refreshEmotePickerSections()
+                            }
+                        }
+                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.kickEmoteGroups.collectLatest {
+                                refreshEmotePickerSections()
+                            }
+                        }
+                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            AuthStateHelper.authStateChanged.collectLatest { loggedIn ->
+                                updateMessagingState(loggedIn)
+                                if (loggedIn) {
+                                    reconnect()
                                 }
                             }
                         }
-                        viewLifecycleOwner.lifecycleScope.launch {
-                            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                                viewModel.hasRecentEmotes.collectLatest {
-                                    if (it) {
-                                        hasRecentEmotes = true
-                                    }
-                                }
-                            }
-                        }
-                        autoCompleteAdapter = AutoCompleteAdapter(
-                            requireContext(),
-                            R.layout.auto_complete_emotes_list_item,
-                            R.id.name,
-                            viewModel.autoCompleteList,
-                        ).apply {
-                            setNotifyOnChange(false)
-                            editText.setAdapter(this)
+                    }
 
-                            var previousSize = 0
-                            editText.setOnFocusChangeListener { _, hasFocus ->
-                                if (hasFocus && count != previousSize) {
-                                    previousSize = count
-                                    notifyDataSetChanged()
+                    updateMessagingState(isLoggedIn)
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.channelPointsSummary.collectLatest {
+                                renderChannelPointsButton()
+                            }
+                        }
+                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.kickViewerCount.collectLatest { update ->
+                                if (update != null) {
+                                    (parentFragment as? PlayerFragment)?.updateViewerCount(update.first)
                                 }
-                                setNotifyOnChange(hasFocus)
                             }
                         }
-                        editText.addTextChangedListener(onTextChanged = { text, _, _, _ ->
-                            if (text?.isNotBlank() == true) {
-                                send.visibility = View.VISIBLE
-                                clear.visibility = View.VISIBLE
-                            } else {
-                                send.visibility = View.GONE
-                                clear.visibility = View.GONE
-                            }
-                        })
-                        editText.setTokenizer(SpaceTokenizer())
-                        editText.setOnKeyListener { _, keyCode, event ->
-                            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
-                                sendMessage()
-                            } else {
-                                false
-                            }
-                        }
-                        clear.setOnClickListener {
-                            val text = editText.text.toString().trimEnd()
-                            editText.setText(text.substring(0, max(text.lastIndexOf(' '), 0)))
-                            editText.setSelection(editText.length())
-                        }
-                        clear.setOnLongClickListener {
-                            editText.text.clear()
-                            true
-                        }
-                        replyView.visibility = View.GONE
-                        send.setOnClickListener { sendMessage() }
-                        if (((view.parent?.parent?.parent?.parent as? View)?.id == R.id.slidingLayout && (!requireContext().prefs().getBoolean(C.KEY_CHAT_BAR_VISIBLE, true) || resources.getBoolean(R.bool.isTv))) ||
-                            // TV multi-stream: the chats are read only, no message bar under them
-                            (resources.getBoolean(R.bool.isTv) && parentFragment is com.github.andreyasadchy.xtra.ui.player.MultiStreamFragment)
-                        ) {
-                            messageView.visibility = View.GONE
-                        } else {
-                            messageView.visibility = View.VISIBLE
-                        }
-                        viewPager.adapter = object : FragmentStateAdapter(this@ChatFragment) {
-                            override fun getItemCount(): Int = 4
-
-                            override fun createFragment(position: Int): Fragment {
-                                return EmotesFragment.newInstance(position)
-                            }
-                        }
-                        viewPager.offscreenPageLimit = 3
-                        viewPager.reduceDragSensitivity()
-                        TabLayoutMediator(tabLayout, viewPager) { tab, position ->
-                            tab.text = when (position) {
-                                0 -> getString(R.string.recent_emotes)
-                                1 -> getString(R.string.tv_emotes_channel)
-                                2 -> "Twitch"
-                                else -> "7TV/BTTV/FFZ"
-                            }
-                        }.attach()
-                        emotes.setOnClickListener {
-                            //TODO add animation
-                            if (emoteMenu.isGone) {
-                                if (!hasRecentEmotes && viewPager.currentItem == 0) {
-                                    viewPager.setCurrentItem(1, false)
-                                }
-                                toggleEmoteMenu(true)
-                            } else {
-                                toggleEmoteMenu(false)
-                            }
-                        }
-                        messagingEnabled = true
                     }
                     viewLifecycleOwner.lifecycleScope.launch {
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
                             viewModel.roomState.collectLatest { roomState ->
                                 if (roomState != null) {
+                                    val roomStateSignature = buildRoomStateSignature(roomState)
+                                    if (roomStateSignature == lastRoomStateSignature) {
+                                        return@collectLatest
+                                    }
+                                    lastRoomStateSignature = roomStateSignature
                                     when (roomState.emote) {
                                         "0" -> textEmote.visibility = View.GONE
                                         "1" -> textEmote.visibility = View.VISIBLE
@@ -403,7 +1747,7 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                             else -> {
                                                 textFollowers.text = getString(
                                                     R.string.room_followers_min,
-                                                    TwitchApiHelper.getDurationFromSeconds(requireContext(), (roomState.followers.toInt() * 60).toString())
+                                                    KickApiHelper.getDurationFromSeconds(requireContext(), (roomState.followers.toInt() * 60).toString())
                                                 )
                                                 textFollowers.visibility = View.VISIBLE
                                             }
@@ -419,7 +1763,7 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                             else -> {
                                                 textSlow.text = getString(
                                                     R.string.room_slow,
-                                                    TwitchApiHelper.getDurationFromSeconds(requireContext(), roomState.slow)
+                                                    KickApiHelper.getDurationFromSeconds(requireContext(), roomState.slow)
                                                 )
                                                 textSlow.visibility = View.VISIBLE
                                             }
@@ -429,27 +1773,31 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                         "0" -> textSubs.visibility = View.GONE
                                         "1" -> textSubs.visibility = View.VISIBLE
                                     }
-                                    if (textEmote.isGone && textFollowers.isGone && textUnique.isGone && textSlow.isGone && textSubs.isGone) {
-                                        showChatStatus = false
-                                        chatStatus.visibility = View.GONE
-                                    } else {
-                                        showChatStatus = true
-                                        if (adapter?.singleLine != true) {
-                                            chatStatus.visibility = View.VISIBLE
-                                            chatStatus.postDelayed({ chatStatus.visibility = View.GONE }, 5000)
+                                    val updatedRoomModeBadgeText = buildRoomModeBadgeText(
+                                        followers = roomState.followers,
+                                        slow = roomState.slow,
+                                        subs = roomState.subs,
+                                        emote = roomState.emote,
+                                        unique = roomState.unique,
+                                    )
+                                    val roomModeChanged = roomModeBadgeText != updatedRoomModeBadgeText
+                                    roomModeBadgeText = updatedRoomModeBadgeText
+                                    if (roomModeChanged) {
+                                        renderRoomModeBadge()
+                                        if (!roomModeBadgeText.isNullOrBlank()) {
+                                            flashRoomModeBadge()
                                         }
                                     }
-                                    viewModel.roomState.value = null
+                                    showChatStatus = false
+                                    chatStatus.visibility = View.GONE
                                 }
                             }
                         }
                     }
-                    if (resources.getBoolean(R.bool.isTv)) {
-                        viewLifecycleOwner.lifecycleScope.launch {
-                            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                                viewModel.chatRestrictionToast.collect { reason ->
-                                    com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(requireContext(), reason, android.widget.Toast.LENGTH_LONG).show()
-                                }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.chatRestriction.collectLatest { restriction ->
+                                editText.hint = restriction?.inputHint
                             }
                         }
                     }
@@ -458,22 +1806,22 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                             viewModel.reloadMessages.collectLatest {
                                 if (it) {
                                     adapter?.let { adapter ->
-                                        val size = synchronized(viewModel.chatMessages) {
-                                            viewModel.chatMessages.size
-                                        }
-                                        adapter.notifyItemRangeChanged(0, size)
+                                        adapter.invalidateFormatting()
+                                        adapter.notifyItemRangeChanged(0, adapter.itemCount, ChatAdapter.PAYLOAD_REFORMAT)
                                     }
                                     messageDialog?.adapter?.let { adapter ->
+                                        adapter.invalidateFormatting()
                                         val size = synchronized(adapter.messages) {
                                             adapter.messages.size
                                         }
-                                        adapter.notifyItemRangeChanged(0, size)
+                                        adapter.notifyItemRangeChanged(0, size, ChatAdapter.PAYLOAD_REFORMAT)
                                     }
                                     replyDialog?.adapter?.let { adapter ->
+                                        adapter.invalidateFormatting()
                                         val size = synchronized(adapter.messages) {
                                             adapter.messages.size
                                         }
-                                        adapter.notifyItemRangeChanged(0, size)
+                                        adapter.notifyItemRangeChanged(0, size, ChatAdapter.PAYLOAD_REFORMAT)
                                     }
                                     viewModel.reloadMessages.value = false
                                 }
@@ -482,16 +1830,37 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                     }
                     viewLifecycleOwner.lifecycleScope.launch {
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.pinnedGift.collectLatest {
+                                pinnedGiftUiHelper.renderPinnedGift()
+                            }
+                        }
+                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.pinnedGiftDismissed.collectLatest {
+                                pinnedGiftUiHelper.renderPinnedGift()
+                            }
+                        }
+                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.pinnedGiftExpanded.collectLatest {
+                                pinnedGiftUiHelper.renderPinnedGift()
+                            }
+                        }
+                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.giftTrain.collectLatest { train ->
+                                renderGiftTrain(train)
+                            }
+                        }
+                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
                             viewModel.hideRaid.collectLatest {
                                 if (it) {
-                                    if (viewModel.isActive() == true) {
-                                        raidAutoSwitchJob?.cancel()
-                                        raidAutoSwitchJob = null
-                                    }
-                                    if (raidAutoSwitchJob?.isActive != true) {
-                                        raidLayout.visibility = View.GONE
-                                        viewModel.raidClosed = true
-                                    }
+                                    dismissRaidBanner()
                                     viewModel.hideRaid.value = false
                                 }
                             }
@@ -503,46 +1872,20 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                 if (raid != null) {
                                     if (!viewModel.raidClosed) {
                                         if (raid.openStream) {
-                                            val parentPlayer = parentFragment as? PlayerFragment
-                                            if (parentPlayer?.isExperimentalVodActive() == true) {
-                                                raidAutoSwitchJob?.cancel()
-                                                val targetStream = Stream(
-                                                    channelId = raid.targetId,
-                                                    channelLogin = raid.targetLogin,
-                                                    channelName = raid.targetName,
-                                                    channelImageURL = raid.targetImageURL,
-                                                )
-                                                raidAutoSwitchJob = viewLifecycleOwner.lifecycleScope.launch {
-                                                    kotlinx.coroutines.delay(com.github.andreyasadchy.xtra.ui.tv.TvExperimentalAdblock.TARGET_OFFSET_MS)
-                                                    _binding?.raidLayout?.visibility = View.GONE
-                                                    viewModel.raidClosed = true
-                                                    if (isAdded && requireContext().prefs().getBoolean(C.CHAT_RAIDS_AUTO_SWITCH, true) && parentFragment is PlayerFragment) {
-                                                        (activity as? MainActivity)?.startStream(targetStream)
-                                                    }
-                                                }
-                                            } else {
-                                                if (requireContext().prefs().getBoolean(C.CHAT_RAIDS_AUTO_SWITCH, true) && parentFragment is PlayerFragment) {
-                                                    (requireActivity() as? MainActivity)?.startStream(
-                                                        Stream(
-                                                            channelId = raid.targetId,
-                                                            channelLogin = raid.targetLogin,
-                                                            channelName = raid.targetName,
-                                                            channelImageURL = raid.targetImageURL,
-                                                        )
-                                                    )
-                                                }
-                                                raidLayout.visibility = View.GONE
-                                                viewModel.raidClosed = true
+                                            if (requireContext().prefs().getBoolean(C.CHAT_RAIDS_AUTO_SWITCH, true) && parentFragment is PlayerFragment) {
+                                                openRaidTarget(raid)
                                             }
+                                            raidLayout.visibility = View.GONE
+                                            viewModel.raidClosed = true
                                         } else {
-                                            raidAutoSwitchJob?.cancel()
-                                            raidAutoSwitchJob = null
+                                            raidCountdownTimer?.cancel()
+                                            raidCountdownTimer = null
                                             raidLayout.visibility = View.VISIBLE
                                             raidLayout.setOnClickListener { viewModel.raidClicked.value = raid }
                                             requireContext().imageLoader.enqueue(
                                                 ImageRequest.Builder(requireContext()).apply {
-                                                    data(raid.targetImage)
-                                                    if (requireContext().prefs().getBoolean(C.UI_ROUND_USER_IMAGE, true)) {
+                                                    data(raid.targetLogo)
+                                                    if (requireContext().prefs().getBoolean(C.UI_ROUNDUSERIMAGE, true)) {
                                                         transformations(CircleCropTransformation())
                                                     }
                                                     crossfade(true)
@@ -550,24 +1893,15 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                                 }.build()
                                             )
                                             raidClose.setOnClickListener {
-                                                raidAutoSwitchJob?.cancel()
-                                                raidAutoSwitchJob = null
-                                                raidLayout.visibility = View.GONE
-                                                viewModel.raidClosed = true
+                                                dismissRaidBanner()
                                             }
-                                            raidText.text = getString(
-                                                R.string.raid_text,
-                                                if (raid.targetLogin != null && !raid.targetLogin.equals(raid.targetName, true)) {
-                                                    when (requireContext().prefs().getString(C.UI_NAME_DISPLAY, "0")) {
-                                                        "0" -> "${raid.targetName}(${raid.targetLogin})"
-                                                        "1" -> raid.targetName
-                                                        else -> raid.targetLogin
-                                                    }
-                                                } else {
-                                                    raid.targetName
-                                                },
-                                                raid.viewerCount
-                                            )
+                                            configureRaidAction(raid)
+                                            val countdownSeconds = raid.countdownSeconds
+                                            if (countdownSeconds != null && countdownSeconds > 0) {
+                                                startRaidCountdown(raid, countdownSeconds)
+                                            } else {
+                                                setRaidBannerText(raid)
+                                            }
                                         }
                                     }
                                     viewModel.raid.value = null
@@ -579,16 +1913,9 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
                             viewModel.raidClicked.collectLatest {
                                 if (it != null) {
-                                    raidAutoSwitchJob?.cancel()
-                                    raidAutoSwitchJob = null
-                                    (requireActivity() as? MainActivity)?.startStream(
-                                        Stream(
-                                            channelId = it.targetId,
-                                            channelLogin = it.targetLogin,
-                                            channelName = it.targetName,
-                                            channelImageURL = it.targetImageURL,
-                                        )
-                                    )
+                                    raidCountdownTimer?.cancel()
+                                    raidCountdownTimer = null
+                                    openRaidTarget(it)
                                     viewModel.raidClicked.value = null
                                 }
                             }
@@ -626,50 +1953,37 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                     (parentFragment as? PlayerFragment)?.onTvPollEvent(poll)
                                     val showChatBanner = requireContext().prefs().getBoolean(C.CHAT_POLLS_SHOW, true)
                                     if (!viewModel.pollClosed && showChatBanner) {
-                                        when (poll.status) {
-                                            "ACTIVE" -> {
-                                                pollLayout.visibility = View.VISIBLE
-                                                pollTitle.text = getString(R.string.poll_title, poll.title)
-                                                pollChoices.text = poll.choices?.joinToString("\n") {
-                                                    getString(
-                                                        R.string.poll_choice,
-                                                        (((it.totalVotes ?: 0).toLong() * 100.0) / max((poll.totalVotes ?: 0), 1)).roundToInt(),
-                                                        it.totalVotes?.let { NumberFormat.getInstance().format(it) } ?: "0",
-                                                        it.title
-                                                    )
-                                                }
+                                            when (poll.status) {
+                                                "ACTIVE" -> {
+                                                    pollLayout.visibility = View.VISIBLE
+                                                    pollTitle.text = getString(R.string.poll_title, poll.title)
+                                                    pollChoices.text = pollPredictionUiHelper.buildKickPollChoicesText(poll, clickable = true)
+                                                pollChoices.movementMethod = LinkMovementMethod.getInstance()
                                                 pollStatus.visibility = View.VISIBLE
-                                            }
-                                            "COMPLETED", "TERMINATED" -> {
-                                                pollLayout.visibility = View.VISIBLE
-                                                pollTitle.text = getString(R.string.poll_title, poll.title)
-                                                val winningTotal = poll.choices?.maxOfOrNull { it.totalVotes ?: 0 } ?: 0
-                                                pollChoices.text = poll.choices?.joinToString("\n") {
-                                                    getString(
-                                                        if (winningTotal == it.totalVotes) {
-                                                            R.string.poll_choice_winner
-                                                        } else {
-                                                            R.string.poll_choice
-                                                        },
-                                                        (((it.totalVotes ?: 0).toLong() * 100.0) / max((poll.totalVotes ?: 0), 1)).roundToInt(),
-                                                        it.totalVotes?.let { NumberFormat.getInstance().format(it) } ?: "0",
-                                                        it.title
-                                                    )
                                                 }
+                                                "COMPLETED", "TERMINATED" -> {
+                                                    pollLayout.visibility = View.VISIBLE
+                                                    pollTitle.text = getString(R.string.poll_title, poll.title)
+                                                    pollChoices.text = pollPredictionUiHelper.buildKickPollChoicesText(poll, clickable = false)
+                                                pollChoices.movementMethod = null
                                                 pollStatus.visibility = View.GONE
                                                 viewModel.pollSecondsLeft.value = null
                                                 viewModel.pollTimer?.cancel()
-                                                viewModel.startPollTimeout { pollLayout.visibility = View.GONE }
+                                                viewModel.startPollTimeout(
+                                                    delayMs = poll.resultDisplayMilliseconds?.toLong() ?: 20_000L
+                                                ) {
+                                                    pollLayout.visibility = View.GONE
+                                                }
                                             }
                                             else -> {
                                                 pollLayout.visibility = View.GONE
+                                                pollChoices.movementMethod = null
                                                 viewModel.pollSecondsLeft.value = null
                                                 viewModel.pollTimer?.cancel()
                                                 viewModel.pollClosed = true
                                             }
                                         }
                                     }
-                                    viewModel.poll.value = null
                                 }
                             }
                         }
@@ -692,6 +2006,7 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                             viewModel.hidePrediction.collectLatest {
                                 if (it) {
                                     predictionLayout.visibility = View.GONE
+                                    predictionOutcomes.movementMethod = null
                                     viewModel.predictionSecondsLeft.value = null
                                     viewModel.predictionTimer?.cancel()
                                     viewModel.predictionClosed = true
@@ -703,6 +2018,7 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                     }
                     predictionClose.setOnClickListener {
                         predictionLayout.visibility = View.GONE
+                        predictionOutcomes.movementMethod = null
                         viewModel.predictionSecondsLeft.value = null
                         viewModel.predictionTimer?.cancel()
                         viewModel.predictionClosed = true
@@ -719,31 +2035,15 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                             "ACTIVE" -> {
                                                 predictionLayout.visibility = View.VISIBLE
                                                 predictionTitle.text = getString(R.string.prediction_title, prediction.title)
-                                                val totalPoints = prediction.outcomes?.sumOf { it.totalPoints?.toLong() ?: 0 } ?: 0
-                                                predictionOutcomes.text = prediction.outcomes?.joinToString("\n") {
-                                                    getString(
-                                                        R.string.prediction_outcome,
-                                                        (((it.totalPoints ?: 0).toLong() * 100.0) / max(totalPoints, 1)).roundToInt(),
-                                                        it.totalPoints?.let { NumberFormat.getInstance().format(it) },
-                                                        it.totalUsers?.let { NumberFormat.getInstance().format(it) },
-                                                        it.title
-                                                    )
-                                                }
+                                                predictionOutcomes.text = pollPredictionUiHelper.buildKickPredictionOutcomesText(prediction, clickable = true)
+                                                predictionOutcomes.movementMethod = LinkMovementMethod.getInstance()
                                                 predictionStatus.visibility = View.VISIBLE
                                             }
                                             "LOCKED" -> {
                                                 predictionLayout.visibility = View.VISIBLE
                                                 predictionTitle.text = getString(R.string.prediction_title, prediction.title)
-                                                val totalPoints = prediction.outcomes?.sumOf { it.totalPoints?.toLong() ?: 0 } ?: 0
-                                                predictionOutcomes.text = prediction.outcomes?.joinToString("\n") {
-                                                    getString(
-                                                        R.string.prediction_outcome,
-                                                        (((it.totalPoints ?: 0).toLong() * 100.0) / max(totalPoints, 1)).roundToInt(),
-                                                        it.totalPoints?.let { NumberFormat.getInstance().format(it) },
-                                                        it.totalUsers?.let { NumberFormat.getInstance().format(it) },
-                                                        it.title
-                                                    )
-                                                }
+                                                predictionOutcomes.text = pollPredictionUiHelper.buildKickPredictionOutcomesText(prediction, clickable = false)
+                                                predictionOutcomes.movementMethod = null
                                                 viewModel.predictionSecondsLeft.value = null
                                                 viewModel.predictionTimer?.cancel()
                                                 viewModel.startPredictionTimeout { predictionLayout.visibility = View.GONE }
@@ -753,26 +2053,19 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                             "CANCELED", "CANCEL_PENDING", "RESOLVED", "RESOLVE_PENDING" -> {
                                                 predictionLayout.visibility = View.VISIBLE
                                                 predictionTitle.text = getString(R.string.prediction_title, prediction.title)
-                                                val resolved = prediction.status == "RESOLVED" || prediction.status == "RESOLVE_PENDING"
-                                                val totalPoints = prediction.outcomes?.sumOf { it.totalPoints?.toLong() ?: 0 } ?: 0
-                                                predictionOutcomes.text = prediction.outcomes?.joinToString("\n") {
-                                                    getString(
-                                                        if (resolved && prediction.winningOutcomeId != null && prediction.winningOutcomeId == it.id) {
-                                                            R.string.prediction_outcome_winner
-                                                        } else {
-                                                            R.string.prediction_outcome
-                                                        },
-                                                        (((it.totalPoints ?: 0).toLong() * 100.0) / max(totalPoints, 1)).roundToInt(),
-                                                        it.totalPoints?.let { NumberFormat.getInstance().format(it) },
-                                                        it.totalUsers?.let { NumberFormat.getInstance().format(it) },
-                                                        it.title
-                                                    )
-                                                }
+                                                predictionOutcomes.text = pollPredictionUiHelper.buildKickPredictionOutcomesText(prediction, clickable = false)
+                                                predictionOutcomes.movementMethod = null
                                                 viewModel.predictionSecondsLeft.value = null
                                                 viewModel.predictionTimer?.cancel()
                                                 viewModel.startPredictionTimeout { predictionLayout.visibility = View.GONE }
-                                                if (resolved) {
-                                                    predictionStatus.visibility = View.GONE
+                                                if (prediction.status == "RESOLVED" || prediction.status == "RESOLVE_PENDING") {
+                                                    val resultText = buildResolvedPredictionResultText(prediction)
+                                                    if (resultText != null) {
+                                                        predictionStatus.visibility = View.VISIBLE
+                                                        predictionStatus.text = resultText
+                                                    } else {
+                                                        predictionStatus.visibility = View.GONE
+                                                    }
                                                 } else {
                                                     predictionStatus.visibility = View.VISIBLE
                                                     predictionStatus.text = getString(R.string.prediction_refunded)
@@ -780,6 +2073,7 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                                             }
                                             else -> {
                                                 predictionLayout.visibility = View.GONE
+                                                predictionOutcomes.movementMethod = null
                                                 viewModel.predictionSecondsLeft.value = null
                                                 viewModel.predictionTimer?.cancel()
                                                 viewModel.predictionClosed = true
@@ -807,112 +2101,51 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                     }
                     viewLifecycleOwner.lifecycleScope.launch {
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
-                            viewModel.playbackMessage.collectLatest {
-                                if (it != null) {
-                                    if (it.live != null) {
-                                        (parentFragment as? PlayerFragment)?.updateLiveStatus(it.live, it.serverTime, channelLogin)
-                                    }
-                                    (parentFragment as? PlayerFragment)?.updateViewerCount(it.viewers)
-                                }
-                            }
-                        }
-                    }
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        repeatOnLifecycle(Lifecycle.State.STARTED) {
-                            viewModel.streamInfo.collectLatest {
-                                if (it != null) {
-                                    (parentFragment as? PlayerFragment)?.updateStreamInfo(it.title, it.gameId, null, it.gameName)
-                                }
-                            }
-                        }
-                    }
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        repeatOnLifecycle(Lifecycle.State.STARTED) {
-                            viewModel.pinnedMessage.collectLatest {
-                                refreshPinnedBanner()
-                            }
-                        }
-                    }
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        repeatOnLifecycle(Lifecycle.State.STARTED) {
                             viewModel.newMessage.collect { result ->
-                                val message = result.first
-                                val lastIndex = result.second
-                                val removeCount = result.third
-                                adapter?.let { adapter ->
-                                    adapter.notifyItemInserted(lastIndex)
-                                    if (removeCount > 0) {
-                                        synchronized(viewModel.chatMessages) {
-                                            repeat(removeCount) {
-                                                viewModel.chatMessages.removeAt(0)
-                                            }
-                                        }
-                                        adapter.notifyItemRangeRemoved(0, removeCount)
-                                    }
-                                    if (!isChatTouched && binding.btnDown.isGone) {
-                                        if (adapter.singleLine) {
-                                            binding.recyclerView.smoothScrollToPosition(lastIndex - removeCount)
-                                        } else {
-                                            binding.recyclerView.scrollToPosition(lastIndex - removeCount)
-                                        }
-                                    }
-                                }
-                                messageDialog?.newMessage(message)
-                                replyDialog?.newMessage(message)
+                                renderBufferedMessages()
+                                messageDialog?.newMessage(result.first)
+                                replyDialog?.newMessage(result.first)
                             }
                         }
                     }
                     viewLifecycleOwner.lifecycleScope.launch {
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
                             viewModel.addMessages.collect { result ->
-                                val messages = result.first
-                                val lastIndex = result.second
-                                adapter?.let { adapter ->
-                                    adapter.notifyItemRangeInserted(0, messages.size)
-                                    if (!isChatTouched && binding.btnDown.isGone) {
-                                        binding.recyclerView.scrollToPosition(lastIndex)
-                                    }
-                                }
-                                messageDialog?.addMessages(messages)
-                                replyDialog?.addMessages(messages)
+                                renderBufferedMessages()
+                                messageDialog?.addMessages(result.first)
+                                replyDialog?.addMessages(result.first)
+                                viewModel.clearAddMessagesReplay()
                             }
                         }
                     }
                     viewLifecycleOwner.lifecycleScope.launch {
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
-                            viewModel.removeMessages.collect { size ->
-                                adapter?.notifyItemRangeRemoved(0, size)
+                            viewModel.appendMessages.collect { result ->
+                                renderBufferedMessages()
+                                messageDialog?.addMessages(result.first)
+                                replyDialog?.addMessages(result.first)
                             }
                         }
                     }
                     viewLifecycleOwner.lifecycleScope.launch {
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
-                            // messages deleted by a moderator: drawn again grey and struck through (or hidden)
-                            viewModel.updateMessages.collect { changed ->
-                                adapter?.let { adapter ->
-                                    synchronized(viewModel.chatMessages) {
-                                        viewModel.chatMessages.mapIndexedNotNull { index, message ->
-                                            if (changed.any { it === message || (message.type == ChatMessage.REPLY_MESSAGE && it === message.replyParent) }) index else null
-                                        }
-                                    }.forEach {
-                                        adapter.notifyItemChanged(it)
-                                    }
-                                }
-                            }
+                            viewModel.removeMessages.collect { renderBufferedMessages() }
+                        }
+                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.refreshMessages.collect { renderBufferedMessages() }
                         }
                     }
                     viewLifecycleOwner.lifecycleScope.launch {
                         repeatOnLifecycle(Lifecycle.State.STARTED) {
                             viewModel.updateUserMessages.collectLatest { userId ->
                                 adapter?.let { adapter ->
-                                    synchronized(viewModel.chatMessages) {
-                                        viewModel.chatMessages.mapIndexedNotNull { index, message ->
-                                            if (message.userId != null && message.userId == userId) {
-                                                index
-                                            } else null
+                                    adapter.currentList.forEachIndexed { index, message ->
+                                        if (message.userId != null && message.userId == userId) {
+                                            ChatAdapterUtils.invalidatePreparedMessage(message)
+                                            adapter.notifyItemChanged(index, ChatAdapter.PAYLOAD_REFORMAT)
                                         }
-                                    }.forEach {
-                                        adapter.notifyItemChanged(it)
                                     }
                                 }
                                 messageDialog?.updateUserMessages(userId)
@@ -920,33 +2153,40 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                             }
                         }
                     }
-                    if (requireContext().prefs().getBoolean(C.CHAT_TRANSLATE, false) && channelId != null && Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a") {
-                        viewLifecycleOwner.lifecycleScope.launch {
-                            repeatOnLifecycle(Lifecycle.State.STARTED) {
-                                viewModel.translateAllMessages.collectLatest {
-                                    if (it != null) {
-                                        adapter?.translateAllMessages = it
-                                    }
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            viewModel.updateMessages.collect { updatedMessages ->
+                                updatedMessages.forEach { ChatAdapterUtils.invalidatePreparedMessage(it) }
+                                renderBufferedMessages()
+                                updatedMessages.forEach { message ->
+                                    messageDialog?.updateMessage(message)
+                                    replyDialog?.updateMessage(message)
                                 }
                             }
                         }
-                        viewModel.checkTranslateAllMessages(channelId)
                     }
                     if (chatUrl != null) {
                         viewModel.startReplay(
                             channelId = channelId,
                             channelLogin = channelLogin,
                             chatUrl = chatUrl,
-                            createdAt = args.getString(KEY_CREATED_AT),
-                            getCurrentPosition = (parentFragment as PlayerFragment)::getCurrentPosition,
-                            getCurrentSpeed = (parentFragment as PlayerFragment)::getCurrentSpeed
+                            getCurrentPosition = (parentFragment as PlayerFragment)::getChatPosition,
+                            getCurrentSpeed = (parentFragment as PlayerFragment)::getCurrentSpeed,
+                            kickReplayFallback = kickReplayFallback,
+                            kickReplayStartTime = args.getString(KEY_KICK_REPLAY_START_TIME),
+                            kickReplayUrl = args.getString(KEY_KICK_REPLAY_URL),
+                            isClipReplay = args.getBoolean(KEY_IS_CLIP_REPLAY),
+                            isPlaybackPlaying = (parentFragment as PlayerFragment)::isChatPlaybackPlaying
                         )
                     }
                 } else {
-                    chatReplayUnavailable.visibility = View.VISIBLE
+                    if (!suppressReplayUnavailable) {
+                        chatReplayUnavailable.visibility = View.VISIBLE
+                    }
                 }
             }
-            if ((view.parent?.parent?.parent?.parent as? View)?.id != R.id.slidingLayout) {
+            val isPlayerContext = parentFragment is PlayerFragment || parentFragment is MultiStreamFragment || (view.parent?.parent?.parent?.parent as? View)?.id == R.id.slidingLayout
+            if (!isPlayerContext) {
                 ViewCompat.setOnApplyWindowInsetsListener(view) { _, windowInsets ->
                     if (activity?.findViewById<LinearLayout>(R.id.navBarContainer)?.isVisible == false) {
                         val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -962,262 +2202,325 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
 
     override fun initialize() {
         if (!requireContext().prefs().getBoolean(C.CHAT_DISABLE, false)) {
+            lastRoomStateSignature = null
             val args = requireArguments()
             val channelId = args.getString(KEY_CHANNEL_ID)
             val channelLogin = args.getString(KEY_CHANNEL_LOGIN)
+            refreshKickRewardState()
             if (args.getBoolean(KEY_IS_LIVE)) {
-                viewModel.startLive(
-                    requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    requireContext().prefs().getString(C.CHAT_RECENT_MESSAGES_URL, "https://recent-messages.robotty.de/api/v2/recent-messages/\$channel"),
-                    channelId,
-                    channelLogin,
-                    args.getString(KEY_CHANNEL_NAME),
-                    args.getString(KEY_STREAM_ID)
-                )
+                viewModel.startLive(requireContext().prefs().getString(C.NETWORK_LIBRARY, "OkHttp"), channelId, channelLogin, args.getString(KEY_CHANNEL_NAME), args.getString(KEY_STREAM_ID))
             } else {
                 val videoId = args.getString(KEY_VIDEO_ID)
                 val startTime = args.getInt(KEY_START_TIME)
-                if (videoId != null && startTime != -1) {
+                if ((videoId != null && startTime != -1) || args.getBoolean(KEY_KICK_REPLAY_FALLBACK)) {
                     viewModel.startReplay(
                         channelId = channelId,
                         channelLogin = channelLogin,
                         videoId = videoId,
-                        createdAt = args.getString(KEY_CREATED_AT),
                         startTime = startTime,
-                        getCurrentPosition = (parentFragment as PlayerFragment)::getCurrentPosition,
-                        getCurrentSpeed = (parentFragment as PlayerFragment)::getCurrentSpeed
+                        getCurrentPosition = (parentFragment as PlayerFragment)::getChatPosition,
+                        getCurrentSpeed = (parentFragment as PlayerFragment)::getCurrentSpeed,
+                        kickReplayFallback = args.getBoolean(KEY_KICK_REPLAY_FALLBACK),
+                        kickReplayStartTime = args.getString(KEY_KICK_REPLAY_START_TIME),
+                        kickReplayUrl = args.getString(KEY_KICK_REPLAY_URL),
+                        isClipReplay = args.getBoolean(KEY_IS_CLIP_REPLAY),
+                        isPlaybackPlaying = (parentFragment as PlayerFragment)::isChatPlaybackPlaying
                     )
                 }
             }
         }
     }
 
-    override fun onStart() {
-        super.onStart()
-        syncAdapterAndScroll()
-    }
-
-    @Suppress("NotifyDataSetChanged")
-    private fun syncAdapterAndScroll() {
-        val b = _binding ?: return
-        val ad = adapter ?: return
-        ad.notifyDataSetChanged()
-        if (!isChatTouched && b.btnDown.isGone) {
-            val lastIndex = synchronized(viewModel.chatMessages) { viewModel.chatMessages.lastIndex }
-            if (lastIndex >= 0) {
-                b.recyclerView.post {
-                    if (_binding != null && !isChatTouched && b.btnDown.isGone) {
-                        val idx = synchronized(viewModel.chatMessages) { viewModel.chatMessages.lastIndex }
-                        if (idx >= 0) {
-                            b.recyclerView.scrollToPosition(idx)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun onChatShown() {
-        if (!isAdded) return
-        adapter?.setAnimationsPaused(false, _binding?.recyclerView)
-        syncAdapterAndScroll()
-        if (!requireArguments().getBoolean(KEY_IS_LIVE)) {
-            viewModel.syncReplayWithPlayer()
-        }
-    }
-
-    fun onChatHidden() {
-        if (!isAdded) return
-        adapter?.setAnimationsPaused(true, _binding?.recyclerView)
-    }
-
     override fun onResume() {
         super.onResume()
+        if (requireContext().prefs().getBoolean(C.CHAT_DISABLE, false)) return
+        updateMessagingState()
+        view?.post { renderBufferedMessages() }
         val args = requireArguments()
         val channelId = args.getString(KEY_CHANNEL_ID)
         val channelLogin = args.getString(KEY_CHANNEL_LOGIN)
-        if (args.getBoolean(KEY_IS_LIVE)) {
+        refreshKickRewardState()
+        if (args.getBoolean(KEY_IS_LIVE) && !isLiveRewound) {
             viewModel.resumeLive(channelId, channelLogin)
+        } else if (isLiveRewound) {
+            val currentPos = (parentFragment as? PlayerFragment)?.getChatPosition() ?: 0L
+            startLiveRewind(null, currentPos)
         } else {
             viewModel.resumeReplay(
                 channelId = channelId,
                 channelLogin = channelLogin,
                 chatUrl = args.getString(KEY_CHAT_URL),
-                videoId = args.getString(KEY_VIDEO_ID),
-                createdAt = args.getString(KEY_CREATED_AT),
                 startTime = args.getInt(KEY_START_TIME),
-                getCurrentPosition = (parentFragment as PlayerFragment)::getCurrentPosition,
-                getCurrentSpeed = (parentFragment as PlayerFragment)::getCurrentSpeed
+                getCurrentPosition = (parentFragment as PlayerFragment)::getChatPosition,
+                getCurrentSpeed = (parentFragment as PlayerFragment)::getCurrentSpeed,
+                kickReplayFallback = args.getBoolean(KEY_KICK_REPLAY_FALLBACK),
+                kickReplayStartTime = args.getString(KEY_KICK_REPLAY_START_TIME),
+                kickReplayUrl = args.getString(KEY_KICK_REPLAY_URL),
+                isClipReplay = args.getBoolean(KEY_IS_CLIP_REPLAY),
+                isPlaybackPlaying = (parentFragment as PlayerFragment)::isChatPlaybackPlaying
             )
         }
     }
 
     fun isActive(): Boolean? {
-        return if (isAdded) viewModel.isActive() else null
+        return viewModel.isActive()
     }
 
     fun disconnect() {
-        if (!isAdded) return
         viewModel.disconnect()
     }
 
+    fun updateMessagingState(isLoggedIn: Boolean? = null) {
+        if (!isAdded || _binding == null) return
+        val ctx = context ?: return
+        val currentLoggedIn = isLoggedIn ?: AuthStateHelper.isKickLoggedIn(ctx)
+        val args = arguments ?: return
+        val isLive = args.getBoolean(KEY_IS_LIVE)
+        val enableMessaging = isLive && !isLiveRewound && currentLoggedIn
+        val isPlayerContext = parentFragment is PlayerFragment || parentFragment is MultiStreamFragment || (view?.parent?.parent?.parent?.parent as? View)?.id == R.id.slidingLayout
+        val accountLogin = ctx.tokenPrefs().getString(C.KICK_USER_LOGIN, null)
+
+        with(binding) {
+            adapter?.loggedInUser = if (enableMessaging) accountLogin else null
+
+            if (enableMessaging) {
+                guestLoginPromptView.visibility = View.GONE
+                if ((isPlayerContext && (!ctx.prefs().getBoolean(C.KEY_CHAT_BAR_VISIBLE, true) || resources.getBoolean(R.bool.isTv))) ||
+                    (resources.getBoolean(R.bool.isTv) && parentFragment is MultiStreamFragment)
+                ) {
+                    messageView.visibility = View.GONE
+                    dismissActiveReply()
+                } else {
+                    messageView.visibility = View.VISIBLE
+                }
+                if (autoCompleteAdapter == null) {
+                    autoCompleteAdapter = AutoCompleteAdapter(ctx) { item ->
+                        insertAutoComplete(item)
+                    }
+                    autoCompleteRecyclerView.apply {
+                        layoutManager = SafeLinearLayoutManager(ctx)
+                        adapter = autoCompleteAdapter
+                        addOnScrollListener(scrollActivityListener())
+                    }
+                    (autoCompleteContainer.parent as? View)?.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+                        if ((bottom - top) != (oldBottom - oldTop) && autoCompleteContainer.isVisible) {
+                            updateAutoComplete(editText.text)
+                        }
+                    }
+                }
+                viewModel.loadRecentEmotes()
+                setupEmotePicker()
+                messagingEnabled = true
+            } else {
+                messageView.visibility = View.GONE
+                dismissActiveReply()
+                val isChatBarVisible = !isPlayerContext || ctx.prefs().getBoolean(C.KEY_CHAT_BAR_VISIBLE, true)
+                guestLoginPromptView.visibility = if (isLive && !isLiveRewound && !currentLoggedIn && isChatBarVisible) View.VISIBLE else View.GONE
+                messagingEnabled = false
+            }
+        }
+    }
+
     fun reconnect() {
-        if (!isAdded) return
         val channelLogin = requireArguments().getString(KEY_CHANNEL_LOGIN)
         if (channelLogin != null) {
+            viewModel.autoReconnect = true
+            refreshKickRewardState()
+            updateMessagingState()
             viewModel.startLiveChat(requireArguments().getString(KEY_CHANNEL_ID), channelLogin)
             if (requireContext().prefs().getBoolean(C.CHAT_RECENT, true)) {
                 viewModel.loadRecentMessages(
-                    requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    requireContext().prefs().getString(C.CHAT_RECENT_MESSAGES_URL, "https://recent-messages.robotty.de/api/v2/recent-messages/\$channel"),
+                    requireContext().prefs().getString(C.NETWORK_LIBRARY, "OkHttp"),
                     channelLogin,
+                    requireArguments().getString(KEY_CHANNEL_ID)
                 )
             }
         }
-        viewModel.autoReconnect = true
-    }
-
-    /**
-     * TV chat on one line under the stream: the list goes sideways and the new messages come in from the right,
-     * the whole line slides to the left.
-     */
-    fun setSingleLine(enabled: Boolean) {
-        val adapter = adapter ?: return
-        val binding = _binding ?: return
-        if (adapter.singleLine == enabled) {
-            return
-        }
-        adapter.singleLine = enabled
-        binding.btnDown.visibility = View.GONE
-        binding.chatStatus.visibility = View.GONE
-        refreshPinnedBanner()
-        binding.recyclerView.layoutManager = if (enabled) {
-            object : LinearLayoutManager(requireContext(), HORIZONTAL, false) {
-                override fun smoothScrollToPosition(recyclerView: RecyclerView, state: RecyclerView.State, position: Int) {
-                    // slower than a normal scroll, the line can be read while it moves
-                    val scroller = object : androidx.recyclerview.widget.LinearSmoothScroller(recyclerView.context) {
-                        override fun calculateSpeedPerPixel(displayMetrics: android.util.DisplayMetrics) = 6f / displayMetrics.densityDpi
-                    }
-                    scroller.targetPosition = position
-                    startSmoothScroll(scroller)
-                }
-            }.apply { stackFromEnd = true }
-        } else {
-            LinearLayoutManager(requireContext()).apply { stackFromEnd = true }
-        }
-        @Suppress("NotifyDataSetChanged")
-        adapter.notifyDataSetChanged()
-        val lastIndex = synchronized(viewModel.chatMessages) { viewModel.chatMessages.lastIndex }
-        if (lastIndex >= 0) {
-            binding.recyclerView.scrollToPosition(lastIndex)
-        }
-    }
-
-    /** Size of the text and images of the chat, changed from the chat layout panel of the TV player. */
-    fun applySizeModifier() {
-        val adapter = adapter ?: return
-        val prefs = requireContext().prefs()
-        val sizeModifier = prefs.getInt(C.CHAT_SIZE_MODIFIER, 100).toFloat() / 100f
-        val metrics = resources.displayMetrics
-        adapter.messageTextSize = (prefs.getString(C.CHAT_TEXT_SIZE, "14")?.toFloatOrNull() ?: 14f) * sizeModifier
-        adapter.emoteSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, (prefs.getString(C.CHAT_EMOTE_SIZE, "29.5")?.toFloatOrNull() ?: 29.5f) * sizeModifier, metrics).toInt()
-        adapter.badgeSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, (prefs.getString(C.CHAT_BADGE_SIZE, "18.5")?.toFloatOrNull() ?: 18.5f) * sizeModifier, metrics).toInt()
-        adapter.gifSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, (prefs.getString(C.CHAT_GIF_SIZE, "79.5")?.toFloatOrNull() ?: 79.5f) * sizeModifier, metrics).toInt()
-        @Suppress("NotifyDataSetChanged")
-        adapter.notifyDataSetChanged()
     }
 
     fun reloadEmotes() {
-        if (!isAdded) return
         viewModel.reloadEmotes(
             requireArguments().getString(KEY_CHANNEL_ID),
             requireArguments().getString(KEY_CHANNEL_LOGIN)
         )
     }
 
-    fun startReplayChatLoad() {
+    fun startLiveRewind(streamStartTime: String?, targetPositionMs: Long) {
         if (!isAdded) return
-        viewModel.startReplayChatLoad()
-    }
-
-    fun startHybridReplay(videoId: String, createdAt: String?) {
-        if (!isAdded) return
-        val parent = parentFragment as? PlayerFragment ?: return
-        viewModel.startHybridReplay(
-            videoId = videoId,
-            createdAt = createdAt,
-            getCurrentPosition = parent::getCurrentPosition,
-            getCurrentSpeed = parent::getCurrentSpeed,
+        isLiveRewound = true
+        updateMessagingState()
+        val effectiveStart = streamStartTime ?: requireArguments().getString(KEY_STARTED_AT)
+        if (!effectiveStart.isNullOrBlank()) {
+            requireArguments().putString(KEY_STARTED_AT, effectiveStart)
+        }
+        val channelId = requireArguments().getString(KEY_CHANNEL_ID)
+        val channelLogin = requireArguments().getString(KEY_CHANNEL_LOGIN) ?: return
+        val channelName = requireArguments().getString(KEY_CHANNEL_NAME)
+        val startTimeMs = effectiveStart?.let { KickApiHelper.parseIso8601DateUTC(it) } ?: 0L
+        val getCurrentPosition = (parentFragment as? PlayerFragment)?.let { it::getChatPosition } ?: { targetPositionMs }
+        val getCurrentSpeed = (parentFragment as? PlayerFragment)?.let { it::getCurrentSpeed } ?: { 1.0f }
+        viewModel.startLiveRewindChat(
+            channelId = channelId ?: "",
+            channelLogin = channelLogin,
+            channelName = channelName,
+            replayStartTimeMs = startTimeMs,
+            targetPositionMs = targetPositionMs,
+            getCurrentPosition = getCurrentPosition,
+            getCurrentSpeed = getCurrentSpeed,
+            isPlaybackPlaying = { (parentFragment as? PlayerFragment)?.isChatPlaybackPlaying() == true },
         )
     }
 
-    fun stopHybridReplay() {
+    fun returnToLiveChat() {
         if (!isAdded) return
-        viewModel.stopHybridReplay()
+        isLiveRewound = false
+        updateMessagingState()
+        val channelId = requireArguments().getString(KEY_CHANNEL_ID)
+        val channelLogin = requireArguments().getString(KEY_CHANNEL_LOGIN) ?: return
+        val channelName = requireArguments().getString(KEY_CHANNEL_NAME)
+        val streamId = requireArguments().getString(KEY_STREAM_ID)
+        val networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, "OkHttp")
+        viewModel.returnToLiveChat(
+            networkLibrary = networkLibrary,
+            channelId = channelId,
+            channelLogin = channelLogin,
+            channelName = channelName,
+            streamId = streamId
+        )
     }
 
-    fun isHybridReplayActive(): Boolean = isAdded && viewModel.hybridReplayActive
+    fun startReplayChatLoad(seekPosition: Long? = null, forceNewSession: Boolean = false) {
+        viewModel.startReplayChatLoad(seekPosition, forceNewSession)
+    }
+
+    fun updateKickReplayStartTime(startTime: String?) {
+        viewModel.updateKickReplayStartTime(startTime)
+    }
+
+    fun stopReplayChat() {
+        viewModel.stopReplayChat()
+    }
+
+    /** Invoked on user scroll activity (used by the refresh-rate cap to boost). */
+    var onScrollActivity: (() -> Unit)? = null
+
+    private fun scrollActivityListener() = object : RecyclerView.OnScrollListener() {
+        override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+            // Refresh per delta, not just per state change: a sustained drag or fling
+            // outlasts the boost hold window and would drop back to the cap mid-scroll.
+            if (dx != 0 || dy != 0) onScrollActivity?.invoke()
+        }
+
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            if (newState != RecyclerView.SCROLL_STATE_IDLE) onScrollActivity?.invoke()
+        }
+    }
 
     fun updatePosition(position: Long) {
-        if (!isAdded) return
         viewModel.updatePosition(position)
     }
 
-    /** The delay of the chat in Auto (ms), 0 while not measured. */
-    fun getAutoDelayMs(): Long = if (isAdded) viewModel.effectiveAutoDelayMs() else 0L
+    /** Stops animated emote decoding while the chat panel is invisible. */
+    fun freezeEmoteAnimations() {
+        adapter?.animationsFrozen = true
+        _binding?.let { EmoteImageLoader.freezeAll(it.root) }
+    }
 
-    fun isAutoDelayMeasured(): Boolean = isAdded && viewModel.isAutoDelayReady()
+    /** Resumes emote animations after [freezeEmoteAnimations]. */
+    fun unfreezeEmoteAnimations() {
+        adapter?.animationsFrozen = false
+        _binding?.let { EmoteImageLoader.unfreezeAll(it.root) }
+    }
+
+    fun seekTo(position: Long) {
+        viewModel.seekTo(position)
+    }
 
     fun updateSpeed(speed: Float) {
-        if (!isAdded) return
         viewModel.updateSpeed(speed)
     }
 
     fun updateStreamId(id: String?) {
-        if (!isAdded) return
-        if (!id.isNullOrBlank()) {
-            viewModel.streamId = id
-        }
+        viewModel.streamId = id
     }
 
     fun updateStreamMetadata(streamId: String?, gameId: String?, gameName: String?) {
-        if (!isAdded) return
-        if (!streamId.isNullOrBlank()) viewModel.streamId = streamId
-        if (!gameId.isNullOrBlank()) viewModel.gameId = gameId
-        if (!gameName.isNullOrBlank()) viewModel.gameName = gameName
+        if (!streamId.isNullOrBlank()) {
+            viewModel.streamId = streamId
+        }
     }
 
-    fun getTranslateAllMessages(): Boolean {
-        return isAdded && viewModel.translateAllMessages.value == true
+    fun updateLiveLatency(ms: Long) {
+        if (!isAdded) return
+        viewModel.setLiveLatency(ms)
+        val ctx = context ?: return
+        val b = _binding ?: return
+        val delayMs = when (ctx.prefs().getString(C.CHAT_DELAY_MODE, "0")) {
+            "1" -> ms
+            "2" -> ctx.prefs().getInt(C.CHAT_DELAY_CUSTOM_SECS, 5) * 1000L
+            else -> 0L
+        }
+        if (delayMs > 0L) {
+            b.chatDelayText.text = ctx.getString(R.string.chat_delay_indicator, "%.0f".format(delayMs / 1000.0))
+            delayBadgeActive = true
+            featureDebugLog("delayBadge active mode=${ctx.prefs().getString(C.CHAT_DELAY_MODE, "0")} delayMs=$delayMs text=${b.chatDelayText.text}")
+            if (!delayBadgeFirstShown) {
+                delayBadgeFirstShown = true
+                flashDelayBadge()
+            }
+        } else {
+            val wasActive = delayBadgeActive || b.chatDelayText.visibility != View.GONE
+            delayBadgeActive = false
+            delayBadgeFirstShown = false
+            b.chatDelayText.removeCallbacks(hideDelayBadgeRunnable)
+            if (wasActive) {
+                b.chatDelayText.visibility = View.GONE
+                updateHeaderBadgeLayout()
+            }
+            featureDebugLog("delayBadge inactive mode=${ctx.prefs().getString(C.CHAT_DELAY_MODE, "0")}")
+        }
     }
 
-    fun saveTranslatedChannel(channelId: String) {
-        if (!isAdded) return
-        viewModel.translateAllMessages.value = true
-        viewModel.saveTranslatedChannel(channelId)
-    }
-
-    fun deleteTranslatedChannel(channelId: String) {
-        if (!isAdded) return
-        viewModel.translateAllMessages.value = false
-        viewModel.deleteTranslatedChannel(channelId)
+    private fun flashDelayBadge() {
+        val ctx = context ?: return
+        val b = _binding ?: return
+        if (!ctx.prefs().getBoolean(C.CHAT_SHOW_DELAY_INDICATOR, true)) {
+            b.chatDelayText.visibility = View.GONE
+            updateHeaderBadgeLayout()
+            return
+        }
+        b.chatDelayText.removeCallbacks(hideDelayBadgeRunnable)
+        b.chatDelayText.visibility = if (delayBadgeActive) View.VISIBLE else View.GONE
+        updateHeaderBadgeLayout()
+        featureDebugLog("badgeFlash delayVisible=${delayBadgeActive} modeVisible=${roomModeBadgeText != null} modeText=${roomModeBadgeText ?: "-"}")
+        if (delayBadgeActive) {
+            b.chatDelayText.postDelayed(hideDelayBadgeRunnable, HEADER_BADGE_FLASH_DURATION_MS)
+        }
     }
 
     fun emoteMenuIsVisible() = _binding?.emoteMenu?.isVisible == true
 
     fun toggleEmoteMenu(enable: Boolean) {
         if (enable) {
+            hideAutoComplete()
             binding.emoteMenu.visibility = View.VISIBLE
+            EmoteImageLoader.unfreezeAll(binding.emoteMenu)
         } else {
+            EmoteImageLoader.freezeAll(binding.emoteMenu)
             binding.emoteMenu.visibility = View.GONE
         }
         toggleBackPressedCallback(enable)
     }
 
     fun toggleBackPressedCallback(enable: Boolean) {
-        if (enable) {
-            requireActivity().onBackPressedDispatcher.addCallback(this, backPressedCallback)
+        val shouldEnable = enable || _binding?.autoCompleteContainer?.isVisible == true
+        if (shouldEnable) {
+            if (!backPressedCallback.isEnabled) {
+                backPressedCallback.isEnabled = true
+                requireActivity().onBackPressedDispatcher.addCallback(viewLifecycleOwner, backPressedCallback)
+            }
         } else {
+            backPressedCallback.isEnabled = false
             backPressedCallback.remove()
         }
     }
@@ -1226,98 +2529,125 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
         binding.editText.text.append(emote.name).append(' ')
     }
 
-    /** Sends a message written outside of the chat input (TV message dialog). */
-    fun sendExternalMessage(text: String): Boolean {
-        if (_binding == null || text.isBlank()) {
-            return false
+    private fun hideAutoComplete() {
+        _binding?.autoCompleteContainer?.visibility = View.GONE
+        autoCompleteAdapter?.setItems(emptyList())
+        toggleBackPressedCallback(emoteMenuIsVisible())
+    }
+
+    fun dismissInputOverlays() {
+        hideAutoComplete()
+        if (emoteMenuIsVisible()) {
+            toggleEmoteMenu(false)
         }
-        binding.editText.setText(text)
-        return sendMessage()
     }
 
-    fun getEffectiveRoomState(): kotlinx.coroutines.flow.StateFlow<com.github.andreyasadchy.xtra.model.chat.RoomState>? =
-        if (isAdded) viewModel.effectiveRoomState else null
+    private fun updateAutoComplete(text: CharSequence?) {
+        val binding = _binding ?: return
+        if (text.isNullOrEmpty() || !binding.editText.hasFocus()) {
+            hideAutoComplete()
+            return
+        }
+        val cursor = binding.editText.selectionEnd.coerceAtLeast(0)
+        val start = spaceTokenizer.findTokenStart(text, cursor)
+        val token = if (cursor >= start) text.subSequence(start, cursor).toString() else ""
+        if (token.isEmpty() || (token[0] != ':' && token[0] != '@' && token[0] != '/')) {
+            hideAutoComplete()
+            return
+        }
 
-    fun getUserRoomBadges(): kotlinx.coroutines.flow.StateFlow<Set<String>?>? =
-        if (isAdded) viewModel.userRoomBadges else null
+        val prefix = token[0]
+        val queryBody = if (prefix == ':' && token.endsWith(':') && token.length > 1) {
+            token.substring(1, token.length - 1)
+        } else {
+            token.substring(1)
+        }
 
-    /** Flow emitting whenever loaded user, third-party, or recent emotes change. */
-    fun observeEmoteUpdates(): kotlinx.coroutines.flow.Flow<Unit>? {
-        if (!isAdded) return null
-        return kotlinx.coroutines.flow.merge(
-            viewModel.userEmotesUpdated,
-            viewModel.thirdPartyEmotesUpdated,
-            kotlinx.coroutines.flow.flow {
-                viewModel.recentEmotes.collect { emit(Unit) }
-            },
-        )
-    }
-
-    /** Returns grouped emotes (Recent, Channel, Twitch, 7TV/BTTV/FFZ) for the TV ChatComposer emote picker. */
-    fun getTvEmoteGroups(): List<Pair<String, List<Emote>>> {
-        val ctx = context ?: return emptyList()
-        val personal = viewModel.userSTVEmoteSetId?.let { setId ->
-            synchronized(viewModel.personalEmoteSets) {
-                viewModel.personalEmoteSets[setId]?.toList()
+        val list: List<Any?> = if (prefix == '/') {
+            slashCommands
+        } else {
+            synchronized(viewModel.autoCompleteList) {
+                viewModel.autoCompleteList.toList()
             }
-        }.orEmpty()
-        val rawThirdParty = synchronized(viewModel.thirdPartyEmotes) {
-            viewModel.thirdPartyEmotes.toList()
         }
-        val thirdParty = personal + rawThirdParty
-        val twitch = synchronized(viewModel.userEmotes) {
-            viewModel.userEmotes.toList()
+        val recentNames = if (prefix == ':') {
+            recentEmotes.mapTo(HashSet()) { it.name.lowercase(Locale.ROOT) }
+        } else {
+            emptySet()
         }
-        val channelEmotes = (
-            twitch.filter { it.source == Emote.CHANNEL_TWITCH } +
-                rawThirdParty.filter { it.isChannelEmote }
-            ).distinctBy { it.name }
-        val combined = (twitch + thirdParty).distinctBy { it.name }
-        val recent = latestRecentEmoteNames.mapNotNull { name ->
-            combined.find { it.name == name }
+        val matches = AutoCompleteAdapter.rankAndSort(list, prefix, queryBody, recentNames)
+        if (matches.isEmpty()) {
+            hideAutoComplete()
+        } else {
+            // Best match sits on the bottom, closest to the input, like the IME suggestion strip
+            autoCompleteAdapter?.setItems(matches.asReversed())
+            val density = resources.displayMetrics.density
+            val rowHeight = (44 * density).toInt()
+            val parentHeight = (binding.autoCompleteContainer.parent as? View)?.height ?: 0
+            val topSafetyMargin = (8 * density).toInt()
+            val maxAvailableHeight = if (parentHeight > 0) {
+                (parentHeight - topSafetyMargin).coerceAtLeast(rowHeight)
+            } else {
+                (180 * density).toInt()
+            }
+            val defaultMaxHeight = (180 * density).toInt()
+            val effectiveMaxHeight = minOf(defaultMaxHeight, maxAvailableHeight)
+            val desiredHeight = matches.size * rowHeight + (1 * density).toInt()
+            val targetHeight = minOf(desiredHeight, effectiveMaxHeight)
+
+            binding.autoCompleteContainer.updateLayoutParams {
+                height = targetHeight
+            }
+            binding.autoCompleteRecyclerView.scrollToPosition(matches.lastIndex)
+            binding.autoCompleteContainer.visibility = View.VISIBLE
+            toggleBackPressedCallback(true)
         }
-        return buildList {
-            if (recent.isNotEmpty()) add(ctx.getString(R.string.recent_emotes) to recent)
-            if (channelEmotes.isNotEmpty()) add(ctx.getString(R.string.tv_emotes_channel) to channelEmotes)
-            if (twitch.isNotEmpty()) add("Twitch" to twitch.distinctBy { it.name })
-            if (thirdParty.isNotEmpty()) add("7TV/BTTV/FFZ" to thirdParty.distinctBy { it.name })
+    }
+
+    private fun insertAutoComplete(item: Any) {
+        val binding = _binding ?: return
+        val text = binding.editText.text ?: return
+        val cursor = binding.editText.selectionEnd.coerceAtLeast(0)
+        val start = spaceTokenizer.findTokenStart(text, cursor)
+        val end = spaceTokenizer.findTokenEnd(text, cursor)
+
+        val replacement = when (item) {
+            is Emote -> "${item.name.orEmpty()} "
+            is Chatter -> "@${item.name.orEmpty()} "
+            is SlashCommand -> "/${item.command} "
+            else -> "${item.toString().removePrefix(":")} "
         }
+
+        val safeStart = start.coerceIn(0, text.length)
+        val safeEnd = end.coerceIn(safeStart, text.length)
+        text.replace(safeStart, safeEnd, replacement)
+        binding.editText.setSelection((safeStart + replacement.length).coerceAtMost(text.length))
+        hideAutoComplete()
     }
 
     private fun sendMessage(replyId: String? = null): Boolean {
         with(binding) {
+            hideAutoComplete()
             (requireContext().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(editText.windowToken, 0)
             editText.clearFocus()
             toggleEmoteMenu(false)
-            replyView.visibility = View.GONE
-            send.setOnClickListener { sendMessage() }
-            editText.setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
-                    sendMessage()
-                } else {
-                    false
-                }
-            }
+            dismissActiveReply()
             val text = editText.text.trim()
             editText.text.clear()
             return if (text.isNotEmpty()) {
                 viewModel.send(
                     message = text,
                     replyId = replyId,
-                    networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext(), true),
-                    helixHeaders = TwitchApiHelper.getHelixHeaders(requireContext()),
-                    accountId = requireContext().tokenPrefs().getString(C.USER_ID, null),
-                    channelId = requireArguments().getString(KEY_CHANNEL_ID) ?: viewModel.resolvedChannelId,
+                    networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, "OkHttp"),
+                    channelId = requireArguments().getString(KEY_CHANNEL_ID),
                     channelLogin = requireArguments().getString(KEY_CHANNEL_LOGIN),
                     useApiCommands = requireContext().prefs().getBoolean(C.DEBUG_API_COMMANDS, true),
-                    useApiChatMessages = requireContext().prefs().getBoolean(C.DEBUG_API_CHAT_MESSAGES, true),
-                    enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                 )
                 val lastIndex = synchronized(viewModel.chatMessages) {
                     viewModel.chatMessages.lastIndex
                 }
-                recyclerView.scrollToPosition(lastIndex)
+                followChatTail = true
+                scrollChatToBottom(lastIndex)
                 true
             } else {
                 false
@@ -1326,41 +2656,61 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
     }
 
     override fun onCreateMessageClickedChatAdapter(): MessageClickedChatAdapter? {
-        return adapter?.createMessageClickedChatAdapter()
+        val seed = pinnedMessageDialogSeed ?: tappedMessageDialogSeed
+        pinnedMessageDialogSeed = null
+        tappedMessageDialogSeed = null
+        return adapter?.createMessageClickedChatAdapter(seed)
     }
 
     override fun onCreateReplyClickedChatAdapter(): ReplyClickedChatAdapter? {
         return adapter?.createReplyClickedChatAdapter()
     }
 
+    override fun onLoadReplyThreadHistory(selectedMessage: ChatMessage, historyStartTimeMs: Long) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val messages = runCatching {
+                viewModel.loadKickReplyThreadHistory(
+                    channelId = requireArguments().getString(KEY_CHANNEL_ID),
+                    channelLogin = requireArguments().getString(KEY_CHANNEL_LOGIN),
+                    selectedMessage = selectedMessage,
+                    historyStartTimeMs = historyStartTimeMs
+                )
+            }.getOrDefault(emptyList())
+            val activeSelectedMessage = replyDialog?.adapter?.selectedMessage
+            val activeThreadParentId = activeSelectedMessage?.reply?.threadParentId
+            if (activeSelectedMessage === selectedMessage ||
+                (activeSelectedMessage?.id != null && activeSelectedMessage.id == selectedMessage.id) ||
+                (activeThreadParentId != null && activeThreadParentId == selectedMessage.reply?.threadParentId)
+            ) {
+                replyDialog?.onThreadHistoryLoaded(historyStartTimeMs, messages)
+            }
+        }
+    }
+
     override fun onReplyClicked(replyId: String?, userLogin: String?, userName: String?, message: String?) {
         with(binding) {
+            // The "Chat input toggle" (or messaging-off state) hides the input row; replying
+            // without a composer is meaningless, so ignore reply requests entirely then.
+            if (!messageView.isVisible) return
             if (!replyId.isNullOrBlank()) {
                 messageDialog?.dismiss()
                 replyView.visibility = View.VISIBLE
                 replyText.text = message?.let {
                     val name = if (userName != null && userLogin != null && !userLogin.equals(userName, true)) {
-                        when (requireContext().prefs().getString(C.UI_NAME_DISPLAY, "0")) {
+                        when (requireContext().prefs().getString(C.UI_NAME_DISPLAY, "1")) {
                             "0" -> "${userName}(${userLogin})"
                             "1" -> userName
                             else -> userLogin
                         }
                     } else {
                         userName ?: userLogin
-                    }
+                    }.orEmpty()
                     getString(R.string.replying_to_message, name, message)
+                } ?: run {
+                    val name = userName ?: userLogin ?: ""
+                    getString(R.string.replying_to_message, name, "")
                 }
-                replyClose.setOnClickListener {
-                    replyView.visibility = View.GONE
-                    send.setOnClickListener { sendMessage() }
-                    editText.setOnKeyListener { _, keyCode, event ->
-                        if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
-                            sendMessage()
-                        } else {
-                            false
-                        }
-                    }
-                }
+                replyClose.setOnClickListener { dismissActiveReply() }
                 send.setOnClickListener { sendMessage(replyId) }
                 editText.setOnKeyListener { _, keyCode, event ->
                     if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
@@ -1377,175 +2727,33 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
         }
     }
 
+    private fun dismissActiveReply() {
+        val binding = _binding ?: return
+        binding.replyView.visibility = View.GONE
+        binding.send.setOnClickListener { sendMessage() }
+        binding.editText.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
+                sendMessage()
+            } else {
+                false
+            }
+        }
+    }
+
     override fun onCopyMessageClicked(message: String) {
         binding.editText.setText(message)
     }
 
-    override fun onViewProfileClicked(id: String?, login: String?, name: String?, channelImage: String?) {
+    override fun onViewProfileClicked(id: String?, login: String?, name: String?, channelLogo: String?) {
         findNavController().navigate(
             ChannelPagerFragmentDirections.actionGlobalChannelPagerFragment(
                 channelId = id,
                 channelLogin = login,
                 channelName = name,
-                channelImage = channelImage
+                channelImage = channelLogo
             )
         )
         (parentFragment as? PlayerFragment)?.minimize()
-    }
-
-    override fun onTranslateMessageClicked(chatMessage: ChatMessage, languageTag: String?) {
-        val message = chatMessage.message ?: chatMessage.systemMsg
-        if (message != null) {
-            if (languageTag != null) {
-                translateMessage(message, chatMessage, languageTag)
-            } else {
-                val languageIdentifier = languageIdentifier ?: LanguageIdentification.getClient().also { languageIdentifier = it }
-                languageIdentifier.identifyLanguage(message)
-                    .addOnSuccessListener { tag ->
-                        translateMessage(message, chatMessage, tag)
-                    }
-                    .addOnFailureListener {
-                        val previousTranslation = chatMessage.translatedMessage
-                        chatMessage.translatedMessage = getString(R.string.translate_failed_id)
-                        chatMessage.translationFailed = true
-                        chatMessage.messageLanguage = null
-                        adapter?.let { adapter ->
-                            synchronized(viewModel.chatMessages) {
-                                viewModel.chatMessages.indexOf(chatMessage).takeIf { it != -1 }
-                            }?.let {
-                                (binding.recyclerView.layoutManager?.findViewByPosition(it) as? TextView)?.let {
-                                    adapter.updateTranslation(chatMessage, it, previousTranslation)
-                                } ?: adapter.notifyItemChanged(it)
-                            }
-                        }
-                        messageDialog?.updateTranslation(chatMessage, previousTranslation)
-                        replyDialog?.updateTranslation(chatMessage, previousTranslation)
-                    }
-            }
-        }
-    }
-
-    private fun translateMessage(message: String, chatMessage: ChatMessage, tag: String) {
-        val targetLanguage = requireContext().prefs().getString(C.CHAT_TRANSLATE_TARGET, "en") ?: "en"
-        if (tag != "und" && tag != targetLanguage) {
-            TranslateLanguage.fromLanguageTag(tag)?.let { sourceLanguage ->
-                val translator = translators[sourceLanguage] ?: Translation.getClient(
-                    TranslatorOptions.Builder()
-                        .setSourceLanguage(sourceLanguage)
-                        .setTargetLanguage(targetLanguage)
-                        .build()
-                ).also {
-                    if (translators.size >= 3) {
-                        val entry = translators.entries.first()
-                        translators.remove(entry.key)
-                        entry.value.close()
-                    }
-                    translators[sourceLanguage] = it
-                }
-                translator.translate(message)
-                    .addOnSuccessListener { text ->
-                        val languageName = Locale.forLanguageTag(sourceLanguage).displayLanguage
-                        val previousTranslation = chatMessage.translatedMessage
-                        chatMessage.translatedMessage = getString(R.string.translated_message, languageName, text)
-                        chatMessage.translationFailed = false
-                        chatMessage.messageLanguage = null
-                        adapter?.let { adapter ->
-                            synchronized(viewModel.chatMessages) {
-                                viewModel.chatMessages.indexOf(chatMessage).takeIf { it != -1 }
-                            }?.let {
-                                (binding.recyclerView.layoutManager?.findViewByPosition(it) as? TextView)?.let {
-                                    adapter.updateTranslation(chatMessage, it, previousTranslation)
-                                } ?: adapter.notifyItemChanged(it)
-                            }
-                        }
-                        messageDialog?.updateTranslation(chatMessage, previousTranslation)
-                        replyDialog?.updateTranslation(chatMessage, previousTranslation)
-                    }
-                    .addOnFailureListener {
-                        val languageName = Locale.forLanguageTag(sourceLanguage).displayLanguage
-                        val previousTranslation = chatMessage.translatedMessage
-                        chatMessage.translatedMessage = getString(R.string.translate_failed, languageName)
-                        chatMessage.translationFailed = true
-                        chatMessage.messageLanguage = sourceLanguage
-                        adapter?.let { adapter ->
-                            synchronized(viewModel.chatMessages) {
-                                viewModel.chatMessages.indexOf(chatMessage).takeIf { it != -1 }
-                            }?.let {
-                                (binding.recyclerView.layoutManager?.findViewByPosition(it) as? TextView)?.let {
-                                    adapter.updateTranslation(chatMessage, it, previousTranslation)
-                                } ?: adapter.notifyItemChanged(it)
-                            }
-                        }
-                        messageDialog?.updateTranslation(chatMessage, previousTranslation)
-                        replyDialog?.updateTranslation(chatMessage, previousTranslation)
-                    }
-            }
-        } else {
-            val previousTranslation = chatMessage.translatedMessage
-            chatMessage.translatedMessage = getString(R.string.translate_failed_id)
-            chatMessage.translationFailed = true
-            chatMessage.messageLanguage = null
-            adapter?.let { adapter ->
-                synchronized(viewModel.chatMessages) {
-                    viewModel.chatMessages.indexOf(chatMessage).takeIf { it != -1 }
-                }?.let {
-                    (binding.recyclerView.layoutManager?.findViewByPosition(it) as? TextView)?.let {
-                        adapter.updateTranslation(chatMessage, it, previousTranslation)
-                    } ?: adapter.notifyItemChanged(it)
-                }
-            }
-            messageDialog?.updateTranslation(chatMessage, previousTranslation)
-            replyDialog?.updateTranslation(chatMessage, previousTranslation)
-        }
-    }
-
-    private fun showLanguageDownloadDialog(chatMessage: ChatMessage, sourceLanguage: String) {
-        val languageName = Locale.forLanguageTag(sourceLanguage).displayLanguage
-        requireContext().getAlertDialogBuilder()
-            .setMessage(getString(R.string.download_language_model_message, languageName))
-            .setNegativeButton(getString(R.string.no), null)
-            .setPositiveButton(getString(R.string.yes)) { _, _ ->
-                val targetLanguage = requireContext().prefs().getString(C.CHAT_TRANSLATE_TARGET, "en") ?: "en"
-                val translator = translators[sourceLanguage] ?: Translation.getClient(
-                    TranslatorOptions.Builder()
-                        .setSourceLanguage(sourceLanguage)
-                        .setTargetLanguage(targetLanguage)
-                        .build()
-                ).also {
-                    if (translators.size >= 3) {
-                        val entry = translators.entries.first()
-                        translators.remove(entry.key)
-                        entry.value.close()
-                    }
-                    translators[sourceLanguage] = it
-                }
-                translator.downloadModelIfNeeded()
-                    .addOnSuccessListener {
-                        val message = chatMessage.message ?: chatMessage.systemMsg
-                        if (message != null) {
-                            translator.translate(message)
-                                .addOnSuccessListener { text ->
-                                    val languageName = Locale.forLanguageTag(sourceLanguage).displayLanguage
-                                    val previousTranslation = chatMessage.translatedMessage
-                                    chatMessage.translatedMessage = getString(R.string.translated_message, languageName, text)
-                                    chatMessage.translationFailed = false
-                                    chatMessage.messageLanguage = null
-                                    adapter?.let { adapter ->
-                                        synchronized(viewModel.chatMessages) {
-                                            viewModel.chatMessages.indexOf(chatMessage).takeIf { it != -1 }
-                                        }?.let {
-                                            (binding.recyclerView.layoutManager?.findViewByPosition(it) as? TextView)?.let {
-                                                adapter.updateTranslation(chatMessage, it, previousTranslation)
-                                            } ?: adapter.notifyItemChanged(it)
-                                        }
-                                    }
-                                    messageDialog?.updateTranslation(chatMessage, previousTranslation)
-                                    replyDialog?.updateTranslation(chatMessage, previousTranslation)
-                                }
-                        }
-                    }
-            }
-            .show()
     }
 
     override fun onNetworkRestored() {
@@ -1553,6 +2761,7 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
             val args = requireArguments()
             val channelId = args.getString(KEY_CHANNEL_ID)
             val channelLogin = args.getString(KEY_CHANNEL_LOGIN)
+            refreshKickRewardState()
             if (args.getBoolean(KEY_IS_LIVE)) {
                 viewModel.resumeLive(channelId, channelLogin)
             } else {
@@ -1560,11 +2769,14 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                     channelId = channelId,
                     channelLogin = channelLogin,
                     chatUrl = args.getString(KEY_CHAT_URL),
-                    videoId = args.getString(KEY_VIDEO_ID),
-                    createdAt = args.getString(KEY_CREATED_AT),
                     startTime = args.getInt(KEY_START_TIME),
-                    getCurrentPosition = (parentFragment as PlayerFragment)::getCurrentPosition,
-                    getCurrentSpeed = (parentFragment as PlayerFragment)::getCurrentSpeed
+                    getCurrentPosition = (parentFragment as PlayerFragment)::getChatPosition,
+                    getCurrentSpeed = (parentFragment as PlayerFragment)::getCurrentSpeed,
+                    kickReplayFallback = args.getBoolean(KEY_KICK_REPLAY_FALLBACK),
+                    kickReplayStartTime = args.getString(KEY_KICK_REPLAY_START_TIME),
+                    kickReplayUrl = args.getString(KEY_KICK_REPLAY_URL),
+                    isClipReplay = args.getBoolean(KEY_IS_CLIP_REPLAY),
+                    isPlaybackPlaying = (parentFragment as PlayerFragment)::isChatPlaybackPlaying
                 )
             }
         }
@@ -1572,27 +2784,92 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
 
     override fun onStop() {
         super.onStop()
-        if (!requireArguments().getBoolean(KEY_IS_LIVE) || !requireContext().prefs().getBoolean(C.PLAYER_KEEP_CHAT_OPEN, false)) {
-            viewModel.stopLiveChat()
-            viewModel.stopReplayChat()
-        }
+        // Battery optimization: always disconnect live chat when fragment not visible.
+        // onResume will re-establish via resumeLive(). Previously kept socket alive
+        // when PLAYER_KEEP_CHAT_OPEN was true, holding radio even with no visible chat.
+        viewModel.stopLiveChat()
+        viewModel.stopReplayChat()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        rebuildChannelPointsDialogAfterLayoutChange()
+        pinnedGiftUiHelper.onConfigurationChanged()
     }
 
     override fun onDestroyView() {
-        raidAutoSwitchJob?.cancel()
-        raidAutoSwitchJob = null
-        pinnedAutoHideJob?.cancel()
-        pinnedAutoHideJob = null
         super.onDestroyView()
+        backPressedCallback.isEnabled = false
+        requireContext().prefs().unregisterOnSharedPreferenceChangeListener(chatPreferenceChangeListener)
+        raidCountdownTimer?.cancel()
+        raidCountdownTimer = null
+        giftTrainTimer?.cancel()
+        giftTrainTimer = null
+        giftTrainAdapter = null
+        channelPointsDialog?.dismiss()
+        channelPointsDialog = null
+        _binding?.emoteSections?.adapter = null
+        emoteSectionAdapter = null
+        _binding?.recyclerView?.adapter = null
+        adapter = null
+        ChatAdapterUtils.clearViewCaches()
+        _binding?.autoCompleteRecyclerView?.adapter = null
+        autoCompleteAdapter = null
+        pinnedGiftUiHelper.resetPinnedGiftUiState()
         _binding = null
+    }
+
+    private fun refreshLiveChatRenderSettings() {
+        val adapter = adapter ?: return
+        val changed = adapter.updateLiveSettings(createLiveChatRenderSettings())
+        if (changed) {
+            val size = adapter.itemCount
+            if (size > 0) {
+                adapter.notifyItemRangeChanged(0, size, ChatAdapter.PAYLOAD_REFORMAT)
+            }
+        }
+    }
+
+    private fun createLiveChatRenderSettings(): ChatAdapter.LiveSettings {
+        val prefs = requireContext().prefs()
+        val sizeModifier = prefs.getInt(C.CHAT_SIZE_MODIFIER, 100).toFloat() / 100f
+        return ChatAdapter.LiveSettings(
+            enableTimestamps = prefs.getBoolean(C.CHAT_TIMESTAMPS, false),
+            timestampFormat = prefs.getString(C.CHAT_TIMESTAMP_FORMAT, "0"),
+            firstMsgVisibility = prefs.getString(C.CHAT_FIRSTMSG_VISIBILITY, "0")?.toIntOrNull() ?: 0,
+            useRandomColors = prefs.getBoolean(C.CHAT_RANDOMCOLOR, true),
+            useReadableColors = prefs.getBoolean(C.CHAT_THEME_ADAPTED_USERNAME_COLOR, true),
+            useBoldNames = prefs.getBoolean(C.CHAT_BOLDNAMES, false),
+            showNamePaints = prefs.getBoolean(C.CHAT_SHOW_PAINTS, true),
+            showStvBadges = prefs.getBoolean(C.CHAT_SHOW_STV_BADGES, true),
+            showKickBadges = prefs.getBoolean(C.CHAT_SHOW_KICK_BADGES, true),
+            showPersonalEmotes = prefs.getBoolean(C.CHAT_SHOW_PERSONAL_EMOTES, true),
+            enableAlternatingLineShadows = prefs.getBoolean(C.CHAT_ALTERNATING_LINE_SHADOW, true),
+            alternatingLineShadowStrength = prefs.getInt(
+                C.CHAT_ALTERNATING_LINE_SHADOW_STRENGTH,
+                ChatBackgroundUtils.DEFAULT_ALTERNATING_LINE_SHADOW_STRENGTH
+            ),
+            showSystemMessageEmotes = prefs.getBoolean(C.CHAT_SYSTEM_MESSAGE_EMOTES, true),
+            messageTextSize = (prefs.getString(C.CHAT_TEXT_SIZE, "14")?.toFloatOrNull() ?: 14f) * sizeModifier,
+            emoteSize = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                (prefs.getString(C.CHAT_EMOTE_SIZE, "29.5")?.toFloatOrNull() ?: 29.5f) * sizeModifier,
+                resources.displayMetrics
+            ).toInt().coerceAtLeast(1),
+            badgeSize = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                (prefs.getString(C.CHAT_BADGE_SIZE, "18.5")?.toFloatOrNull() ?: 18.5f) * sizeModifier,
+                resources.displayMetrics
+            ).toInt().coerceAtLeast(1),
+            emoteQuality = prefs.getString(C.CHAT_IMAGE_QUALITY, "4") ?: "4",
+            animateGifs = prefs.getBoolean(C.ANIMATED_EMOTES, true),
+            animatedEmoteFps = prefs.getString(C.CHAT_ANIMATED_EMOTE_FPS, "15")?.toIntOrNull()?.coerceIn(5, 60) ?: 15,
+            enableOverlayEmotes = prefs.getBoolean(C.CHAT_ZEROWIDTH, true),
+        )
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        languageIdentifier?.close()
-        translators.forEach {
-            it.value.close()
-        }
     }
 
     class SpaceTokenizer : MultiAutoCompleteTextView.Tokenizer {
@@ -1630,92 +2907,228 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
         }
     }
 
-    fun getRecentChatters(): List<com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.BlockedUser> =
-        if (isAdded) viewModel.getRecentChatters() else emptyList()
+    data class TvPinnedMessage(
+        val id: String,
+        val senderName: String?,
+        val senderLogin: String?,
+        val messageText: String,
+        val pinnedByName: String?,
+    )
 
-    fun getPinnedMessage(): com.github.andreyasadchy.xtra.util.chat.PubSubUtils.PinnedChatData? =
-        if (isAdded) viewModel.pinnedMessage.value else null
+    private val tvUserRoomBadgesFlow = kotlinx.coroutines.flow.MutableStateFlow<Set<String>?>(null)
 
-    fun getCoStreamers(): List<Stream> =
-        if (isAdded) viewModel.coStreamers.value else emptyList()
-
-    fun isCurrentPinnedHidden(): Boolean {
-        val pin = getPinnedMessage() ?: return true
-        val mode = context?.prefs()?.getInt(C.TV_CHAT_PINNED_MODE, 1) ?: 1
-        if (mode == 0) return true
-        if (manuallyHiddenPinId == pin.id) return true
-        if (mode == 1 && autoCollapsedPinId == pin.id) return true
-        return false
+    fun setSingleLine(enabled: Boolean) {
+        val adapter = adapter ?: return
+        val binding = _binding ?: return
+        if (adapter.singleLine == enabled) return
+        adapter.singleLine = enabled
+        binding.btnDown.visibility = View.GONE
+        binding.chatStatus.visibility = View.GONE
+        binding.recyclerView.layoutManager = if (enabled) {
+            object : LinearLayoutManager(requireContext(), HORIZONTAL, false) {
+                override fun smoothScrollToPosition(recyclerView: RecyclerView, state: RecyclerView.State, position: Int) {
+                    val scroller = object : androidx.recyclerview.widget.LinearSmoothScroller(recyclerView.context) {
+                        override fun calculateSpeedPerPixel(displayMetrics: android.util.DisplayMetrics) = 6f / displayMetrics.densityDpi
+                    }
+                    scroller.targetPosition = position
+                    startSmoothScroll(scroller)
+                }
+            }.apply { stackFromEnd = true }
+        } else {
+            SafeLinearLayoutManager(requireContext()).apply { stackFromEnd = true }
+        }
+        @Suppress("NotifyDataSetChanged")
+        adapter.notifyDataSetChanged()
+        val lastIndex = synchronized(viewModel.chatMessages) { viewModel.chatMessages.lastIndex }
+        if (lastIndex >= 0) {
+            binding.recyclerView.scrollToPosition(lastIndex)
+        }
     }
 
-    fun toggleCurrentPinnedBanner() {
-        val pin = getPinnedMessage() ?: return
-        if (isCurrentPinnedHidden()) {
-            manuallyHiddenPinId = null
-            autoCollapsedPinId = null
-            val ctx = context
-            if (ctx != null && ctx.prefs().getInt(C.TV_CHAT_PINNED_MODE, 1) == 0) {
-                ctx.prefs().edit().putInt(C.TV_CHAT_PINNED_MODE, 1).apply()
-            }
-        } else {
-            manuallyHiddenPinId = pin.id
+    fun applySizeModifier() {
+        val adapter = adapter ?: return
+        val prefs = requireContext().prefs()
+        val sizeModifier = prefs.getInt(C.CHAT_SIZE_MODIFIER, 100).toFloat() / 100f
+        val metrics = resources.displayMetrics
+        val liveSettings = createLiveChatRenderSettings().let { base ->
+            base.copy(
+                messageTextSize = (prefs.getString(C.CHAT_TEXT_SIZE, "14")?.toFloatOrNull() ?: 14f) * sizeModifier,
+                emoteSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, (prefs.getString(C.CHAT_EMOTE_SIZE, "29.5")?.toFloatOrNull() ?: 29.5f) * sizeModifier, metrics).toInt(),
+                badgeSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, (prefs.getString(C.CHAT_BADGE_SIZE, "18.5")?.toFloatOrNull() ?: 18.5f) * sizeModifier, metrics).toInt(),
+            )
         }
-        refreshPinnedBanner()
+        if (adapter.updateLiveSettings(liveSettings)) {
+            adapter.notifyItemRangeChanged(0, adapter.itemCount, ChatAdapter.PAYLOAD_REFORMAT)
+        }
+    }
+
+    fun startHybridReplay(videoId: String, createdAt: String?) {
+        if (!isAdded) return
+        val parent = parentFragment as? PlayerFragment ?: return
+        val channelId = arguments?.getString(KEY_CHANNEL_ID)
+        val channelLogin = arguments?.getString(KEY_CHANNEL_LOGIN)
+        viewModel.startReplay(
+            channelId = channelId,
+            channelLogin = channelLogin,
+            videoId = videoId,
+            startTime = 0,
+            getCurrentPosition = parent::getChatPosition,
+            getCurrentSpeed = parent::getCurrentSpeed,
+            kickReplayFallback = true,
+            kickReplayStartTime = createdAt,
+            kickReplayUrl = null,
+            isClipReplay = false,
+            isPlaybackPlaying = parent::isChatPlaybackPlaying,
+        )
+    }
+
+    fun stopHybridReplay() {
+        if (!isAdded) return
+        val channelId = arguments?.getString(KEY_CHANNEL_ID)
+        val channelLogin = arguments?.getString(KEY_CHANNEL_LOGIN)
+        viewModel.resumeLive(channelId, channelLogin)
+    }
+
+    fun isHybridReplayActive(): Boolean = isAdded && isLiveRewound
+
+    fun getAutoDelayMs(): Long = if (isAdded) viewModel.effectiveDelayMs() else 0L
+
+    fun isAutoDelayMeasured(): Boolean = isAdded && viewModel.liveLatencyMs.value > 0L
+
+    fun sendExternalMessage(text: String): Boolean {
+        if (_binding == null || text.isBlank()) return false
+        com.github.andreyasadchy.xtra.ui.tv.TvStats.addMessage(requireContext().applicationContext)
+        binding.editText.setText(text)
+        return sendMessage()
+    }
+
+    fun getEffectiveRoomState(): kotlinx.coroutines.flow.StateFlow<RoomState?>? =
+        if (isAdded) viewModel.roomState else null
+
+    fun getUserRoomBadges(): kotlinx.coroutines.flow.StateFlow<Set<String>?>? =
+        if (isAdded) tvUserRoomBadgesFlow else null
+
+    fun observeEmoteUpdates(): kotlinx.coroutines.flow.Flow<Unit>? {
+        if (!isAdded) return null
+        return kotlinx.coroutines.flow.merge(
+            viewModel.userEmotesUpdated,
+            viewModel.thirdPartyEmotesUpdated,
+            kotlinx.coroutines.flow.flow {
+                viewModel.kickEmoteGroups.collect { emit(Unit) }
+            },
+            kotlinx.coroutines.flow.flow {
+                viewModel.recentEmotes.collect { emit(Unit) }
+            },
+        )
+    }
+
+    fun getTvEmoteGroups(): List<Pair<String, List<Emote>>> {
+        val ctx = context ?: return emptyList()
+        val sections = viewModel.getEmotePickerSections(recentEmotes, "")
+        return buildList {
+            for (section in sections) {
+                val emotes = section.emotes
+                if (emotes.isEmpty()) continue
+                add(section.label to emotes)
+            }
+            val recent = viewModel.getResolvedRecentEmotes(recentEmotes)
+            if (recent.isNotEmpty() && none { it.first == ctx.getString(R.string.recent_emotes) }) {
+                add(0, ctx.getString(R.string.recent_emotes) to recent)
+            }
+        }
+    }
+
+    fun getRecentChatters(): List<com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.BlockedUser> {
+        if (!isAdded) return emptyList()
+        return synchronized(viewModel.chatMessages) {
+            viewModel.chatMessages
+                .asReversed()
+                .mapNotNull { msg ->
+                    val login = msg.userLogin?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.BlockedUser(login, msg.userName)
+                }
+                .distinctBy { it.login.lowercase(Locale.ROOT) }
+                .take(40)
+        }
+    }
+
+    fun getPinnedMessage(): TvPinnedMessage? {
+        if (!isAdded) return null
+        val gift = viewModel.pinnedGift.value ?: return null
+        return TvPinnedMessage(
+            id = gift.id,
+            senderName = gift.userName,
+            senderLogin = gift.userLogin,
+            messageText = gift.message.orEmpty(),
+            pinnedByName = gift.pinnedByUserName,
+        )
+    }
+
+    fun getCoStreamers(): List<Stream> = emptyList()
+
+    fun isCurrentPinnedHidden(): Boolean = isAdded && viewModel.pinnedGiftDismissed.value
+
+    fun toggleCurrentPinnedBanner() {
+        if (!isAdded) return
+        if (viewModel.pinnedGiftDismissed.value) {
+            viewModel.restorePinnedGift()
+        } else {
+            viewModel.dismissPinnedGift()
+        }
+        pinnedGiftUiHelper.renderPinnedGift()
     }
 
     fun refreshPinnedBanner() {
-        val binding = _binding ?: return
-        val ctx = context ?: return
-        pinnedAutoHideJob?.cancel()
-        val pin = viewModel.pinnedMessage.value
-        val mode = ctx.prefs().getInt(C.TV_CHAT_PINNED_MODE, 1)
-        if (pin == null || mode == 0 || adapter?.singleLine == true || manuallyHiddenPinId == pin.id || (mode == 1 && autoCollapsedPinId == pin.id)) {
-            binding.pinnedMessageLayout.visibility = View.GONE
-            return
-        }
-        val sizeModifier = ctx.prefs().getInt(C.CHAT_SIZE_MODIFIER, 100).toFloat() / 100f
-        val baseSize = (ctx.prefs().getString(C.CHAT_TEXT_SIZE, "14")?.toFloatOrNull() ?: 14f) * sizeModifier
-        binding.pinnedMessageText.textSize = (baseSize * 0.92f).coerceIn(11f, 22f)
-        binding.pinnedMessageIcon.setColorFilter(com.github.andreyasadchy.xtra.ui.tv.TvAccent.color)
-        val sb = android.text.SpannableStringBuilder()
-        val author = pin.senderName ?: pin.senderLogin
-        if (!author.isNullOrBlank()) {
-            sb.append(author)
-            sb.setSpan(
-                android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
-                0,
-                author.length,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
-            sb.append(": ")
-        }
-        sb.append(pin.messageText)
-        binding.pinnedMessageText.text = sb
-        binding.pinnedMessageLayout.visibility = View.VISIBLE
-        if (mode == 1) {
-            val targetId = pin.id
-            pinnedAutoHideJob = viewLifecycleOwner.lifecycleScope.launch {
-                kotlinx.coroutines.delay(20_000L)
-                if (viewModel.pinnedMessage.value?.id == targetId && ctx.prefs().getInt(C.TV_CHAT_PINNED_MODE, 1) == 1) {
-                    autoCollapsedPinId = targetId
-                    _binding?.pinnedMessageLayout?.visibility = View.GONE
-                }
-            }
-        }
+        if (!isAdded) return
+        pinnedGiftUiHelper.renderPinnedGift()
     }
 
     companion object {
+        private const val FEATURE_LOG_TAG = "KickChatUi"
+        private const val HEADER_BADGE_FLASH_DURATION_MS = 6500L
+        private const val HEADER_BADGE_HORIZONTAL_MARGIN_DP = 8
+        private const val HEADER_BADGE_MIN_WIDTH_DP = 96
         private const val KEY_IS_LIVE = "isLive"
+        private const val KEY_STARTED_AT = "startedAt"
         private const val KEY_CHANNEL_ID = "channel_id"
         private const val KEY_CHANNEL_LOGIN = "channel_login"
         private const val KEY_CHANNEL_NAME = "channel_name"
         private const val KEY_STREAM_ID = "streamId"
         private const val KEY_VIDEO_ID = "videoId"
-        private const val KEY_CREATED_AT = "createdAt"
         private const val KEY_CHAT_URL = "chatUrl"
         private const val KEY_START_TIME = "startTime"
+        private const val KEY_SUPPRESS_REPLAY_UNAVAILABLE = "suppressReplayUnavailable"
+        private const val KEY_KICK_REPLAY_FALLBACK = "kickReplayFallback"
+        private const val KEY_KICK_REPLAY_START_TIME = "kickReplayStartTime"
+        private const val KEY_KICK_REPLAY_URL = "kickReplayUrl"
+        private const val KEY_IS_CLIP_REPLAY = "isClipReplay"
+        private const val KEY_CREATED_AT = "createdAt"
+        private const val KEY_SOURCE = "source"
+        private val LIVE_CHAT_RENDER_SETTING_KEYS = setOf(
+            C.CHAT_TIMESTAMPS,
+            C.CHAT_TIMESTAMP_FORMAT,
+            C.CHAT_FIRSTMSG_VISIBILITY,
+            C.CHAT_RANDOMCOLOR,
+            C.CHAT_THEME_ADAPTED_USERNAME_COLOR,
+            C.CHAT_BOLDNAMES,
+            C.CHAT_SHOW_PAINTS,
+            C.CHAT_SHOW_STV_BADGES,
+            C.CHAT_SHOW_KICK_BADGES,
+            C.CHAT_SHOW_PERSONAL_EMOTES,
+            C.CHAT_ALTERNATING_LINE_SHADOW,
+            C.CHAT_ALTERNATING_LINE_SHADOW_STRENGTH,
+            C.CHAT_SYSTEM_MESSAGE_EMOTES,
+            C.CHAT_IMAGE_QUALITY,
+            C.CHAT_SIZE_MODIFIER,
+            C.CHAT_TEXT_SIZE,
+            C.CHAT_EMOTE_SIZE,
+            C.CHAT_BADGE_SIZE,
+            C.ANIMATED_EMOTES,
+            C.CHAT_ANIMATED_EMOTE_FPS,
+            C.CHAT_ZEROWIDTH,
+        )
 
-        fun newInstance(channelId: String?, channelLogin: String?, channelName: String?, streamId: String?): ChatFragment {
+        fun newInstance(channelId: String?, channelLogin: String?, channelName: String?, streamId: String?, source: String? = null): ChatFragment {
             return ChatFragment().apply {
                 arguments = Bundle().apply {
                     putBoolean(KEY_IS_LIVE, true)
@@ -1723,30 +3136,78 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                     putString(KEY_CHANNEL_LOGIN, channelLogin)
                     putString(KEY_CHANNEL_NAME, channelName)
                     putString(KEY_STREAM_ID, streamId)
+                    putString(KEY_SOURCE, source)
                 }
             }
         }
 
-        fun newInstance(channelId: String?, channelLogin: String?, videoId: String?, createdAt: String?, startTime: Int?): ChatFragment {
+        fun newInstance(
+            channelId: String?,
+            channelLogin: String?,
+            videoId: String?,
+            createdAt: String?,
+            startTime: Int?,
+        ): ChatFragment = newInstance(
+            channelId = channelId,
+            channelLogin = channelLogin,
+            videoId = videoId,
+            startTime = startTime,
+            kickReplayFallback = true,
+            kickReplayStartTime = createdAt,
+            source = C.KICK,
+        )
+
+        fun newInstance(
+            channelId: String?,
+            channelLogin: String?,
+            videoId: String?,
+            startTime: Int?,
+            suppressReplayUnavailable: Boolean = false,
+            kickReplayFallback: Boolean = false,
+            kickReplayStartTime: String? = null,
+            kickReplayUrl: String? = null,
+            source: String? = null,
+            isClipReplay: Boolean = false,
+        ): ChatFragment {
             return ChatFragment().apply {
                 arguments = Bundle().apply {
                     putBoolean(KEY_IS_LIVE, false)
                     putString(KEY_CHANNEL_ID, channelId)
                     putString(KEY_CHANNEL_LOGIN, channelLogin)
                     putString(KEY_VIDEO_ID, videoId)
-                    putString(KEY_CREATED_AT, createdAt)
                     putInt(KEY_START_TIME, (startTime ?: -1))
+                    putBoolean(KEY_SUPPRESS_REPLAY_UNAVAILABLE, suppressReplayUnavailable)
+                    putBoolean(KEY_KICK_REPLAY_FALLBACK, kickReplayFallback)
+                    putString(KEY_KICK_REPLAY_START_TIME, kickReplayStartTime)
+                    putString(KEY_KICK_REPLAY_URL, kickReplayUrl)
+                    putBoolean(KEY_IS_CLIP_REPLAY, isClipReplay)
+                    putString(KEY_SOURCE, source)
                 }
             }
         }
 
-        fun newLocalInstance(channelId: String?, channelLogin: String?, createdAt: String?, chatUrl: String?): ChatFragment {
+        fun newLocalInstance(
+            channelId: String?,
+            channelLogin: String?,
+            createdAt: String?,
+            chatUrl: String?,
+        ): ChatFragment = newLocalInstance(
+            channelId = channelId,
+            channelLogin = channelLogin,
+            chatUrl = chatUrl,
+            source = C.KICK,
+        ).apply {
+            arguments?.putString(KEY_CREATED_AT, createdAt)
+        }
+
+        fun newLocalInstance(channelId: String?, channelLogin: String?, chatUrl: String?, startTime: Int? = null, source: String? = null): ChatFragment {
             return ChatFragment().apply {
                 arguments = Bundle().apply {
                     putString(KEY_CHANNEL_ID, channelId)
                     putString(KEY_CHANNEL_LOGIN, channelLogin)
-                    putString(KEY_CREATED_AT, createdAt)
                     putString(KEY_CHAT_URL, chatUrl)
+                    putInt(KEY_START_TIME, startTime ?: -1)
+                    putString(KEY_SOURCE, source)
                 }
             }
         }

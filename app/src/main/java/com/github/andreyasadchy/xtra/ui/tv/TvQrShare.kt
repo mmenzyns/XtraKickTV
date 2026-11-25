@@ -30,13 +30,11 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
 import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
+import com.github.andreyasadchy.xtra.util.AuthStateHelper
 import androidx.compose.ui.graphics.Color as ComposeColor
 
 /**
- * TV QR code sharing ("Open on phone" at exact VOD/DVR timestamp) and instant 30s Twitch Clip creation + QR modal.
+ * TV QR code sharing ("Open on phone" at exact VOD/DVR timestamp) and instant 30s Kick Clip creation + QR modal.
  */
 object TvQrShare {
 
@@ -49,13 +47,14 @@ object TvQrShare {
         return String.format(java.util.Locale.US, "%02dh%02dm%02ds", hours, minutes, seconds)
     }
 
-    fun buildVideoUrl(videoId: String, posMs: Long?): String {
+    fun buildVideoUrl(videoId: String, posMs: Long?, channelLogin: String? = null): String {
         val ts = posMs?.let { formatVodTimestamp(it) }
-        return if (ts != null) {
-            "https://www.twitch.tv/videos/$videoId?t=$ts"
+        val base = if (!channelLogin.isNullOrBlank()) {
+            "https://kick.com/$channelLogin/videos/$videoId"
         } else {
-            "https://www.twitch.tv/videos/$videoId"
+            "https://kick.com/videos/$videoId"
         }
+        return if (ts != null) "$base?t=$ts" else base
     }
 
     fun showQrModal(
@@ -117,55 +116,43 @@ object TvQrShare {
         videoId: String?,
         offsetSeconds: Double?,
     ) {
-        val gqlToken = TwitchApiHelper.getGQLHeaders(context, true)[C.HEADER_TOKEN]
-        val helixToken = TwitchApiHelper.getHelixHeaders(context)[C.HEADER_TOKEN]
-        if (gqlToken.isNullOrBlank() && helixToken.isNullOrBlank()) {
+        if (!AuthStateHelper.isKickLoggedIn(context)) {
             TvToast.makeText(context, R.string.tv_clip_login_required, Toast.LENGTH_SHORT).show()
             return
         }
 
         val app = context.applicationContext as XtraApp
-        val repo = app.xtraModule.graphQLRepository
-        val networkLibrary = context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
+        val repo = app.xtraModule.kickRepository
 
         TvDialogs.show(context) { dismiss ->
             var clipUrl by remember { mutableStateOf<String?>(null) }
             val closeRequester = remember { FocusRequester() }
 
             LaunchedEffect(Unit) {
-                val headers = TwitchApiHelper.getGQLHeaders(context, true)
-                var resolvedBroadcasterId = broadcasterId?.takeIf { it.isNotBlank() }
-                if (resolvedBroadcasterId == null && !channelLogin.isNullOrBlank()) {
-                    resolvedBroadcasterId = runCatching {
-                        repo.loadQueryUser(networkLibrary, headers, null, channelLogin).data?.user?.id
-                    }.getOrNull()
-                }
-                val bid = resolvedBroadcasterId?.takeIf { it.isNotBlank() }
-                if (bid == null) {
+                runCatching {
+                    val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() }
+                    val targetVideoId = videoId?.takeIf { it.isNotBlank() }
+                        ?: slug?.let { repo.getLivestreamVodId(it) }
+                        ?: throw IllegalStateException("VOD_NOT_FOUND")
+                    val temp = repo.initiateKickClip(targetVideoId, offsetSeconds?.toLong())
+                    val duration = 30
+                    val startSec = ((offsetSeconds ?: 0.0).toInt() - duration).coerceAtLeast(0)
+                    val finalized = repo.finalizeKickClip(
+                        clipId = temp.id,
+                        title = "Clip",
+                        startSeconds = startSec,
+                        durationSeconds = duration,
+                        channelLogin = slug,
+                    )
+                    finalized.clipUrl.takeIf { it.isNotBlank() }
+                        ?: slug?.let { "https://kick.com/$it/clips/${finalized.id}" }
+                        ?: "https://kick.com/clips/${finalized.id}"
+                }.onSuccess { url ->
+                    clipUrl = url
+                }.onFailure { err ->
                     TvToast.makeText(
                         context,
-                        context.getString(R.string.tv_clip_failed, "BROADCASTER_NOT_FOUND"),
-                        Toast.LENGTH_LONG,
-                    ).show()
-                    dismiss()
-                    return@LaunchedEffect
-                }
-                val result = repo.createClip(
-                    networkLibrary = networkLibrary,
-                    headers = headers,
-                    broadcasterId = bid,
-                    broadcastId = broadcastId,
-                    videoId = videoId,
-                    offsetSeconds = offsetSeconds,
-                )
-                val finalUrl = result.url?.takeIf { it.isNotBlank() }
-                    ?: result.slug?.takeIf { it.isNotBlank() }?.let { "https://clips.twitch.tv/$it" }
-                if (finalUrl != null) {
-                    clipUrl = finalUrl
-                } else {
-                    TvToast.makeText(
-                        context,
-                        context.getString(R.string.tv_clip_failed, result.error ?: "ERROR"),
+                        context.getString(R.string.tv_clip_failed, err.message ?: "ERROR"),
                         Toast.LENGTH_LONG,
                     ).show()
                     dismiss()

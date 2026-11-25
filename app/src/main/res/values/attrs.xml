@@ -11,6 +11,10 @@
     <attr name="bottomSheetButtonStyle" format="reference" />
     <attr name="elevatedButtonStyle" format="reference" />
     <attr name="dialogButtonStyle" format="reference" />
+    <attr name="primaryButtonColor" format="color" />
+    <attr name="primaryButtonTextColor" format="color" />
+    <attr name="primaryButtonStyle" format="reference" />
+    <attr name="tonalButtonStyle" format="reference" />
     <bool name="isTablet">false</bool>
     <bool name="isTv">false</bool>
     <string translatable="false" name="portraitColumns">1</string>

@@ -16,8 +16,7 @@ import com.github.andreyasadchy.xtra.model.ui.LocalChannelFollow
 import com.github.andreyasadchy.xtra.model.ui.Stream
 import com.github.andreyasadchy.xtra.model.ui.User
 import com.github.andreyasadchy.xtra.repository.BookmarksRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.LocalChannelFollowsRepository
 import com.github.andreyasadchy.xtra.repository.NotificationsRepository
 import com.github.andreyasadchy.xtra.repository.OfflineVideosRepository
@@ -43,8 +42,7 @@ class ChannelPagerViewModel(
     private val offlineVideosRepository: OfflineVideosRepository,
     private val bookmarksRepository: BookmarksRepository,
     private val notificationsRepository: NotificationsRepository,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
     private val httpEngine: Lazy<HttpEngine?>,
     private val cronetEngine: Lazy<CronetEngine?>,
     private val cronetExecutor: Lazy<ExecutorService>,
@@ -68,310 +66,198 @@ class ChannelPagerViewModel(
     private val _user = MutableStateFlow<User?>(null)
     val user: StateFlow<User?> = _user
 
-    fun loadStream(networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun loadStream(
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
+        val slug = args.channelLogin?.trim()?.takeIf { it.isNotBlank() } ?: return
         if (_stream.value == null) {
             viewModelScope.launch {
                 try {
-                    val response = graphQLRepository.loadQueryUserChannelPage(networkLibrary, gqlHeaders, args.channelId, if (args.channelId.isNullOrBlank()) args.channelLogin else null)
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            return@launch
-                        }
+                    val channel = kickRepository.getChannel(slug, prefetchBadgeCatalog = false)
+                    val s = kickRepository.toStream(channel)
+                    if (channel.livestream != null) {
+                        _stream.value = s
                     }
-                    response.data!!.user?.let {
-                        _stream.value = Stream(
-                            id = it.stream?.id,
-                            channelId = it.id,
-                            channelLogin = it.login,
-                            channelName = it.displayName,
-                            channelImageURL = it.profileImageURL,
-                            gameId = it.stream?.game?.id,
-                            gameSlug = it.stream?.game?.slug,
-                            gameName = it.stream?.game?.displayName,
-                            title = it.stream?.title,
-                            thumbnailURL = it.stream?.previewImageURL,
-                            createdAt = it.stream?.createdAt?.toString(),
-                            viewerCount = it.stream?.viewersCount,
-                        )
-                        _user.value = User(
-                            id = it.id,
-                            login = it.login,
-                            name = it.displayName,
-                            profileImageURL = it.profileImageURL,
-                            type = when {
-                                it.roles?.isStaff == true -> "staff"
-                                else -> null
-                            },
-                            broadcasterType = when {
-                                it.roles?.isPartner == true -> "partner"
-                                it.roles?.isAffiliate == true -> "affiliate"
-                                else -> null
-                            },
-                            createdAt = it.createdAt?.toString(),
-                            followerCount = it.followers?.totalCount,
-                            bannerImageURL = it.bannerImageURL,
-                            lastBroadcast = it.lastBroadcast?.startedAt?.toString(),
-                        )
-                    }
-                } catch (e: Exception) {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        try {
-                            helixRepository.getStreams(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                ids = args.channelId?.let { listOf(it) },
-                                logins = if (args.channelId.isNullOrBlank()) args.channelLogin?.let { listOf(it) } else null
-                            ).data.firstOrNull()?.let {
-                                _stream.value = Stream(
-                                    id = it.id,
-                                    channelId = it.channelId,
-                                    channelLogin = it.channelLogin,
-                                    channelName = it.channelName,
-                                    gameId = it.gameId,
-                                    gameName = it.gameName,
-                                    title = it.title,
-                                    thumbnailURL = it.thumbnailURL,
-                                    createdAt = it.startedAt,
-                                    viewerCount = it.viewerCount,
-                                    tags = it.tags,
-                                )
-                            }
-                            helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                ids = args.channelId?.let { listOf(it) },
-                                logins = if (args.channelId.isNullOrBlank()) args.channelLogin?.let { listOf(it) } else null
-                            ).data.firstOrNull()?.let {
-                                _user.value = User(
-                                    id = it.id,
-                                    login = it.login,
-                                    name = it.displayName,
-                                    profileImageURL = it.profileImageURL,
-                                    type = it.type,
-                                    broadcasterType = it.broadcasterType,
-                                    createdAt = it.createdAt,
-                                )
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                    }
+                    _user.value = User(
+                        channelId = channel.id?.toString() ?: args.channelId,
+                        channelLogin = channel.slug ?: slug,
+                        channelName = channel.user?.username ?: channel.slug ?: slug,
+                        profileImageUrl = channel.user?.profileImage,
+                        broadcasterType = if (channel.verified == true) "partner" else null,
+                        followersCount = channel.followersCount,
+                        bannerImageURL = channel.bannerImage?.url,
+                        lastBroadcast = channel.livestream?.createdAt,
+                        description = channel.user?.bio,
+                    )
+                } catch (_: Exception) {
                 }
             }
         }
     }
 
-    fun enableNotifications(userId: String?, channelId: String?, setting: Int, notificationsEnabled: Boolean, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun enableNotifications(
+        userId: String?,
+        channelId: String?,
+        setting: Int,
+        notificationsEnabled: Boolean,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
         viewModelScope.launch {
             try {
                 if (!channelId.isNullOrBlank()) {
-                    if (setting == 0 && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() && userId != channelId && _isFollowing.value == true) {
-                        val errorMessage = graphQLRepository.loadToggleNotificationsUser(networkLibrary, gqlHeaders, channelId, false).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("enableNotifications")
-                                    return@launch
-                                }
-                            }
-                        }.errors?.firstOrNull()?.message
-                        if (!errorMessage.isNullOrBlank()) {
-                            notifications.value = Pair(true, errorMessage)
-                        } else {
-                            _notificationsEnabled.value = true
-                            notifications.value = Pair(true, errorMessage)
-                            if (notificationsEnabled) {
-                                _stream.value?.createdAt.takeUnless { it.isNullOrBlank() }?.let {
-                                    Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }
-                                }?.let {
-                                    notificationsRepository.saveList(listOf(ShownNotification(channelId, it)))
-                                }
-                            }
-                        }
-                    } else {
-                        notificationsRepository.saveUser(NotificationUser(channelId))
-                        _notificationsEnabled.value = true
-                        notifications.value = Pair(true, null)
-                        if (notificationsEnabled) {
-                            _stream.value?.createdAt.takeUnless { it.isNullOrBlank() }?.let {
-                                Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }
-                            }?.let {
-                                notificationsRepository.saveList(listOf(ShownNotification(channelId, it)))
-                            }
+                    notificationsRepository.saveUser(NotificationUser(channelId))
+                    _notificationsEnabled.value = true
+                    notifications.value = Pair(true, null)
+                    if (notificationsEnabled) {
+                        _stream.value?.createdAt.takeUnless { it.isNullOrBlank() }?.let {
+                            Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }
+                        }?.let {
+                            notificationsRepository.saveList(listOf(ShownNotification(channelId, it)))
                         }
                     }
                 }
-            } catch (e: Exception) {
-
+            } catch (_: Exception) {
             }
         }
     }
 
-    fun disableNotifications(userId: String?, channelId: String?, setting: Int, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun disableNotifications(
+        userId: String?,
+        channelId: String?,
+        setting: Int,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
         viewModelScope.launch {
             try {
                 if (!channelId.isNullOrBlank()) {
-                    if (setting == 0 && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() && userId != channelId && _isFollowing.value == true) {
-                        val errorMessage = graphQLRepository.loadToggleNotificationsUser(networkLibrary, gqlHeaders, channelId, true).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("disableNotifications")
-                                    return@launch
-                                }
-                            }
-                        }.errors?.firstOrNull()?.message
-                        if (!errorMessage.isNullOrBlank()) {
-                            notifications.value = Pair(false, errorMessage)
-                        } else {
-                            _notificationsEnabled.value = false
-                            notifications.value = Pair(false, errorMessage)
-                        }
-                    } else {
-                        notificationsRepository.deleteUser(NotificationUser(channelId))
-                        _notificationsEnabled.value = false
-                        notifications.value = Pair(false, null)
-                    }
+                    notificationsRepository.deleteUser(NotificationUser(channelId))
+                    _notificationsEnabled.value = false
+                    notifications.value = Pair(false, null)
                 }
-            } catch (e: Exception) {
-
+            } catch (_: Exception) {
             }
         }
     }
 
-    fun updateNotifications(networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>) {
+    fun updateNotifications(
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+    ) {
         viewModelScope.launch {
             notificationsRepository.getNewStreams(networkLibrary, gqlHeaders, helixHeaders)
         }
     }
 
-    fun isFollowingChannel(userId: String?, channelId: String?, channelLogin: String?, setting: Int, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>) {
+    fun isFollowingChannel(
+        userId: String?,
+        channelId: String?,
+        channelLogin: String?,
+        setting: Int,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+    ) {
         if (_isFollowing.value == null) {
             viewModelScope.launch {
                 try {
+                    val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() } ?: args.channelLogin
+                    val localFollow = localChannelFollowsRepository.getFollow(channelId, slug) != null
+                    val remoteFollow = if (setting == 0 && !slug.isNullOrBlank()) {
+                        runCatching { kickRepository.getKickAccountFollowState(slug) }.getOrNull()
+                    } else null
+                    _isFollowing.value = remoteFollow ?: localFollow
                     if (!channelId.isNullOrBlank()) {
-                        val hasGqlToken = !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()
-                        val hasHelixToken = !helixHeaders[C.HEADER_TOKEN].isNullOrBlank()
-                        if (setting == 0 && (hasGqlToken || hasHelixToken) && userId != channelId) {
-                            // the follows of the account: GQL first, the Helix follow list when GQL gives no answer
-                            var following: Boolean? = null
-                            if (hasGqlToken) {
-                                try {
-                                    val self = graphQLRepository.loadQueryFollowingUser(
-                                        networkLibrary = networkLibrary,
-                                        headers = gqlHeaders,
-                                        id = channelId,
-                                        login = channelLogin.takeIf { channelId.isBlank() },
-                                    ).data?.user?.self
-                                    if (self != null) {
-                                        following = self.follower?.followedAt != null
-                                        _notificationsEnabled.value = self.follower?.notificationSettings?.isEnabled == true
-                                    }
-                                } catch (e: Exception) {
-
-                                }
-                            }
-                            if (following == null && hasHelixToken && !userId.isNullOrBlank()) {
-                                try {
-                                    following = helixRepository.getUserFollows(networkLibrary, helixHeaders, userId, channelId).data.isNotEmpty()
-                                } catch (e: Exception) {
-
-                                }
-                            }
-                            _isFollowing.value = following ?: (localChannelFollowsRepository.getById(channelId) != null)
-                        } else {
-                            _isFollowing.value = localChannelFollowsRepository.getById(channelId) != null
-                            _notificationsEnabled.value = notificationsRepository.getUserById(channelId) != null
-                        }
+                        _notificationsEnabled.value = notificationsRepository.getUserById(channelId) != null
                     }
-                } catch (e: Exception) {
-
+                } catch (_: Exception) {
                 }
             }
         }
     }
 
-    fun saveFollowChannel(userId: String?, channelId: String?, channelLogin: String?, channelName: String?, setting: Int, liveNotificationsEnabled: Boolean, disableNotifications: Boolean, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun saveFollowChannel(
+        userId: String?,
+        channelId: String?,
+        channelLogin: String?,
+        channelName: String?,
+        setting: Int,
+        liveNotificationsEnabled: Boolean,
+        disableNotifications: Boolean,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
         viewModelScope.launch {
             try {
-                if (!channelId.isNullOrBlank()) {
-                    if (setting == 0 && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() && userId != channelId) {
-                        val errorMessage = graphQLRepository.loadFollowUser(networkLibrary, gqlHeaders, channelId, disableNotifications).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("follow")
-                                    return@launch
-                                }
-                            }
-                        }.extractErrorOrRejection()
-                        if (!errorMessage.isNullOrBlank()) {
-                            follow.value = Pair(true, errorMessage)
-                        } else {
-                            _isFollowing.value = true
-                            follow.value = Pair(true, null)
-                            if (!disableNotifications) {
-                                _notificationsEnabled.value = true
-                            }
-                            if (liveNotificationsEnabled) {
-                                _stream.value?.createdAt.takeUnless { it.isNullOrBlank() }?.let {
-                                    Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }
-                                }?.let {
-                                    notificationsRepository.saveList(listOf(ShownNotification(channelId, it)))
-                                }
-                            }
-                        }
-                    } else {
-                        localChannelFollowsRepository.save(LocalChannelFollow(channelId, channelLogin, channelName))
-                        _isFollowing.value = true
-                        follow.value = Pair(true, null)
-                        if (!disableNotifications) {
-                            notificationsRepository.saveUser(NotificationUser(channelId))
-                            _notificationsEnabled.value = true
-                        }
-                        if (liveNotificationsEnabled) {
-                            _stream.value?.createdAt.takeUnless { it.isNullOrBlank() }?.let {
-                                Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }
-                            }?.let {
-                                notificationsRepository.saveList(listOf(ShownNotification(channelId, it)))
-                            }
+                val slug = channelLogin?.trim()?.takeIf { it.isNotBlank() } ?: args.channelLogin
+                val resolvedId = channelId?.takeIf { it.isNotBlank() }
+                    ?: slug?.let { runCatching { kickRepository.getChannel(it, prefetchBadgeCatalog = false).id?.toString() }.getOrNull() }
+                    ?: slug
+                if (!resolvedId.isNullOrBlank()) {
+                    var mask = C.FOLLOW_SOURCE_MASK_LOCAL
+                    if (setting == 0 && !slug.isNullOrBlank()) {
+                        val synced = runCatching { kickRepository.setKickAccountFollow(slug, follow = true) }.getOrDefault(false)
+                        if (synced) mask = C.FOLLOW_SOURCE_MASK_KICK
+                    }
+                    localChannelFollowsRepository.save(
+                        LocalChannelFollow(
+                            userId = resolvedId,
+                            userLogin = slug,
+                            userName = channelName ?: slug,
+                            sourceMask = mask,
+                        )
+                    )
+                    _isFollowing.value = true
+                    follow.value = Pair(true, null)
+                    if (!disableNotifications) {
+                        notificationsRepository.saveUser(NotificationUser(resolvedId))
+                        _notificationsEnabled.value = true
+                    }
+                    if (liveNotificationsEnabled) {
+                        _stream.value?.createdAt.takeUnless { it.isNullOrBlank() }?.let {
+                            Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }
+                        }?.let {
+                            notificationsRepository.saveList(listOf(ShownNotification(resolvedId, it)))
                         }
                     }
                 }
-            } catch (e: Exception) {
-
+            } catch (_: Exception) {
             }
         }
     }
 
-    fun deleteFollowChannel(userId: String?, channelId: String?, setting: Int, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun deleteFollowChannel(
+        userId: String?,
+        channelId: String?,
+        setting: Int,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
         viewModelScope.launch {
             try {
-                if (!channelId.isNullOrBlank()) {
-                    if (setting == 0 && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() && userId != channelId) {
-                        val errorMessage = graphQLRepository.loadUnfollowUser(networkLibrary, gqlHeaders, channelId).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("unfollow")
-                                    return@launch
-                                }
-                            }
-                        }.errors?.firstOrNull()?.message
-                        if (!errorMessage.isNullOrBlank()) {
-                            follow.value = Pair(false, errorMessage)
-                        } else {
-                            _isFollowing.value = false
-                            follow.value = Pair(false, null)
-                            _notificationsEnabled.value = false
-                        }
-                    } else {
-                        localChannelFollowsRepository.getById(channelId)?.let { localChannelFollowsRepository.delete(it) }
-                        _isFollowing.value = false
-                        follow.value = Pair(false, null)
-                        notificationsRepository.deleteUser(NotificationUser(channelId))
-                        _notificationsEnabled.value = false
-                    }
+                val slug = args.channelLogin
+                if (setting == 0 && !slug.isNullOrBlank()) {
+                    runCatching { kickRepository.setKickAccountFollow(slug, follow = false) }
                 }
-            } catch (e: Exception) {
-
+                localChannelFollowsRepository.getFollow(channelId, slug)?.let {
+                    localChannelFollowsRepository.delete(it)
+                }
+                _isFollowing.value = false
+                follow.value = Pair(false, null)
+                if (!channelId.isNullOrBlank()) {
+                    notificationsRepository.deleteUser(NotificationUser(channelId))
+                }
+                _notificationsEnabled.value = false
+            } catch (_: Exception) {
             }
         }
     }
@@ -403,9 +289,7 @@ class ChannelPagerViewModel(
                                             }
                                         }
                                         if (response.info.httpStatusCode in 200..299) {
-                                            FileOutputStream(path).use {
-                                                it.write(response.body)
-                                            }
+                                            FileOutputStream(path).use { it.write(response.body) }
                                         }
                                     }
                                     networkLibrary == C.CRONET && cronetEngine.value != null -> {
@@ -424,9 +308,7 @@ class ChannelPagerViewModel(
                                             }
                                         }
                                         if (response.info.httpStatusCode in 200..299) {
-                                            FileOutputStream(path).use {
-                                                it.write(response.body)
-                                            }
+                                            FileOutputStream(path).use { it.write(response.body) }
                                         }
                                     }
                                     else -> {
@@ -441,8 +323,7 @@ class ChannelPagerViewModel(
                                         }
                                     }
                                 }
-                            } catch (e: Exception) {
-
+                            } catch (_: Exception) {
                             }
                         }
                         path
@@ -478,7 +359,18 @@ class ChannelPagerViewModel(
                 val savedStateHandle = createSavedStateHandle()
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                ChannelPagerViewModel(xtraModule.localChannelFollowsRepository, xtraModule.offlineVideosRepository, xtraModule.bookmarksRepository, xtraModule.notificationsRepository, xtraModule.graphQLRepository, xtraModule.helixRepository, xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient, savedStateHandle)
+                ChannelPagerViewModel(
+                    xtraModule.localChannelFollowsRepository,
+                    xtraModule.offlineVideosRepository,
+                    xtraModule.bookmarksRepository,
+                    xtraModule.notificationsRepository,
+                    xtraModule.kickRepository,
+                    xtraModule.httpEngine,
+                    xtraModule.cronetEngine,
+                    xtraModule.cronetExecutor,
+                    xtraModule.okHttpClient,
+                    savedStateHandle,
+                )
             }
         }
     }

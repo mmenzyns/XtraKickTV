@@ -14,8 +14,7 @@
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:animateLayoutChanges="true">
+            android:layout_weight="1">
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/recyclerView"
@@ -23,27 +22,134 @@
                 android:layout_height="match_parent"
                 tools:listitem="@layout/chat_list_item" />
 
-            <Button
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnDown"
                 style="?attr/elevatedButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:layout_marginBottom="12dp"
+                android:minHeight="36dp"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="6dp"
+                android:text="@string/scroll_down"
+                android:visibility="gone"
+                app:cornerRadius="20dp"
+                app:icon="@drawable/baseline_expand_more_black_24"
+                app:iconGravity="textStart"
+                app:iconSize="18dp"
+                tools:visibility="visible" />
+
+            <LinearLayout
+                android:id="@+id/chatHeaderBadges"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:layout_margin="4dp"
+                android:gravity="end|center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/chatModeText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:background="?attr/chatStatus"
+                    android:ellipsize="marquee"
+                    android:focusable="true"
+                    android:focusableInTouchMode="true"
+                    android:marqueeRepeatLimit="marquee_forever"
+                    android:maxLines="1"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="2dp"
+                    android:scrollHorizontally="true"
+                    android:singleLine="true"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:visibility="gone"
+                    tools:text="Slow 30s • Followers 10m"
+                    tools:visibility="visible" />
+
+                <TextView
+                    android:id="@+id/chatDelayText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/chatStatus"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="2dp"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:visibility="gone"
+                    tools:text="Delay ~10s"
+                    tools:visibility="visible" />
+
+                <ImageButton
+                    android:id="@+id/pinnedGiftRestore"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="4dp"
+                    android:background="?attr/chatStatus"
+                    android:contentDescription="@string/pinned_message_restore"
+                    android:padding="6dp"
+                    android:src="@drawable/outline_push_pin_black_24"
+                    android:visibility="gone"
+                    app:tint="?attr/colorControlNormal"
+                    tools:visibility="visible" />
+            </LinearLayout>
+
+            <FrameLayout
+                android:id="@+id/autoCompleteContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom"
-                android:layout_marginStart="4dp"
-                android:layout_marginLeft="4dp"
-                android:layout_marginEnd="4dp"
-                android:layout_marginRight="4dp"
-                android:text="@string/scroll_down"
-                android:visibility="gone"
-                tools:visibility="visible" />
+                android:background="?android:colorBackground"
+                android:elevation="6dp"
+                android:visibility="gone">
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_gravity="top"
+                    android:background="?android:attr/listDivider" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/autoCompleteRecyclerView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_marginTop="1dp"
+                    android:clipToPadding="false"
+                    android:overScrollMode="ifContentScrolls"
+                    tools:listitem="@layout/auto_complete_emotes_list_item" />
+            </FrameLayout>
         </FrameLayout>
+
+        <TextView
+            android:id="@+id/channelPointsButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="4dp"
+            android:background="?attr/chatStatus"
+            android:paddingStart="8dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="6dp"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
+            android:visibility="gone"
+            tools:text="Channel points: 12,345 • 4 rewards"
+            tools:visibility="visible" />
 
         <LinearLayout
             android:id="@+id/replyView"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_margin="4dp"
+            android:background="@drawable/reply_bar_background"
             android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="8dp"
             android:visibility="gone"
             app:layout_constraintBottom_toTopOf="@id/messageView"
             tools:visibility="visible">
@@ -67,7 +173,8 @@
                 android:layout_gravity="center_vertical"
                 android:background="?android:selectableItemBackground"
                 android:src="@drawable/baseline_close_black_36"
-                app:tint="?attr/colorControlNormal" />
+                app:tint="?attr/colorControlNormal"
+                android:contentDescription="@string/close" />
         </LinearLayout>
 
         <LinearLayout
@@ -79,6 +186,17 @@
             android:visibility="gone"
             app:layout_constraintBottom_toTopOf="@id/emoteMenu"
             tools:visibility="visible">
+
+            <ImageButton
+                android:id="@+id/channelPointsInputButton"
+                android:layout_width="50dp"
+                android:layout_height="match_parent"
+                android:background="?android:selectableItemBackground"
+                android:contentDescription="@string/channel_points_open"
+                android:src="@drawable/ic_channel_points_black_24"
+                android:visibility="gone"
+                app:tint="?attr/colorControlNormal"
+                tools:visibility="visible" />
 
             <MultiAutoCompleteTextView
                 android:id="@+id/editText"
@@ -100,7 +218,8 @@
                 android:src="@drawable/baseline_backspace_black_24"
                 android:visibility="gone"
                 app:tint="?attr/colorControlNormal"
-                tools:visibility="visible" />
+                tools:visibility="visible"
+                android:contentDescription="@string/clear" />
 
             <ImageButton
                 android:id="@+id/emotes"
@@ -109,7 +228,8 @@
                 android:background="?android:selectableItemBackground"
                 android:src="@drawable/ic_tag_faces_black_24dp"
                 app:tint="?attr/colorControlNormal"
-                tools:visibility="visible" />
+                tools:visibility="visible"
+                android:contentDescription="@string/cd_open_emotes" />
 
             <ImageButton
                 android:id="@+id/send"
@@ -119,29 +239,72 @@
                 android:src="@drawable/ic_send_black_24dp"
                 android:visibility="gone"
                 app:tint="?attr/colorControlNormal"
-                tools:visibility="visible" />
+                tools:visibility="visible"
+                android:contentDescription="@string/cd_send_message" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/guestLoginPromptView"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="8dp"
+            android:visibility="gone"
+            tools:visibility="visible">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnGuestLoginChat"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/chat_guest_login_prompt"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:textColor="?attr/colorPrimary"
+                app:icon="@drawable/ic_tag_faces_black_24dp"
+                app:iconGravity="textStart"
+                app:iconTint="?attr/colorPrimary"
+                app:strokeColor="?attr/colorPrimary" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/emoteMenu"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="300dp"
             android:orientation="vertical"
             android:visibility="gone"
             app:layout_constraintBottom_toBottomOf="parent">
 
-            <com.google.android.material.tabs.TabLayout
-                android:id="@+id/tabLayout"
+            <androidx.appcompat.widget.AppCompatEditText
+                android:id="@+id/emoteSearch"
                 android:layout_width="match_parent"
-                android:layout_height="?attr/tabLayoutHeight"
-                app:tabGravity="fill"
-                app:tabMaxWidth="0dp"
-                app:tabMode="fixed" />
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginTop="8dp"
+                android:layout_marginEnd="8dp"
+                android:background="?attr/chatStatus"
+                android:drawablePadding="8dp"
+                android:drawableStart="@drawable/baseline_search_black_24"
+                android:hint="@string/search_emotes"
+                android:imeOptions="actionDone"
+                android:maxLines="1"
+                android:paddingStart="12dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="10dp"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                app:drawableTint="?attr/colorControlNormal" />
 
-            <androidx.viewpager2.widget.ViewPager2
-                android:id="@+id/viewPager"
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/emoteSections"
                 android:layout_width="match_parent"
-                android:layout_height="300dp" />
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:overScrollMode="ifContentScrolls"
+                android:paddingTop="4dp"
+                android:paddingBottom="8dp" />
         </LinearLayout>
 
     </LinearLayout>
@@ -166,7 +329,6 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="?attr/chatStatus"
-        android:elevation="4dp"
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -233,24 +395,22 @@
             tools:visibility="visible" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
-    <LinearLayout
-        android:id="@+id/pinnedMessageLayout"
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/pinnedGiftLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
-        android:layout_marginTop="6dp"
-        android:layout_marginEnd="6dp"
-        android:layout_marginBottom="2dp"
-        android:background="?attr/chatOverlayCard"
-        android:clickable="false"
-        android:elevation="4dp"
-        android:focusable="false"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="8dp"
-        android:paddingTop="5dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="5dp"
+        android:layout_marginStart="4dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="4dp"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/bg_pinned_message"
+        android:clickable="true"
+        android:elevation="6dp"
+        android:focusable="true"
+        android:paddingStart="4dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="2dp"
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -258,45 +418,98 @@
         tools:visibility="visible">
 
         <ImageView
-            android:id="@+id/pinnedMessageIcon"
-            android:layout_width="15dp"
-            android:layout_height="15dp"
-            android:layout_marginEnd="6dp"
-            android:clickable="false"
-            android:focusable="false"
-            android:importantForAccessibility="no"
-            android:src="@drawable/tv_ic_pin"
-            app:tint="?attr/colorControlNormal" />
+            android:id="@+id/pinnedGiftAvatar"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="8dp"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintVertical_bias="0.0"
+            tools:src="@tools:sample/avatars"
+            android:contentDescription="@null" />
 
         <TextView
-            android:id="@+id/pinnedMessageText"
+            android:id="@+id/pinnedGiftTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:clickable="false"
-            android:ellipsize="end"
+            android:clickable="true"
             android:focusable="false"
-            android:maxLines="2"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginEnd="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:linksClickable="true"
+            android:textColor="#FFFFFFFF"
+            android:textAppearance="?attr/textAppearanceTitleMedium"
+            app:layout_constraintEnd_toStartOf="@id/pinnedGiftExpand"
+            app:layout_constraintStart_toEndOf="@id/pinnedGiftAvatar"
+            app:layout_constraintTop_toTopOf="parent"
+            tools:text="A clean the dishes quicker" />
+
+        <TextView
+            android:id="@+id/pinnedGiftText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="false"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="6dp"
+            android:ellipsize="end"
+            android:linksClickable="true"
+            android:maxLines="1"
+            android:textColor="#CCFFFFFF"
             android:textAppearance="?attr/textAppearanceBodySmall"
-            tools:text="Streamer: Welcome to the stream!" />
-    </LinearLayout>
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/pinnedGiftExpand"
+            app:layout_constraintStart_toEndOf="@id/pinnedGiftAvatar"
+            app:layout_constraintTop_toBottomOf="@id/pinnedGiftTitle"
+            tools:text="Sent by Sukhi_1 • Pinned by Avaian141 for 60s" />
+
+        <ImageView
+            android:id="@+id/pinnedGiftExpand"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_marginTop="2dp"
+            android:contentDescription="@string/pinned_message_expand"
+            android:padding="4dp"
+            android:src="@drawable/baseline_expand_more_black_24"
+            app:layout_constraintEnd_toEndOf="@id/pinnedGiftClose"
+            app:layout_constraintTop_toBottomOf="@id/pinnedGiftClose"
+            app:tint="?attr/colorControlNormal" />
+
+        <ImageView
+            android:id="@+id/pinnedGiftClose"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_margin="4dp"
+            android:contentDescription="@string/close"
+            android:src="@drawable/baseline_close_black_36"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:tint="?attr/colorControlNormal" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/raidLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
-        android:layout_marginTop="6dp"
-        android:layout_marginEnd="6dp"
+        android:layout_marginStart="4dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="4dp"
         android:layout_marginBottom="4dp"
-        android:background="?attr/chatOverlayCard"
-        android:elevation="4dp"
-        android:paddingTop="2dp"
-        android:paddingBottom="2dp"
+        android:background="?attr/chatStatus"
+        android:clickable="true"
+        android:focusable="true"
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/pinnedMessageLayout"
+        app:layout_constraintTop_toBottomOf="@id/pinnedGiftLayout"
         tools:visibility="visible">
 
         <ImageView
@@ -310,7 +523,8 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintVertical_bias="0.0"
-            tools:src="@tools:sample/backgrounds/scenic" />
+            tools:src="@tools:sample/backgrounds/scenic"
+            android:contentDescription="@null" />
 
         <TextView
             android:id="@+id/raidText"
@@ -321,12 +535,33 @@
             android:layout_marginTop="5dp"
             android:layout_marginEnd="4dp"
             android:layout_marginBottom="5dp"
+            android:clickable="true"
+            android:focusable="false"
             android:textAppearance="?attr/textAppearanceTitleMedium"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toStartOf="@id/raidClose"
+            app:layout_constraintEnd_toStartOf="@id/raidAction"
             app:layout_constraintStart_toEndOf="@id/raidImage"
             app:layout_constraintTop_toTopOf="parent"
             tools:text="@string/raid_text" />
+
+        <TextView
+            android:id="@+id/raidAction"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginEnd="4dp"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="48dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="@string/raid_join"
+            android:textAllCaps="true"
+            android:textAppearance="?attr/textAppearanceLabelLarge"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/raidClose"
+            app:layout_constraintTop_toTopOf="parent" />
 
         <ImageView
             android:id="@+id/raidClose"
@@ -336,21 +571,19 @@
             android:src="@drawable/baseline_close_black_36"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-            app:tint="?attr/colorControlNormal" />
+            app:tint="?attr/colorControlNormal"
+            android:contentDescription="@string/close" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/pollLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
-        android:layout_marginTop="6dp"
-        android:layout_marginEnd="6dp"
+        android:layout_marginStart="4dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="4dp"
         android:layout_marginBottom="4dp"
-        android:background="?attr/chatOverlayCard"
-        android:elevation="4dp"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
+        android:background="?attr/chatStatus"
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -361,12 +594,13 @@
             android:id="@+id/pollTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_marginTop="4dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="5dp"
             android:layout_marginEnd="4dp"
-            android:layout_marginBottom="4dp"
+            android:layout_marginBottom="5dp"
+            android:clickable="true"
+            android:focusable="false"
             android:textAppearance="?attr/textAppearanceTitleMedium"
-            android:textStyle="bold"
             app:layout_constraintBottom_toTopOf="@id/pollChoices"
             app:layout_constraintEnd_toStartOf="@id/pollClose"
             app:layout_constraintStart_toStartOf="parent"
@@ -377,14 +611,15 @@
             android:id="@+id/pollChoices"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_marginTop="2dp"
-            android:layout_marginEnd="10dp"
-            android:layout_marginBottom="4dp"
-            android:lineSpacingExtra="2dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="5dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="5dp"
+            android:clickable="true"
+            android:focusable="false"
             android:textAppearance="?attr/textAppearanceTitleMedium"
             app:layout_constraintBottom_toTopOf="@id/pollStatus"
-            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/pollClose"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/pollTitle"
             tools:text="50% (20): title\n50% (20): title" />
@@ -393,14 +628,13 @@
             android:id="@+id/pollStatus"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_marginTop="2dp"
-            android:layout_marginEnd="10dp"
-            android:layout_marginBottom="4dp"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
-            android:textStyle="bold"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="5dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="5dp"
+            android:textAppearance="?attr/textAppearanceTitleMedium"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/pollClose"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/pollChoices"
             tools:text="@string/remaining_time" />
@@ -409,25 +643,28 @@
             android:id="@+id/pollClose"
             android:layout_width="20dp"
             android:layout_height="20dp"
-            android:layout_margin="6dp"
+            android:layout_margin="4dp"
             android:src="@drawable/baseline_close_black_36"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-            app:tint="?attr/colorControlNormal" />
+            app:tint="?attr/colorControlNormal"
+            android:contentDescription="@string/close" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/predictionLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
-        android:layout_marginTop="6dp"
-        android:layout_marginEnd="6dp"
+        android:layout_marginStart="4dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="4dp"
         android:layout_marginBottom="4dp"
-        android:background="?attr/chatOverlayCard"
-        android:elevation="4dp"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
+        android:background="@drawable/bg_pinned_message"
+        android:elevation="6dp"
+        android:paddingStart="4dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="4dp"
+        android:paddingBottom="2dp"
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -438,12 +675,12 @@
             android:id="@+id/predictionTitle"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_marginTop="4dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="6dp"
             android:layout_marginEnd="4dp"
-            android:layout_marginBottom="4dp"
+            android:layout_marginBottom="2dp"
+            android:textColor="#FFFFFFFF"
             android:textAppearance="?attr/textAppearanceTitleMedium"
-            android:textStyle="bold"
             app:layout_constraintBottom_toTopOf="@id/predictionOutcomes"
             app:layout_constraintEnd_toStartOf="@id/predictionClose"
             app:layout_constraintStart_toStartOf="parent"
@@ -454,14 +691,15 @@
             android:id="@+id/predictionOutcomes"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="8dp"
             android:layout_marginTop="2dp"
-            android:layout_marginEnd="10dp"
-            android:layout_marginBottom="4dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="2dp"
             android:lineSpacingExtra="2dp"
-            android:textAppearance="?attr/textAppearanceTitleMedium"
+            android:textColor="#FFFFFFFF"
+            android:textAppearance="?attr/textAppearanceBodyMedium"
             app:layout_constraintBottom_toTopOf="@id/predictionStatus"
-            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/predictionClose"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/predictionTitle"
             tools:text="50% (20💎, 20👥): title\n50% (20💎, 20👥): title" />
@@ -470,27 +708,119 @@
             android:id="@+id/predictionStatus"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
+            android:layout_marginStart="8dp"
             android:layout_marginTop="2dp"
-            android:layout_marginEnd="10dp"
-            android:layout_marginBottom="4dp"
-            android:textAppearance="?attr/textAppearanceBodyMedium"
-            android:textStyle="bold"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="6dp"
+            android:textColor="#CCFFFFFF"
+            android:textAppearance="?attr/textAppearanceBodySmall"
             app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/predictionClose"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toBottomOf="@id/predictionOutcomes"
             tools:text="@string/remaining_time" />
 
         <ImageView
             android:id="@+id/predictionClose"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:layout_margin="6dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_margin="4dp"
+            android:src="@drawable/baseline_close_black_36"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:tint="?attr/colorControlNormal"
+            android:contentDescription="@string/close" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/giftTrainLayout"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="4dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="4dp"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/bg_pinned_message"
+        android:clickable="true"
+        android:elevation="6dp"
+        android:focusable="true"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/predictionLayout"
+        tools:visibility="visible">
+
+        <ImageView
+            android:id="@+id/giftTrainIcon"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginTop="8dp"
+            android:contentDescription="@null"
+            android:src="@drawable/baseline_card_giftcard_black_24"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:tint="@color/giftTrainAccent" />
+
+        <TextView
+            android:id="@+id/giftTrainTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginTop="7dp"
+            android:layout_marginEnd="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="#FFFFFFFF"
+            android:textAppearance="?attr/textAppearanceTitleMedium"
+            app:layout_constraintEnd_toStartOf="@id/giftTrainClose"
+            app:layout_constraintStart_toEndOf="@id/giftTrainIcon"
+            app:layout_constraintTop_toTopOf="parent"
+            tools:text="rembbu has gifted 25 subs" />
+
+        <ImageView
+            android:id="@+id/giftTrainClose"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_marginTop="7dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="@string/close"
             android:src="@drawable/baseline_close_black_36"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             app:tint="?attr/colorControlNormal" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/giftTrainCards"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:clipToPadding="false"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            app:layout_constraintBottom_toTopOf="@id/giftTrainProgress"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/giftTrainTitle"
+            tools:listitem="@layout/item_gift_train" />
+
+        <ProgressBar
+            android:id="@+id/giftTrainProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="0dp"
+            android:layout_height="3dp"
+            android:layout_marginStart="10dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginBottom="6dp"
+            android:max="1000"
+            android:progress="1000"
+            android:progressBackgroundTint="#33FFFFFF"
+            android:progressTint="@color/giftTrainAccent"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

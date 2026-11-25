@@ -3,157 +3,121 @@ package com.github.andreyasadchy.xtra.repository.datasource
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.github.andreyasadchy.xtra.model.ui.Game
-import com.github.andreyasadchy.xtra.model.ui.Tag
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
-import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.repository.KickWebsiteSearchMapper
 
 class SearchGamesDataSource(
     private val query: String,
-    private val gqlHeaders: Map<String, String>,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixHeaders: Map<String, String>,
-    private val helixRepository: HelixRepository,
-    private val enableIntegrity: Boolean,
-    private val networkLibrary: String?,
+    private val kickRepository: KickRepository,
+    private val useLegacyKickSearch: Boolean,
 ) : PagingSource<Int, Game>() {
-    private var api: String? = null
-    private var offset: String? = null
+
+    companion object {
+        private const val KEY_WEBSITE_SEARCH = 10000
+    }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, Game> {
-        return if (query.isBlank()) {
+        val trimmedQuery = query.trim()
+        return if (trimmedQuery.isBlank()) {
             LoadResult.Page(
                 data = emptyList(),
                 prevKey = null,
                 nextKey = null
             )
         } else {
-            if (!offset.isNullOrBlank()) {
-                try {
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    LoadResult.Error(e)
+            try {
+                val key = params.key ?: 1
+                if (key == KEY_WEBSITE_SEARCH) {
+                    loadWebsiteSearchResults()
+                } else if (KickSearchLoadStrategy.useLegacySearch(useLegacyKickSearch)) {
+                    kickLegacyLoad(params)
+                } else {
+                    kickTypesenseLoad(params)
                 }
-            } else {
-                try {
-                    api = C.GQL
-                    loadFromApi(params)
-                } catch (e: Exception) {
-                    try {
-                        api = C.GQL_PERSISTED_QUERY
-                        loadFromApi(params)
-                    } catch (e: Exception) {
-                        try {
-                            api = C.HELIX
-                            loadFromApi(params)
-                        } catch (e: Exception) {
-                            LoadResult.Error(e)
-                        }
-                    }
-                }
+            } catch (e: Exception) {
+                LoadResult.Error(e)
             }
         }
     }
 
-    private suspend fun loadFromApi(params: LoadParams<Int>): LoadResult<Int, Game> {
-        return when (api) {
-            C.GQL -> gqlQueryLoad(params)
-            C.GQL_PERSISTED_QUERY -> gqlLoad(params)
-            C.HELIX -> if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) helixLoad(params) else throw Exception()
-            else -> throw Exception()
-        }
-    }
-
-    private suspend fun gqlQueryLoad(params: LoadParams<Int>): LoadResult<Int, Game> {
-        val response = graphQLRepository.loadQuerySearchGames(networkLibrary, gqlHeaders, query, params.loadSize, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.searchCategories!!
-        val list = data.edges!!.mapNotNull { item ->
-            item.node?.let {
-                Game(
-                    id = it.id,
-                    slug = it.slug,
-                    name = it.displayName,
-                    boxArtURL = it.boxArtURL,
-                    viewerCount = it.viewersCount ?: 0,
-                    broadcasterCount = it.broadcastersCount ?: 0,
-                    tags = it.tags?.map { tag ->
-                        Tag(
-                            id = tag.id,
-                            name = tag.localizedName
-                        )
-                    }
-                )
-            }
-        }
-        offset = data.edges.lastOrNull()?.cursor?.toString()
-        val nextPage = data.pageInfo?.hasNextPage != false
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank() && nextPage) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    private suspend fun gqlLoad(params: LoadParams<Int>): LoadResult<Int, Game> {
-        val response = graphQLRepository.loadSearchGames(networkLibrary, gqlHeaders, query, offset)
-        if (enableIntegrity) {
-            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let { return LoadResult.Error(Exception(it.message)) }
-        }
-        val data = response.data!!.searchFor.games
-        val list = data.edges.map { item ->
-            item.item.let {
-                Game(
-                    id = it.id,
-                    slug = it.slug,
-                    name = it.displayName,
-                    boxArtURL = it.boxArtURL,
-                    viewerCount = it.viewersCount ?: 0,
-                    tags = it.tags?.map { tag ->
-                        Tag(
-                            id = tag.id,
-                            name = tag.localizedName
-                        )
-                    }
-                )
-            }
-        }
-        offset = data.cursor
-        return LoadResult.Page(
-            data = list,
-            prevKey = null,
-            nextKey = if (!offset.isNullOrBlank()) {
-                (params.key ?: 1) + 1
-            } else null
-        )
-    }
-
-    private suspend fun helixLoad(params: LoadParams<Int>): LoadResult<Int, Game> {
-        val response = helixRepository.getSearchGames(
-            networkLibrary = networkLibrary,
-            headers = helixHeaders,
-            query = query,
-            limit = params.loadSize,
-            offset = offset,
-        )
-        val list = response.data.map {
-            Game(
-                id = it.id,
-                name = it.name,
-                boxArtURL = it.boxArtURL,
+    private suspend fun kickTypesenseLoad(params: LoadParams<Int>): LoadResult<Int, Game> {
+        val page = params.key ?: 1
+        val pageSize = params.loadSize.coerceIn(10, 50)
+        return try {
+            val result = kickRepository.searchTypesenseCategories(
+                query = query,
+                page = page,
+                perPage = pageSize
             )
+            val games = result.hits.map { KickWebsiteSearchMapper.toGame(it.document) }
+            val totalFound = result.found ?: 0
+            val hasMore = (page * pageSize) < totalFound && games.isNotEmpty()
+            val nextKey = if (hasMore) {
+                page + 1
+            } else {
+                KEY_WEBSITE_SEARCH
+            }
+            val prevKey = if (page > 1) page - 1 else null
+            LoadResult.Page(
+                data = games,
+                prevKey = prevKey,
+                nextKey = nextKey
+            )
+        } catch (e: Exception) {
+            if (page == 1) {
+                loadWebsiteSearchResults()
+            } else {
+                LoadResult.Error(e)
+            }
         }
-        offset = response.pagination?.cursor
+    }
+
+    private suspend fun loadWebsiteSearchResults(): LoadResult<Int, Game> {
+        val typesenseSlugs = runCatching {
+            kickRepository.searchTypesenseCategories(query, page = 1, perPage = 50).hits
+                .mapNotNull { it.document.slug?.lowercase() }
+                .toSet()
+        }.getOrDefault(emptySet())
+
+        val response = runCatching { kickRepository.searchWebsite(query) }.getOrNull()
+        val websiteGames = response?.categories.orEmpty()
+            .filter { cat ->
+                val slug = cat.slug?.lowercase() ?: return@filter true
+                !typesenseSlugs.contains(slug)
+            }
+            .map { KickWebsiteSearchMapper.toGame(it) }
+
         return LoadResult.Page(
-            data = list,
+            data = websiteGames,
             prevKey = null,
-            nextKey = if (!offset.isNullOrBlank()) {
-                (params.key ?: 1) + 1
-            } else null
+            nextKey = null
+        )
+    }
+
+    private suspend fun kickLegacyLoad(params: LoadParams<Int>): LoadResult<Int, Game> {
+        var page = params.key ?: 1
+        var nextPage: Int? = page
+        val list = mutableListOf<Game>()
+        var scannedPages = 0
+        while (list.size < params.loadSize && nextPage != null && scannedPages < 5) {
+            val response = kickRepository.getSubcategories(page = page, limit = params.loadSize)
+            list.addAll(
+                response.data
+                    .filter { kickRepository.matchesQuery(it, query) }
+                    .map { kickRepository.toGame(it) }
+            )
+            scannedPages += 1
+            nextPage = if (!response.nextPageUrl.isNullOrBlank()) {
+                page + 1
+            } else {
+                null
+            }
+            page += 1
+        }
+        return LoadResult.Page(
+            data = list.take(params.loadSize),
+            prevKey = null,
+            nextKey = nextPage
         )
     }
 

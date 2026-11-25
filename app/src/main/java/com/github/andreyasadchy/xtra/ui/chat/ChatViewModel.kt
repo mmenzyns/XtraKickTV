@@ -2,9 +2,10 @@ package com.github.andreyasadchy.xtra.ui.chat
 
 import android.content.ContentResolver
 import android.content.Context
+import android.os.SystemClock
 import android.util.Base64
-import android.util.JsonReader
-import android.util.JsonToken
+import android.util.Log
+import androidx.core.content.edit
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
@@ -12,1233 +13,182 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.github.andreyasadchy.xtra.BuildConfig
 import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.XtraApp
+import com.github.andreyasadchy.xtra.model.ui.TranslatedChannel
 import com.github.andreyasadchy.xtra.model.chat.Badge
 import com.github.andreyasadchy.xtra.model.chat.ChannelPointReward
+import com.github.andreyasadchy.xtra.model.chat.ChannelPointsSummary
 import com.github.andreyasadchy.xtra.model.chat.ChatMessage
 import com.github.andreyasadchy.xtra.model.chat.Chatter
-import com.github.andreyasadchy.xtra.model.chat.CheerEmote
 import com.github.andreyasadchy.xtra.model.chat.Emote
+import com.github.andreyasadchy.xtra.model.chat.KickGiftTrain
+import com.github.andreyasadchy.xtra.model.chat.KickGiftTrainSnapshot
 import com.github.andreyasadchy.xtra.model.chat.NamePaint
 import com.github.andreyasadchy.xtra.model.chat.Poll
+import com.github.andreyasadchy.xtra.model.chat.PinnedGift
 import com.github.andreyasadchy.xtra.model.chat.Prediction
 import com.github.andreyasadchy.xtra.model.chat.Raid
 import com.github.andreyasadchy.xtra.model.chat.RecentEmote
+import com.github.andreyasadchy.xtra.model.chat.Reply
 import com.github.andreyasadchy.xtra.model.chat.RoomState
-import com.github.andreyasadchy.xtra.model.chat.STVBadge
-import com.github.andreyasadchy.xtra.model.chat.STVUser
-import com.github.andreyasadchy.xtra.model.chat.TwitchBadge
-import com.github.andreyasadchy.xtra.model.chat.TwitchEmote
-import com.github.andreyasadchy.xtra.model.chat.VideoChatMessage
-import com.github.andreyasadchy.xtra.model.ui.TranslatedChannel
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.model.chat.StvBadge
+import com.github.andreyasadchy.xtra.model.chat.StvUser
+import com.github.andreyasadchy.xtra.model.chat.ChatBadge
+import com.github.andreyasadchy.xtra.model.chat.ChatEmote
+import com.github.andreyasadchy.xtra.model.chat.GiftedSubInfo
+import com.github.andreyasadchy.xtra.model.chat.KicksDonation
+import com.github.andreyasadchy.xtra.model.kick.KickMessage
+import com.github.andreyasadchy.xtra.model.kick.KickOfficialReward
+import com.github.andreyasadchy.xtra.repository.KickAuthRequestException
+import com.github.andreyasadchy.xtra.repository.KickAccountMutedUsersStore
+import com.github.andreyasadchy.xtra.repository.KickRepository
+import com.github.andreyasadchy.xtra.repository.MutedChatUsersRepository
 import com.github.andreyasadchy.xtra.repository.PlayerRepository
+import com.github.andreyasadchy.xtra.repository.ShownNotificationsRepository
+import com.github.andreyasadchy.xtra.util.AuthStateHelper
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.chat.ChatReadIRCSocket
-import com.github.andreyasadchy.xtra.util.chat.ChatReadWebSocket
-import com.github.andreyasadchy.xtra.util.chat.ChatUtils
-import com.github.andreyasadchy.xtra.util.chat.TvChatNotices
-import com.github.andreyasadchy.xtra.util.chat.ChatWriteIRCSocket
-import com.github.andreyasadchy.xtra.util.chat.ChatWriteWebSocket
-import com.github.andreyasadchy.xtra.util.chat.EventSubUtils
-import com.github.andreyasadchy.xtra.util.chat.EventSubWebSocket
-import com.github.andreyasadchy.xtra.util.chat.HermesWebSocket
-import com.github.andreyasadchy.xtra.util.chat.PubSubUtils
-import com.github.andreyasadchy.xtra.util.chat.STVEventApiUtils
-import com.github.andreyasadchy.xtra.util.chat.STVEventApiWebSocket
+import com.github.andreyasadchy.xtra.util.DiagnosticLogger
+import com.github.andreyasadchy.xtra.util.KickApiHelper
+import com.github.andreyasadchy.xtra.util.KickOAuthConfig
+import com.github.andreyasadchy.xtra.util.WebSocketRuntime
+import com.github.andreyasadchy.xtra.util.chat.ChatListParityUtils
+import com.github.andreyasadchy.xtra.util.chat.ChatReplayPacing
+import com.github.andreyasadchy.xtra.util.chat.KickCentrifugoChatWebSocket
+import com.github.andreyasadchy.xtra.util.chat.KickChatSendErrorMapper
+import com.github.andreyasadchy.xtra.util.chat.StvEmotePrefetcher
+import com.github.andreyasadchy.xtra.util.chat.StvEventApiUtils
+import com.github.andreyasadchy.xtra.util.chat.StvEventApiWebSocket
+import com.github.andreyasadchy.xtra.util.chat.WebSocketDisconnectUtils
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
-import java.util.Timer
+import java.text.SimpleDateFormat
+import java.util.Collections
+import java.util.Date
+import java.util.LinkedHashSet
+import java.util.Locale
+import java.util.PriorityQueue
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
-import java.util.zip.DeflaterOutputStream
-import java.util.zip.InflaterOutputStream
-import kotlin.concurrent.scheduleAtFixedRate
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.Instant
+import java.util.concurrent.atomic.AtomicLong
+import javax.net.ssl.X509TrustManager
+import kotlin.math.abs
 
-class ChatViewModel(
+
+internal fun <T> clearChatBuffers(rawMessages: MutableList<T>, visibleMessages: MutableList<T>): Int =
+    synchronized(rawMessages) {
+        synchronized(visibleMessages) {
+            val visibleCount = visibleMessages.size
+            visibleMessages.clear()
+            rawMessages.clear()
+            visibleCount
+        }
+    }
+
+/** Seek target until the player converges to it; seekTo completes async and the
+ *  pre-seek playhead would otherwise re-queue old chat. */
+internal fun resolveAnchoredReplayPosition(
+    rawPositionMs: Long,
+    seekAnchorMs: Long?,
+    anchorAgeMs: Long,
+    convergenceMs: Long = 2_500L,
+    maxAnchorAgeMs: Long = 3_000L
+): Long {
+    if (seekAnchorMs == null || anchorAgeMs > maxAnchorAgeMs) return rawPositionMs
+    val deltaFromSeek = rawPositionMs - seekAnchorMs
+    if (abs(deltaFromSeek) <= convergenceMs || deltaFromSeek in 0L..(anchorAgeMs + convergenceMs)) {
+        return rawPositionMs
+    }
+    return seekAnchorMs
+}
+
+/** Newest messages strictly before the seek point, including the pre-start lookback. */
+internal fun filterKickPreloadMessages(
+    messages: List<ChatMessage>,
+    playbackTimestampMs: Long,
+    maxMessages: Int
+): List<ChatMessage> {
+    return messages
+        .filter { it.timestamp == null || it.timestamp < playbackTimestampMs }
+        .takeLast(maxMessages)
+}
+
+internal fun initialKickReplaySeekPosition(startTimeSeconds: Int, isClipReplay: Boolean): Long? =
+    startTimeSeconds.takeIf { it > 0 && !isClipReplay }?.toLong()?.times(1000L)
+
+internal fun shouldFetchKickHistoryPage(cursor: String?, minTimestampMs: Long?): Boolean {
+    if (cursor == null) return false
+    val cursorTimestampMs = cursor.toLongOrNull()?.div(1000L) ?: return true
+    return minTimestampMs == null || cursorTimestampMs >= minTimestampMs / 1000L * 1000L
+}
+
+private val outgoingKickEmoteRegex = Regex("\\[emote:\\d+:[^\\]]+]|:([a-zA-Z0-9_-]+):|(?<!\\S)([a-zA-Z0-9_-]+)(?!\\S)")
+
+internal fun encodeKickChatMessage(message: String, emotes: List<Emote>): String {
+    val tokensByName = HashMap<String, String>()
+    emotes.forEach { emote ->
+        if (emote.thirdParty) return@forEach
+        val name = emote.name?.takeIf { it.isNotBlank() } ?: return@forEach
+        val id = emote.kickId?.toLongOrNull()?.takeIf { it > 0 } ?: return@forEach
+        tokensByName.putIfAbsent(name, "[emote:$id:$name]")
+    }
+    if (tokensByName.isEmpty()) return message
+    return outgoingKickEmoteRegex.replace(message) { match ->
+        val name = match.groups[1]?.value ?: match.groups[2]?.value ?: return@replace match.value
+        tokensByName[name] ?: match.value
+    }
+}
+
+class ChatViewModel (
     private val applicationContext: Context,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
+    private val mutedChatUsersRepository: MutedChatUsersRepository,
+    private val kickAccountMutedUsersStore: KickAccountMutedUsersStore,
     private val playerRepository: PlayerRepository,
+    private val shownNotificationsRepository: ShownNotificationsRepository,
+    private val trustManager: X509TrustManager?,
     private val json: Json,
 ) : ViewModel() {
 
-    val integrity = MutableSharedFlow<String?>()
+    data class ChatRestriction(
+        val reason: KickChatSendErrorMapper.Reason,
+        val message: String,
+        val inputHint: String,
+    )
 
-    private var chatReadIRCSocket: ChatReadIRCSocket? = null
-    private var chatWriteIRCSocket: ChatWriteIRCSocket? = null
-    private var chatReadWebSocket: ChatReadWebSocket? = null
-    private var chatWriteWebSocket: ChatWriteWebSocket? = null
-    private var chatReadJob: Job? = null
-    private var chatWriteJob: Job? = null
-    private var eventSub: EventSubWebSocket? = null
-    private var hermesWebSocket: HermesWebSocket? = null
-    private var pubSubJob: Job? = null
-    private var stvEventApi: STVEventApiWebSocket? = null
-    private var stvEventApiJob: Job? = null
-    private var stvUserId: String? = null
-    private var stvLastPresenceUpdate: Long? = null
-    private val allEmotes = mutableListOf<String>()
-    private var usedRaidId: String? = null
-    private var usedPollId: String? = null
-    private var pollTimeoutJob: Job? = null
-    private var usedPredictionId: String? = null
-    private var predictionTimeoutJob: Job? = null
-    private var started = false
-    var autoReconnect = true
-
-    private var chatReplayManager: ChatReplayManager? = null
-    private var chatReplayManagerLocal: ChatReplayManagerLocal? = null
-    var hybridReplayActive = false
-        private set
-    private var hybridReplayVideoId: String? = null
-    private val liveBackupBuffer = ArrayDeque<ChatMessage>(120)
-
-    val recentEmotes by lazy { playerRepository.loadRecentEmotesFlow() }
-    val hasRecentEmotes = MutableStateFlow(false)
-    val userEmotes = mutableListOf<Emote>()
-    private var loadedUserEmotes = false
-    val localTwitchEmotes = mutableListOf<TwitchEmote>()
-    val thirdPartyEmotes = mutableListOf<Emote>()
-    val globalBadges = mutableListOf<TwitchBadge>()
-    val channelBadges = mutableListOf<TwitchBadge>()
-    val cheerEmotes = mutableListOf<CheerEmote>()
-
-    val roomState = MutableStateFlow<RoomState?>(null)
-    val effectiveRoomState = MutableStateFlow(RoomState("0", "-1", "0", "0", "0"))
-    val userRoomBadges = MutableStateFlow<Set<String>?>(null)
-    val chatRestrictionToast = MutableSharedFlow<String>(extraBufferCapacity = 4)
-
-    private fun mergeRoomState(update: RoomState) {
-        val prev = effectiveRoomState.value
-        effectiveRoomState.value = RoomState(
-            emote = update.emote ?: prev.emote,
-            followers = update.followers ?: prev.followers,
-            unique = update.unique ?: prev.unique,
-            slow = update.slow ?: prev.slow,
-            subs = update.subs ?: prev.subs,
-        )
-    }
-    val raid = MutableStateFlow<Raid?>(null)
-    val raidClicked = MutableStateFlow<Raid?>(null)
-    var raidClosed = false
-    val poll = MutableStateFlow<Poll?>(null)
-    var pollClosed = false
-    val pollSecondsLeft = MutableStateFlow<Int?>(null)
-    var pollTimer: Timer? = null
-    val prediction = MutableStateFlow<Prediction?>(null)
-    var predictionClosed = false
-    val predictionSecondsLeft = MutableStateFlow<Int?>(null)
-    var predictionTimer: Timer? = null
-    private val _streamInfo = MutableStateFlow<PubSubUtils.StreamInfo?>(null)
-    val streamInfo: StateFlow<PubSubUtils.StreamInfo?> = _streamInfo
-    private val _playbackMessage = MutableStateFlow<PubSubUtils.PlaybackMessage?>(null)
-    val playbackMessage: StateFlow<PubSubUtils.PlaybackMessage?> = _playbackMessage
-    var streamId: String? = null
-    var resolvedChannelId: String? = null
-        private set
-    var gameId: String? = null
-    var gameName: String? = null
-    private val claimedDropIds = LinkedHashSet<String>()
-    private val rewardList = mutableListOf<ChatMessage>()
-    val namePaints = mutableListOf<NamePaint>()
-    val stvBadges = mutableListOf<STVBadge>()
-    val personalEmoteSets = mutableMapOf<String, List<Emote>>()
-    val stvUsers = mutableListOf<STVUser>()
-    var channelSTVEmoteSetId: String? = null
-    var userSTVEmoteSetId: String? = null
+    val integrity = MutableStateFlow<String?>(null)
     val translateAllMessages = MutableStateFlow<Boolean?>(null)
+    val chatRestriction = MutableStateFlow<ChatRestriction?>(null)
 
-    val reloadMessages = MutableStateFlow(false)
-    val hideRaid = MutableStateFlow(false)
-    val hidePoll = MutableStateFlow(false)
-    val hidePrediction = MutableStateFlow(false)
-
-    val newMessage = MutableSharedFlow<Triple<ChatMessage, Int, Int>>()
-    val addMessages = MutableSharedFlow<Pair<List<ChatMessage>, Int>>()
-    val removeMessages = MutableSharedFlow<Int>()
-    val updateUserMessages = MutableSharedFlow<String>()
-    /** Messages changed in place (deleted by a moderator...): the chat draws them again. */
-    val updateMessages = MutableSharedFlow<List<ChatMessage>>()
-    val userEmotesUpdated = MutableSharedFlow<Unit>()
-    val thirdPartyEmotesUpdated = MutableSharedFlow<Unit>()
-
-    private var messageLimit = 600
-    val chatMessages = mutableListOf<ChatMessage>()
-    val autoCompleteList = mutableListOf<Any?>()
-    private val chatters = ConcurrentHashMap<String, Chatter>()
-
-    private fun isUserLoggedIn(): Boolean {
-        return !applicationContext.tokenPrefs().getString(C.USERNAME, null).isNullOrBlank() &&
-            (!TwitchApiHelper.getGQLHeaders(applicationContext, true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                !TwitchApiHelper.getHelixHeaders(applicationContext)[C.HEADER_TOKEN].isNullOrBlank())
-    }
-
-    val pinnedMessage = MutableStateFlow<PubSubUtils.PinnedChatData?>(null)
-    private var pinnedExpiryJob: Job? = null
-    val coStreamers = MutableStateFlow<List<com.github.andreyasadchy.xtra.model.ui.Stream>>(emptyList())
-    private val sourceRoomCache = ConcurrentHashMap<String, Pair<String?, String?>>()
-    private val pendingSourceRoomLookups = ConcurrentHashMap.newKeySet<String>()
-
-    private fun updatePinnedMessage(data: PubSubUtils.PinnedChatData?) {
-        pinnedExpiryJob?.cancel()
-        val now = System.currentTimeMillis()
-        if (data != null && data.endsAtMs != null && data.endsAtMs > 0L && now >= data.endsAtMs) {
-            pinnedMessage.value = null
-            return
-        }
-        pinnedMessage.value = data
-        val endsAt = data?.endsAtMs
-        if (data != null && endsAt != null && endsAt > now) {
-            val waitMs = (endsAt - now).coerceAtLeast(500L)
-            pinnedExpiryJob = viewModelScope.launch {
-                delay(waitMs)
-                if (pinnedMessage.value?.id == data.id) {
-                    pinnedMessage.value = null
-                }
-            }
-        }
-    }
-
-    private fun loadInitialPinnedAndCoStreamers(networkLibrary: String?, channelId: String?, channelLogin: String?) {
-        if (channelId.isNullOrBlank() && channelLogin.isNullOrBlank()) return
-        val netLib = networkLibrary ?: applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val headers = TwitchApiHelper.getGQLHeaders(applicationContext)
-        if (!channelId.isNullOrBlank()) {
-            viewModelScope.launch(Dispatchers.IO) {
-                val item = graphQLRepository.loadPinnedChatMessage(netLib, headers, channelId)
-                if (item != null && pinnedMessage.value == null) {
-                    updatePinnedMessage(
-                        PubSubUtils.PinnedChatData(
-                            id = item.id,
-                            messageText = item.messageText,
-                            senderName = item.senderName,
-                            senderLogin = item.senderLogin,
-                            pinnedByName = item.pinnedByName,
-                            startsAtMs = item.startsAtMs,
-                            endsAtMs = item.endsAtMs,
-                        )
-                    )
-                }
-            }
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            val sharedIds = if (!channelId.isNullOrBlank()) {
-                graphQLRepository.loadSharedChatChannelIds(netLib, headers, channelId)
-            } else {
-                emptyList()
-            }
-            if (sharedIds.isNotEmpty()) {
-                resolveCoStreamersByIds(netLib, headers, sharedIds, channelId, channelLogin)
-            }
-            // Also check current stream title for @login co-streamers that are live right now
-            if (!channelLogin.isNullOrBlank()) {
-                runCatching {
-                    val selfResp = graphQLRepository.loadQueryUsersStream(netLib, headers, logins = listOf(channelLogin))
-                    val selfTitle = selfResp.data?.users?.firstOrNull()?.stream?.broadcaster?.broadcastSettings?.title
-                    if (!selfTitle.isNullOrBlank()) {
-                        discoverMentionedCoStreamers(netLib, headers, selfTitle, channelId, channelLogin)
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun discoverMentionedCoStreamers(
-        networkLibrary: String?,
-        headers: Map<String, String>,
-        title: String,
-        selfChannelId: String?,
-        selfChannelLogin: String?,
-    ) {
-        val mentions = Regex("@([A-Za-z0-9_]{3,25})")
-            .findAll(title)
-            .map { it.groupValues[1].lowercase() }
-            .filter { !it.equals(selfChannelLogin, ignoreCase = true) }
-            .distinct()
-            .take(6)
-            .toList()
-        if (mentions.isEmpty()) return
-        runCatching {
-            val resp = graphQLRepository.loadQueryUsersStream(networkLibrary, headers, logins = mentions)
-            val liveFound = resp.data?.users?.mapNotNull { user ->
-                val st = user?.stream ?: return@mapNotNull null
-                val uid = user.id?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val login = user.login ?: return@mapNotNull null
-                if (uid == selfChannelId || login.equals(selfChannelLogin, ignoreCase = true)) return@mapNotNull null
-                sourceRoomCache[uid] = Pair(user.profileImageURL, user.displayName ?: login)
-                com.github.andreyasadchy.xtra.model.ui.Stream(
-                    id = st.id,
-                    channelId = uid,
-                    channelLogin = login,
-                    channelName = user.displayName ?: login,
-                    channelImageURL = user.profileImageURL,
-                    gameId = st.game?.id,
-                    gameSlug = st.game?.slug,
-                    gameName = st.game?.displayName,
-                    title = st.broadcaster?.broadcastSettings?.title,
-                    thumbnailURL = st.previewImageURL,
-                    createdAt = st.createdAt?.toString(),
-                    viewerCount = st.viewersCount,
-                    tags = st.freeformTags?.mapNotNull { it?.name },
-                )
-            }.orEmpty()
-            if (liveFound.isNotEmpty()) {
-                mergeCoStreamers(liveFound)
-            }
-        }
-    }
-
-    private suspend fun resolveCoStreamersByIds(
-        networkLibrary: String?,
-        headers: Map<String, String>,
-        ids: List<String>,
-        selfChannelId: String?,
-        selfChannelLogin: String?,
-    ) {
-        val cleanIds = ids.filter { it.isNotBlank() && it != selfChannelId }.distinct().take(6)
-        if (cleanIds.isEmpty()) return
-        runCatching {
-            val resp = graphQLRepository.loadQueryUsersStream(networkLibrary, headers, ids = cleanIds)
-            val liveFound = mutableListOf<com.github.andreyasadchy.xtra.model.ui.Stream>()
-            resp.data?.users?.forEach { user ->
-                if (user == null) return@forEach
-                val uid = user.id?.takeIf { it.isNotBlank() } ?: return@forEach
-                val login = user.login ?: return@forEach
-                val displayName = user.displayName ?: login
-                sourceRoomCache[uid] = Pair(user.profileImageURL, displayName)
-                val st = user.stream
-                if (st != null && uid != selfChannelId && !login.equals(selfChannelLogin, ignoreCase = true)) {
-                    liveFound.add(
-                        com.github.andreyasadchy.xtra.model.ui.Stream(
-                            id = st.id,
-                            channelId = uid,
-                            channelLogin = login,
-                            channelName = displayName,
-                            channelImageURL = user.profileImageURL,
-                            gameId = st.game?.id,
-                            gameSlug = st.game?.slug,
-                            gameName = st.game?.displayName,
-                            title = st.broadcaster?.broadcastSettings?.title,
-                            thumbnailURL = st.previewImageURL,
-                            createdAt = st.createdAt?.toString(),
-                            viewerCount = st.viewersCount,
-                            tags = st.freeformTags?.mapNotNull { it?.name },
-                        )
-                    )
-                }
-            }
-            if (liveFound.isNotEmpty()) {
-                mergeCoStreamers(liveFound)
-            }
-        }
-    }
-
-    private fun mergeCoStreamers(found: List<com.github.andreyasadchy.xtra.model.ui.Stream>) {
-        if (found.isEmpty()) return
-        val merged = LinkedHashMap<String, com.github.andreyasadchy.xtra.model.ui.Stream>()
-        coStreamers.value.forEach { s ->
-            s.channelLogin?.lowercase()?.let { merged[it] = s }
-        }
-        found.forEach { s ->
-            s.channelLogin?.lowercase()?.let { merged[it] = s }
-        }
-        val list = merged.values.take(5)
-        coStreamers.value = list
-        com.github.andreyasadchy.xtra.ui.tv.TvCoStreamCache.putPartners(resolvedChannelId, activeChannelLogin, list)
-    }
-
-    private fun onChannelIdResolved(roomId: String, channelLogin: String?) {
-        if (roomId.isBlank() || !resolvedChannelId.isNullOrBlank()) return
-        resolvedChannelId = roomId
-        val login = channelLogin ?: activeChannelLogin
-        loadEmotes(roomId, login)
-        if (isUserLoggedIn()) {
-            loadUserEmotes(roomId)
-        }
-        loadInitialPinnedAndCoStreamers(null, roomId, login)
-    }
-
-    fun startLive(networkLibrary: String?, recentMessagesUrl: String?, channelId: String?, channelLogin: String?, channelName: String?, streamId: String?) {
-        if (chatReadIRCSocket == null && chatReadWebSocket == null && eventSub == null && channelLogin != null) {
-            messageLimit = applicationContext.prefs().getInt(C.CHAT_LIMIT, 600)
-            this.streamId = streamId
-            val initialChannelId = channelId?.takeIf { it.isNotBlank() }
-            this.resolvedChannelId = initialChannelId
-            this.activeChannelLogin = channelLogin
-            pinnedMessage.value = null
-            coStreamers.value = emptyList()
-            startLiveChat(initialChannelId, channelLogin)
-            addChatter(channelName)
-            loadEmotes(initialChannelId, channelLogin)
-            if (initialChannelId != null) {
-                loadInitialPinnedAndCoStreamers(networkLibrary, initialChannelId, channelLogin)
-            }
-            if (applicationContext.prefs().getBoolean(C.CHAT_RECENT, true)) {
-                loadRecentMessages(networkLibrary, recentMessagesUrl, channelLogin)
-            }
-            if (isUserLoggedIn()) {
-                loadUserEmotes(initialChannelId)
-            }
-            if (initialChannelId == null) {
-                viewModelScope.launch {
-                    val resolved = runCatching {
-                        graphQLRepository.loadQueryUsersStream(
-                            networkLibrary ?: applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                            TwitchApiHelper.getGQLHeaders(applicationContext),
-                            ids = null,
-                            logins = listOf(channelLogin),
-                        ).data?.users?.firstOrNull()?.id
-                    }.getOrNull()
-                    if (!resolved.isNullOrBlank()) {
-                        onChannelIdResolved(resolved, channelLogin)
-                    }
-                }
-            }
-        }
-    }
-
-    fun startReplay(channelId: String?, channelLogin: String?, chatUrl: String? = null, videoId: String? = null, createdAt: String?, startTime: Int = 0, getCurrentPosition: () -> Long?, getCurrentSpeed: () -> Float?) {
-        if (chatReplayManager == null && chatReplayManagerLocal == null) {
-            messageLimit = applicationContext.prefs().getInt(C.CHAT_LIMIT, 600)
-            val initialChannelId = channelId?.takeIf { it.isNotBlank() }
-            this.resolvedChannelId = initialChannelId
-            this.activeChannelLogin = channelLogin
-            startReplayChat(videoId, createdAt, startTime, chatUrl, getCurrentPosition, getCurrentSpeed, initialChannelId, channelLogin)
-            if (videoId != null) {
-                loadEmotes(initialChannelId, channelLogin)
-            }
-        }
-    }
-
-    fun resumeLive(channelId: String?, channelLogin: String?) {
-        if ((chatReadJob?.isActive == false) && channelLogin != null && autoReconnect) {
-            startLiveChat(channelId, channelLogin)
-        }
-    }
-
-    fun resumeReplay(channelId: String?, channelLogin: String?, chatUrl: String?, videoId: String?, createdAt: String?, startTime: Int, getCurrentPosition: () -> Long?, getCurrentSpeed: () -> Float?) {
-        if (chatReplayManager?.isActive == false || chatReplayManagerLocal?.isActive == false) {
-            startReplayChat(videoId, createdAt, startTime, chatUrl, getCurrentPosition, getCurrentSpeed, channelId, channelLogin)
-        } else {
-            syncReplayWithPlayer()
-        }
-    }
-
-    override fun onCleared() {
-        stopLiveChat()
-        stopReplayChat()
-        pollSecondsLeft.value = null
-        pollTimer?.cancel()
-        predictionSecondsLeft.value = null
-        predictionTimer?.cancel()
-        super.onCleared()
-    }
-
-    private fun loadEmotes(channelId: String?, channelLogin: String?) {
-        val networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext)
-        val gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext, true)
-        val emoteQuality = applicationContext.prefs().getString(C.CHAT_IMAGE_QUALITY, "4") ?: "4"
-        val animateGifs = applicationContext.prefs().getBoolean(C.ANIMATED_EMOTES, true)
-        val useWebp = applicationContext.prefs().getBoolean(C.CHAT_USE_WEBP, true)
-        val enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false)
-        synchronized(thirdPartyEmotes) {
-            thirdPartyEmotes.clear()
-        }
-        val saved = savedGlobalBadges
-        if (!saved.isNullOrEmpty()) {
-            synchronized(globalBadges) {
-                globalBadges.clear()
-                globalBadges.addAll(saved)
-            }
-            if (!reloadMessages.value) {
-                reloadMessages.value = true
-            }
-        } else {
-            viewModelScope.launch {
-                try {
-                    val badges = playerRepository.loadGlobalBadges(networkLibrary, helixHeaders, gqlHeaders, emoteQuality, enableIntegrity)
-                    if (badges.isNotEmpty()) {
-                        savedGlobalBadges = badges
-                        synchronized(globalBadges) {
-                            globalBadges.clear()
-                            globalBadges.addAll(badges)
-                        }
-                        if (!reloadMessages.value) {
-                            reloadMessages.value = true
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                        integrity.emit("refresh")
-                    }
-                }
-            }
-        }
-        if (applicationContext.prefs().getBoolean(C.CHAT_ENABLE_STV, true)) {
-            val saved = savedGlobalSTVEmotes
-            if (!saved.isNullOrEmpty()) {
-                synchronized(thirdPartyEmotes) {
-                    thirdPartyEmotes.addAll(saved)
-                    thirdPartyEmotes.sortBy { it.source }
-                }
-                if (!reloadMessages.value) {
-                    reloadMessages.value = true
-                }
-                viewModelScope.launch {
-                    thirdPartyEmotesUpdated.emit(Unit)
-                }
-                synchronized(autoCompleteList) {
-                    autoCompleteList.addAll(saved.filter { it !in autoCompleteList })
-                }
-                synchronized(allEmotes) {
-                    allEmotes.addAll(saved.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                }
-            } else {
-                viewModelScope.launch {
-                    val pair = try {
-                        playerRepository.loadGlobalSTVEmoteSetResponse(networkLibrary) to true
-                    } catch (e: Exception) {
-                        try {
-                            val compressedBytes = FileInputStream("${applicationContext.cacheDir}/emote_responses/global.stv").use {
-                                it.readBytes()
-                            }
-                            val decompressedStream = ByteArrayOutputStream()
-                            InflaterOutputStream(decompressedStream).use {
-                                it.write(compressedBytes)
-                            }
-                            decompressedStream.toByteArray().decodeToString() to false
-                        } catch (e: Exception) {
-                            null to false
-                        }
-                    }
-                    val response = pair.first
-                    val online = pair.second
-                    if (response != null) {
-                        try {
-                            val emotes = playerRepository.loadSTVEmoteSet(response, useWebp, true).second
-                            if (emotes.isNotEmpty()) {
-                                savedGlobalSTVEmotes = emotes
-                                synchronized(thirdPartyEmotes) {
-                                    thirdPartyEmotes.addAll(emotes)
-                                    thirdPartyEmotes.sortBy { it.source }
-                                }
-                                if (!reloadMessages.value) {
-                                    reloadMessages.value = true
-                                }
-                                thirdPartyEmotesUpdated.emit(Unit)
-                                synchronized(autoCompleteList) {
-                                    autoCompleteList.addAll(emotes.filter { it !in autoCompleteList })
-                                }
-                                synchronized(allEmotes) {
-                                    allEmotes.addAll(emotes.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                                }
-                                if (online) {
-                                    val directory = File(applicationContext.cacheDir, "emote_responses")
-                                    directory.mkdir()
-                                    val compressedStream = ByteArrayOutputStream()
-                                    DeflaterOutputStream(compressedStream).use {
-                                        it.write(response.toByteArray())
-                                    }
-                                    val compressedBytes = compressedStream.toByteArray()
-                                    FileOutputStream("${applicationContext.cacheDir}/emote_responses/global.stv").use {
-                                        it.write(compressedBytes)
-                                    }
-                                }
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                    }
-                }
-            }
-            if (!channelId.isNullOrBlank()) {
-                viewModelScope.launch {
-                    var response: String? = null
-                    var setId: String? = null
-                    var emotes: List<Emote>? = null
-                    var online = false
-                    try {
-                        val userResponse = playerRepository.loadSTVUserResponse(networkLibrary, channelId)
-                        val user = playerRepository.loadSTVUser(userResponse, useWebp)
-                        val userSetId = user.first
-                        val userEmotes = user.second
-                        if (!userEmotes.isNullOrEmpty()) {
-                            response = userResponse
-                            setId = userSetId
-                            emotes = userEmotes
-                            online = true
-                        } else {
-                            if (!userSetId.isNullOrBlank()) {
-                                val emoteSetResponse = playerRepository.loadSTVEmoteSetResponse(networkLibrary, userSetId)
-                                val emoteSet = playerRepository.loadSTVEmoteSet(emoteSetResponse, useWebp, false)
-                                response = emoteSetResponse
-                                setId = userSetId
-                                emotes = emoteSet.second
-                                online = true
-                            }
-                        }
-                    } catch (e: Exception) {
-                        try {
-                            val compressedBytes = FileInputStream("${applicationContext.cacheDir}/emote_responses/${channelId}.stv").use {
-                                it.readBytes()
-                            }
-                            val decompressedStream = ByteArrayOutputStream()
-                            InflaterOutputStream(decompressedStream).use {
-                                it.write(compressedBytes)
-                            }
-                            val savedResponse = decompressedStream.toByteArray().decodeToString()
-                            val user = playerRepository.loadSTVUser(savedResponse, useWebp)
-                            val userEmotes = user.second
-                            if (!userEmotes.isNullOrEmpty()) {
-                                setId = user.first
-                                emotes = userEmotes
-                            } else {
-                                val emoteSet = playerRepository.loadSTVEmoteSet(savedResponse, useWebp, false)
-                                setId = emoteSet.first
-                                emotes = emoteSet.second
-                            }
-                            response = savedResponse
-                            online = false
-                        } catch (e: Exception) {
-
-                        }
-                    }
-                    if (response != null) {
-                        try {
-                            if (!emotes.isNullOrEmpty()) {
-                                channelSTVEmoteSetId = setId
-                                synchronized(thirdPartyEmotes) {
-                                    thirdPartyEmotes.addAll(emotes)
-                                    thirdPartyEmotes.sortBy { it.source }
-                                }
-                                if (!reloadMessages.value) {
-                                    reloadMessages.value = true
-                                }
-                                thirdPartyEmotesUpdated.emit(Unit)
-                                synchronized(autoCompleteList) {
-                                    autoCompleteList.addAll(emotes.filter { it !in autoCompleteList })
-                                }
-                                synchronized(allEmotes) {
-                                    allEmotes.addAll(emotes.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                                }
-                                if (online) {
-                                    val directory = File(applicationContext.cacheDir, "emote_responses")
-                                    directory.mkdir()
-                                    val files = directory.listFiles()
-                                    if (files != null && files.size >= 100) {
-                                        files.minBy { it.lastModified() }.delete()
-                                    }
-                                    val compressedStream = ByteArrayOutputStream()
-                                    DeflaterOutputStream(compressedStream).use {
-                                        it.write(response.toByteArray())
-                                    }
-                                    val compressedBytes = compressedStream.toByteArray()
-                                    FileOutputStream("${applicationContext.cacheDir}/emote_responses/${channelId}.stv").use {
-                                        it.write(compressedBytes)
-                                    }
-                                } else {
-                                    onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.loaded_cached_stv_emotes)))
-                                }
-                            } else {
-                                if (online) {
-                                    File("${applicationContext.cacheDir}/emote_responses/${channelId}.stv").delete()
-                                }
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                    }
-                }
-            }
-        }
-        if (applicationContext.prefs().getBoolean(C.CHAT_ENABLE_BTTV, true)) {
-            val saved = savedGlobalBTTVEmotes
-            if (!saved.isNullOrEmpty()) {
-                synchronized(thirdPartyEmotes) {
-                    thirdPartyEmotes.addAll(saved)
-                    thirdPartyEmotes.sortBy { it.source }
-                }
-                if (!reloadMessages.value) {
-                    reloadMessages.value = true
-                }
-                viewModelScope.launch {
-                    thirdPartyEmotesUpdated.emit(Unit)
-                }
-                synchronized(autoCompleteList) {
-                    autoCompleteList.addAll(saved.filter { it !in autoCompleteList })
-                }
-                synchronized(allEmotes) {
-                    allEmotes.addAll(saved.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                }
-            } else {
-                viewModelScope.launch {
-                    val pair = try {
-                        playerRepository.loadGlobalBTTVEmotesResponse(networkLibrary) to true
-                    } catch (e: Exception) {
-                        try {
-                            val compressedBytes = FileInputStream("${applicationContext.cacheDir}/emote_responses/global.bttv").use {
-                                it.readBytes()
-                            }
-                            val decompressedStream = ByteArrayOutputStream()
-                            InflaterOutputStream(decompressedStream).use {
-                                it.write(compressedBytes)
-                            }
-                            decompressedStream.toByteArray().decodeToString() to false
-                        } catch (e: Exception) {
-                            null to false
-                        }
-                    }
-                    val response = pair.first
-                    val online = pair.second
-                    if (response != null) {
-                        try {
-                            val emotes = playerRepository.loadGlobalBTTVEmotes(response, useWebp)
-                            if (emotes.isNotEmpty()) {
-                                savedGlobalBTTVEmotes = emotes
-                                synchronized(thirdPartyEmotes) {
-                                    thirdPartyEmotes.addAll(emotes)
-                                    thirdPartyEmotes.sortBy { it.source }
-                                }
-                                if (!reloadMessages.value) {
-                                    reloadMessages.value = true
-                                }
-                                thirdPartyEmotesUpdated.emit(Unit)
-                                synchronized(autoCompleteList) {
-                                    autoCompleteList.addAll(emotes.filter { it !in autoCompleteList })
-                                }
-                                synchronized(allEmotes) {
-                                    allEmotes.addAll(emotes.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                                }
-                                if (online) {
-                                    val directory = File(applicationContext.cacheDir, "emote_responses")
-                                    directory.mkdir()
-                                    val compressedStream = ByteArrayOutputStream()
-                                    DeflaterOutputStream(compressedStream).use {
-                                        it.write(response.toByteArray())
-                                    }
-                                    val compressedBytes = compressedStream.toByteArray()
-                                    FileOutputStream("${applicationContext.cacheDir}/emote_responses/global.bttv").use {
-                                        it.write(compressedBytes)
-                                    }
-                                } else {
-                                    onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.loaded_cached_bttv_emotes)))
-                                }
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                    }
-                }
-            }
-            if (!channelId.isNullOrBlank()) {
-                viewModelScope.launch {
-                    val pair = try {
-                        playerRepository.loadBTTVEmotesResponse(networkLibrary, channelId) to true
-                    } catch (e: Exception) {
-                        try {
-                            val compressedBytes = FileInputStream("${applicationContext.cacheDir}/emote_responses/${channelId}.bttv").use {
-                                it.readBytes()
-                            }
-                            val decompressedStream = ByteArrayOutputStream()
-                            InflaterOutputStream(decompressedStream).use {
-                                it.write(compressedBytes)
-                            }
-                            decompressedStream.toByteArray().decodeToString() to false
-                        } catch (e: Exception) {
-                            null to false
-                        }
-                    }
-                    val response = pair.first
-                    val online = pair.second
-                    if (response != null) {
-                        try {
-                            val emotes = playerRepository.loadBTTVEmotes(response, useWebp)
-                            if (emotes.isNotEmpty()) {
-                                synchronized(thirdPartyEmotes) {
-                                    thirdPartyEmotes.addAll(emotes)
-                                    thirdPartyEmotes.sortBy { it.source }
-                                }
-                                if (!reloadMessages.value) {
-                                    reloadMessages.value = true
-                                }
-                                thirdPartyEmotesUpdated.emit(Unit)
-                                synchronized(autoCompleteList) {
-                                    autoCompleteList.addAll(emotes.filter { it !in autoCompleteList })
-                                }
-                                synchronized(allEmotes) {
-                                    allEmotes.addAll(emotes.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                                }
-                                if (online) {
-                                    val directory = File(applicationContext.cacheDir, "emote_responses")
-                                    directory.mkdir()
-                                    val files = directory.listFiles()
-                                    if (files != null && files.size >= 100) {
-                                        files.minBy { it.lastModified() }.delete()
-                                    }
-                                    val compressedStream = ByteArrayOutputStream()
-                                    DeflaterOutputStream(compressedStream).use {
-                                        it.write(response.toByteArray())
-                                    }
-                                    val compressedBytes = compressedStream.toByteArray()
-                                    FileOutputStream("${applicationContext.cacheDir}/emote_responses/${channelId}.bttv").use {
-                                        it.write(compressedBytes)
-                                    }
-                                } else {
-                                    onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.loaded_cached_ffz_emotes)))
-                                }
-                            } else {
-                                if (online) {
-                                    File("${applicationContext.cacheDir}/emote_responses/${channelId}.bttv").delete()
-                                }
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                    }
-                }
-            }
-        }
-        if (applicationContext.prefs().getBoolean(C.CHAT_ENABLE_FFZ, true)) {
-            val saved = savedGlobalFFZEmotes
-            if (!saved.isNullOrEmpty()) {
-                synchronized(thirdPartyEmotes) {
-                    thirdPartyEmotes.addAll(saved)
-                    thirdPartyEmotes.sortBy { it.source }
-                }
-                if (!reloadMessages.value) {
-                    reloadMessages.value = true
-                }
-                viewModelScope.launch {
-                    thirdPartyEmotesUpdated.emit(Unit)
-                }
-                synchronized(autoCompleteList) {
-                    autoCompleteList.addAll(saved.filter { it !in autoCompleteList })
-                }
-                synchronized(allEmotes) {
-                    allEmotes.addAll(saved.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                }
-            } else {
-                viewModelScope.launch {
-                    val pair = try {
-                        playerRepository.loadGlobalFFZEmotesResponse(networkLibrary) to true
-                    } catch (e: Exception) {
-                        try {
-                            val compressedBytes = FileInputStream("${applicationContext.cacheDir}/emote_responses/global.ffz").use {
-                                it.readBytes()
-                            }
-                            val decompressedStream = ByteArrayOutputStream()
-                            InflaterOutputStream(decompressedStream).use {
-                                it.write(compressedBytes)
-                            }
-                            decompressedStream.toByteArray().decodeToString() to false
-                        } catch (e: Exception) {
-                            null to false
-                        }
-                    }
-                    val response = pair.first
-                    val online = pair.second
-                    if (response != null) {
-                        try {
-                            val emotes = playerRepository.loadGlobalFFZEmotes(response, useWebp)
-                            if (emotes.isNotEmpty()) {
-                                savedGlobalFFZEmotes = emotes
-                                synchronized(thirdPartyEmotes) {
-                                    thirdPartyEmotes.addAll(emotes)
-                                    thirdPartyEmotes.sortBy { it.source }
-                                }
-                                if (!reloadMessages.value) {
-                                    reloadMessages.value = true
-                                }
-                                thirdPartyEmotesUpdated.emit(Unit)
-                                synchronized(autoCompleteList) {
-                                    autoCompleteList.addAll(emotes.filter { it !in autoCompleteList })
-                                }
-                                synchronized(allEmotes) {
-                                    allEmotes.addAll(emotes.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                                }
-                                if (online) {
-                                    val directory = File(applicationContext.cacheDir, "emote_responses")
-                                    directory.mkdir()
-                                    val compressedStream = ByteArrayOutputStream()
-                                    DeflaterOutputStream(compressedStream).use {
-                                        it.write(response.toByteArray())
-                                    }
-                                    val compressedBytes = compressedStream.toByteArray()
-                                    FileOutputStream("${applicationContext.cacheDir}/emote_responses/global.ffz").use {
-                                        it.write(compressedBytes)
-                                    }
-                                }
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                    }
-                }
-            }
-            if (!channelId.isNullOrBlank()) {
-                viewModelScope.launch {
-                    val pair = try {
-                        playerRepository.loadFFZEmotesResponse(networkLibrary, channelId) to true
-                    } catch (e: Exception) {
-                        try {
-                            val compressedBytes = FileInputStream("${applicationContext.cacheDir}/emote_responses/${channelId}.ffz").use {
-                                it.readBytes()
-                            }
-                            val decompressedStream = ByteArrayOutputStream()
-                            InflaterOutputStream(decompressedStream).use {
-                                it.write(compressedBytes)
-                            }
-                            decompressedStream.toByteArray().decodeToString() to false
-                        } catch (e: Exception) {
-                            null to false
-                        }
-                    }
-                    val response = pair.first
-                    val online = pair.second
-                    if (response != null) {
-                        try {
-                            val emotes = playerRepository.loadFFZEmotes(response, useWebp)
-                            if (emotes.isNotEmpty()) {
-                                synchronized(thirdPartyEmotes) {
-                                    thirdPartyEmotes.addAll(emotes)
-                                    thirdPartyEmotes.sortBy { it.source }
-                                }
-                                if (!reloadMessages.value) {
-                                    reloadMessages.value = true
-                                }
-                                thirdPartyEmotesUpdated.emit(Unit)
-                                synchronized(autoCompleteList) {
-                                    autoCompleteList.addAll(emotes.filter { it !in autoCompleteList })
-                                }
-                                synchronized(allEmotes) {
-                                    allEmotes.addAll(emotes.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                                }
-                                if (online) {
-                                    val directory = File(applicationContext.cacheDir, "emote_responses")
-                                    directory.mkdir()
-                                    val files = directory.listFiles()
-                                    if (files != null && files.size >= 100) {
-                                        files.minBy { it.lastModified() }.delete()
-                                    }
-                                    val compressedStream = ByteArrayOutputStream()
-                                    DeflaterOutputStream(compressedStream).use {
-                                        it.write(response.toByteArray())
-                                    }
-                                    val compressedBytes = compressedStream.toByteArray()
-                                    FileOutputStream("${applicationContext.cacheDir}/emote_responses/${channelId}.ffz").use {
-                                        it.write(compressedBytes)
-                                    }
-                                }
-                            } else {
-                                if (online) {
-                                    File("${applicationContext.cacheDir}/emote_responses/${channelId}.ffz").delete()
-                                }
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                    }
-                }
-            }
-        }
-        if (!channelId.isNullOrBlank() || !channelLogin.isNullOrBlank()) {
-            viewModelScope.launch {
-                try {
-                    val badges = playerRepository.loadChannelBadges(networkLibrary, helixHeaders, gqlHeaders, channelId, channelLogin, emoteQuality, enableIntegrity)
-                    if (badges.isNotEmpty()) {
-                        synchronized(channelBadges) {
-                            channelBadges.clear()
-                            channelBadges.addAll(badges)
-                        }
-                        if (!reloadMessages.value) {
-                            reloadMessages.value = true
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                        integrity.emit("refresh")
-                    }
-                }
-            }
-            viewModelScope.launch {
-                try {
-                    val emotes = playerRepository.loadCheerEmotes(networkLibrary, helixHeaders, gqlHeaders, channelId, channelLogin, animateGifs, enableIntegrity)
-                    if (emotes.isNotEmpty()) {
-                        synchronized(cheerEmotes) {
-                            cheerEmotes.clear()
-                            cheerEmotes.addAll(emotes)
-                        }
-                        if (!reloadMessages.value) {
-                            reloadMessages.value = true
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                        integrity.emit("refresh")
-                    }
-                }
-            }
-        }
-    }
-
-    private fun mapTwitchEmote(emote: TwitchEmote, targetChannelId: String?): Emote {
-        return Emote(
-            name = emote.name,
-            url1x = emote.url1x,
-            url2x = emote.url2x,
-            url3x = emote.url3x,
-            url4x = emote.url4x,
-            format = emote.format,
-            source = if (!targetChannelId.isNullOrBlank() && emote.ownerId == targetChannelId) Emote.CHANNEL_TWITCH else null,
-        )
-    }
-
-    private fun loadUserEmotes(channelId: String?) {
-        val effectiveId = channelId?.takeIf { it.isNotBlank() } ?: resolvedChannelId
-        val accountId = applicationContext.tokenPrefs().getString(C.USER_ID, null)
-        val cacheKey = if (!effectiveId.isNullOrBlank()) "${accountId.orEmpty()}:$effectiveId" else null
-        val saved = if (cacheKey != null) synchronized(savedChannelUserEmotes) { savedChannelUserEmotes[cacheKey] } else null
-        if (!saved.isNullOrEmpty()) {
-            val mapped = saved
-                .sortedByDescending { !effectiveId.isNullOrBlank() && it.ownerId == effectiveId }
-                .map { mapTwitchEmote(it, effectiveId) }
-            synchronized(userEmotes) {
-                userEmotes.clear()
-                userEmotes.addAll(mapped)
-            }
-            loadedUserEmotes = true
-            viewModelScope.launch {
-                userEmotesUpdated.emit(Unit)
-            }
-            synchronized(autoCompleteList) {
-                autoCompleteList.addAll(mapped.filter { it !in autoCompleteList })
-            }
-            synchronized(allEmotes) {
-                allEmotes.addAll(saved.filter { it.name !in allEmotes }.mapNotNull { it.name })
-            }
-        } else {
-            val helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext)
-            val gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext, true)
-            if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() || !helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                viewModelScope.launch {
-                    try {
-                        val networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-                        val animateGifs = applicationContext.prefs().getBoolean(C.ANIMATED_EMOTES, true)
-                        val enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false)
-                        val emotes = playerRepository.loadUserEmotes(networkLibrary, helixHeaders, gqlHeaders, effectiveId, accountId, animateGifs, enableIntegrity)
-                        if (emotes.isNotEmpty()) {
-                            val sorted = emotes.sortedByDescending { it.setId }
-                            if (cacheKey != null) {
-                                synchronized(savedChannelUserEmotes) {
-                                    savedChannelUserEmotes.remove(cacheKey)
-                                    while (savedChannelUserEmotes.size >= 8) {
-                                        val oldest = savedChannelUserEmotes.keys.firstOrNull() ?: break
-                                        savedChannelUserEmotes.remove(oldest)
-                                    }
-                                    savedChannelUserEmotes[cacheKey] = sorted
-                                }
-                            }
-                            val mapped = sorted
-                                .sortedByDescending { !effectiveId.isNullOrBlank() && it.ownerId == effectiveId }
-                                .map { mapTwitchEmote(it, effectiveId) }
-                            synchronized(userEmotes) {
-                                userEmotes.clear()
-                                userEmotes.addAll(mapped)
-                            }
-                            loadedUserEmotes = true
-                            userEmotesUpdated.emit(Unit)
-                            synchronized(autoCompleteList) {
-                                autoCompleteList.addAll(mapped.filter { it !in autoCompleteList })
-                            }
-                            synchronized(allEmotes) {
-                                allEmotes.addAll(sorted.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                            }
-                        }
-                    } catch (e: Exception) {
-                        if (e.message == C.FAILED_INTEGRITY_CHECK) {
-                            integrity.emit("refresh")
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun loadRecentEmotes() {
-        viewModelScope.launch {
-            hasRecentEmotes.value = playerRepository.loadRecentEmotes().isNotEmpty()
-        }
-    }
-
-    fun getEmoteBytes(chatUrl: String, localData: Pair<Long, Int>): ByteArray? {
-        return if (chatUrl.toUri().scheme == ContentResolver.SCHEME_CONTENT) {
-            applicationContext.contentResolver.openInputStream(chatUrl.toUri())?.bufferedReader()
-        } else {
-            FileInputStream(File(chatUrl)).bufferedReader()
-        }?.use { fileReader ->
-            val buffer = CharArray(localData.second)
-            fileReader.skip(localData.first)
-            fileReader.read(buffer, 0, localData.second)
-            Base64.decode(buffer.concatToString(), Base64.NO_WRAP or Base64.NO_PADDING)
-        }
-    }
-
-    fun reloadEmotes(channelId: String?, channelLogin: String?) {
-        savedGlobalBadges = null
-        savedGlobalSTVEmotes = null
-        savedGlobalBTTVEmotes = null
-        savedGlobalFFZEmotes = null
-        savedBaseEmoteSetEmotes = null
-        synchronized(savedChannelUserEmotes) {
-            savedChannelUserEmotes.clear()
-        }
-        loadedUserEmotes = false
-        val effectiveId = channelId?.takeIf { it.isNotBlank() } ?: resolvedChannelId
-        loadEmotes(effectiveId, channelLogin ?: activeChannelLogin)
-        if (isUserLoggedIn()) {
-            loadUserEmotes(effectiveId)
-        }
-    }
-
-    fun loadRecentMessages(networkLibrary: String?, recentMessagesUrl: String?, channelLogin: String) {
-        if (!recentMessagesUrl.isNullOrBlank()) {
-            viewModelScope.launch {
-                try {
-                    val myId = ownUserId ?: applicationContext.tokenPrefs().getString(C.USER_ID, null)
-                    val myLogin = ownUserLogin ?: applicationContext.tokenPrefs().getString(C.USERNAME, null)
-                    val list = mutableListOf<ChatMessage>()
-                    playerRepository.loadRecentMessages(networkLibrary, recentMessagesUrl, channelLogin, applicationContext.prefs().getInt(C.CHAT_RECENT_LIMIT, 100).toString()).messages.forEach { message ->
-                        val ircMessage = ChatUtils.parseIRCMessage(message)
-                        when (ircMessage.command) {
-                            "PRIVMSG" -> ChatUtils.parseChatMessage(ircMessage)
-                            "USERNOTICE" -> {
-                                if (applicationContext.prefs().getBoolean(C.CHAT_SHOW_USER_NOTICE, true)) {
-                                    ChatUtils.parseChatMessage(ircMessage, TvChatNotices.build(applicationContext, ircMessage.tags))
-                                } else null
-                            }
-                            "CLEARMSG" -> {
-                                // the deleted message is marked in place (grey and struck through, or hidden), no line added
-                                ChatUtils.parseClearMessage(ircMessage).targetMsgId?.let { targetId ->
-                                    list.find { it.id == targetId }?.deleted = true
-                                }
-                                null
-                            }
-                            "CLEARCHAT" -> {
-                                val clearChat = ChatUtils.parseClearChat(applicationContext, ircMessage)
-                                // timeout / ban: the messages of the user are marked deleted
-                                clearChat.userLogin?.let { login -> list.forEach { if (it.userLogin.equals(login, true)) it.deleted = true } }
-                                if (applicationContext.prefs().getBoolean(C.CHAT_SHOW_CLEAR_CHAT, true)) {
-                                    clearChat
-                                } else null
-                            }
-                            "NOTICE" -> ChatUtils.parseNotice(ircMessage)
-                            else -> null
-                        }?.let { msg ->
-                            recordSeenChatter(msg, channelLogin, myId, myLogin)
-                            if (!com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.shouldFilter(applicationContext, msg, channelLogin, myId, myLogin)) {
-                                if (msg.reply?.message != null && showReplies()) {
-                                    val replyLine = ChatMessage(
-                                        type = ChatMessage.REPLY_MESSAGE,
-                                        reply = msg.reply,
-                                        replyParent = msg,
-                                        timestamp = msg.timestamp,
-                                    )
-                                    if (!com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.shouldFilter(applicationContext, replyLine, channelLogin, myId, myLogin)) {
-                                        list.add(replyLine)
-                                    }
-                                }
-                                list.add(msg)
-                            }
-                        }
-                    }
-                    if (list.isNotEmpty()) {
-                        if (forceAutoDelay?.invoke() == true) {
-                            var waitedSteps = 0
-                            while (waitedSteps < 60 && forceAutoDelay?.invoke() == true &&
-                                runCatching { programTime?.invoke() }.getOrNull() == null
-                            ) {
-                                delay(100L)
-                                waitedSteps++
-                            }
-                        }
-                        if (forceAutoDelay?.invoke() == true) {
-                            val nowMs = com.github.andreyasadchy.xtra.util.TwitchClock.nowMs()
-                            val cutoffMs = runCatching { programTime?.invoke() }.getOrNull()?.plus(chatterBaselineLatencyMs)
-                                ?: (nowMs - com.github.andreyasadchy.xtra.ui.tv.TvExperimentalAdblock.TARGET_OFFSET_MS + chatterBaselineLatencyMs)
-                            val pastItems = list.filter { (it.timestamp ?: Long.MIN_VALUE) <= cutoffMs }
-                            val futureItems = list.filter { (it.timestamp ?: Long.MIN_VALUE) > cutoffMs }
-                            if (pastItems.isNotEmpty()) {
-                                synchronized(chatMessages) {
-                                    val existingIds = chatMessages.mapNotNullTo(HashSet()) { it.id }
-                                    val dedupedPast = pastItems.filter {
-                                        val checkId = if (it.type == ChatMessage.REPLY_MESSAGE) it.replyParent?.id else it.id
-                                        checkId == null || checkId !in existingIds
-                                    }
-                                    val left = messageLimit - chatMessages.size
-                                    if (left > 0 && dedupedPast.isNotEmpty()) {
-                                        val items = dedupedPast.takeLast(left)
-                                        chatMessages.addAll(0, items)
-                                        Pair(items, chatMessages.lastIndex)
-                                    } else null
-                                }?.let { addMessages.emit(it) }
-                            }
-                            if (futureItems.isNotEmpty()) {
-                                synchronized(delayedMessages) {
-                                    val existingIds = delayedMessages.mapNotNullTo(HashSet()) { (m, _) -> m.id }
-                                    for (i in futureItems.lastIndex downTo 0) {
-                                        val item = futureItems[i]
-                                        val checkId = if (item.type == ChatMessage.REPLY_MESSAGE) item.replyParent?.id else item.id
-                                        if (checkId == null || checkId !in existingIds) {
-                                            val syntheticArrival = item.timestamp?.coerceAtMost(nowMs) ?: nowMs
-                                            delayedMessages.addFirst(item to syntheticArrival)
-                                        }
-                                    }
-                                }
-                                startDelayLoop()
-                            }
-                        } else {
-                            synchronized(chatMessages) {
-                                val left = messageLimit - chatMessages.size
-                                if (left > 0) {
-                                    val items = list.takeLast(left)
-                                    chatMessages.addAll(0, items)
-                                    Pair(items, chatMessages.lastIndex)
-                                } else null
-                            }?.let { addMessages.emit(it) }
-                        }
-                    }
-                } catch (e: Exception) {
-
-                }
-            }
-        }
-    }
-
-    fun checkTranslateAllMessages(id: String) {
-        viewModelScope.launch {
-            translateAllMessages.value = playerRepository.getTranslatedChannel(id) != null
-        }
-    }
+    data class StreamWatchMetadata(
+        val streamId: String?,
+        val gameId: String?,
+        val gameName: String?,
+        val needsPresencePing: Boolean,
+    )
 
     fun saveTranslatedChannel(channelId: String) {
         viewModelScope.launch {
@@ -1251,21 +201,2499 @@ class ChatViewModel(
             playerRepository.deleteTranslatedChannel(TranslatedChannel(channelId))
         }
     }
+    val channelUserRelationship = MutableStateFlow<KickRepository.KickChannelUserRelationship?>(null)
+    private var kickUserRelationshipJob: Job? = null
+    @Volatile
+    private var isFetchingUserRelationship = false
+    private var lastEmittedRestrictionMessage: String? = null
+    private var currentChatChannelName: String? = null
+    private var currentChatChannelLogin: String? = null
 
-    /** Marks the messages shown or waiting for the delay of the chat as deleted, the ones shown are drawn again. */
-    private suspend fun markDeleted(predicate: (ChatMessage) -> Boolean) {
-        synchronized(delayedMessages) {
-            delayedMessages.forEach { (message, _) -> if (predicate(message)) message.deleted = true }
-        }
-        val shown = synchronized(chatMessages) {
-            chatMessages.filter { it.type != ChatMessage.REPLY_MESSAGE && !it.deleted && predicate(it) }.onEach { it.deleted = true }
-        }
-        if (shown.isNotEmpty()) {
-            updateMessages.emit(shown)
+    private var kickCentrifugoChatWebSocket: KickCentrifugoChatWebSocket? = null
+    @Volatile
+    private var currentKickChatroomId: String? = null
+    private var chatReadJob: Job? = null
+    private var recentMessagesJob: Job? = null
+    @Volatile
+    private var chatSessionGeneration = 0L
+    private var stvEventApi: StvEventApiWebSocket? = null
+    private var stvEventApiJob: Job? = null
+    private var stvUserId: String? = null
+    private var stvLastPresenceUpdate: Long? = null
+    private val slashCommandDispatcher = KickSlashCommandDispatcher(
+        context = applicationContext,
+        kickRepository = kickRepository,
+        scope = viewModelScope,
+        emitMessage = { message -> onMessage(message) },
+        onDisconnect = { disconnect() },
+        resolveChatroomId = { channelId, channelLogin ->
+            currentKickChatroomId
+                ?: channelId?.let { getCachedKickRealtimeChatroomId(it, channelLogin) }
+                ?: resolveKickRealtimeChatroomId(channelId.orEmpty(), channelLogin.orEmpty())
+        },
+        sendMessageFallback = { message, networkLibrary, channelId, channelLogin ->
+            sendMessage(message, networkLibrary, channelId, channelLogin)
+        },
+    )
+    private val allEmotes = LinkedHashSet<String>()
+    private var usedRaidId: String? = null
+    private var usedPollId: String? = null
+    private var pollTimeoutJob: Job? = null
+    private var usedPredictionId: String? = null
+    private var predictionTimeoutJob: Job? = null
+    private var kickChatJob: Job? = null
+    private val kickMessageIds = LinkedHashSet<String>()
+    private val recentDeletedMessageIds = Collections.synchronizedSet(LinkedHashSet<String>())
+
+    private fun recordDeletedMessageId(id: String?) {
+        if (id.isNullOrBlank()) return
+        val normalized = id.trim().lowercase(Locale.ROOT)
+        synchronized(recentDeletedMessageIds) {
+            recentDeletedMessageIds.add(id)
+            recentDeletedMessageIds.add(normalized)
+            while (recentDeletedMessageIds.size > 500) {
+                val it = recentDeletedMessageIds.iterator()
+                if (it.hasNext()) {
+                    it.next()
+                    it.remove()
+                } else break
+            }
         }
     }
 
-    private fun getClearMessage(chatMessage: ChatMessage, deletedMessage: ChatMessage?, nameDisplay: String?): ChatMessage {
+    private fun isMessageIdDeleted(id: String?): Boolean {
+        if (id.isNullOrBlank()) return false
+        val normalized = id.trim().lowercase(Locale.ROOT)
+        synchronized(recentDeletedMessageIds) {
+            if (recentDeletedMessageIds.contains(id) || recentDeletedMessageIds.contains(normalized)) {
+                return true
+            }
+            return recentDeletedMessageIds.any { matchesTargetMessageId(id, it) }
+        }
+    }
+
+    private fun matchesTargetMessageId(messageId: String?, targetId: String?): Boolean {
+        if (messageId.isNullOrBlank() || targetId.isNullOrBlank()) return false
+        if (messageId.equals(targetId, ignoreCase = true)) return true
+        if (messageId.length >= 8 && targetId.length >= 8) {
+            if (messageId.endsWith(":$targetId", ignoreCase = true) || targetId.endsWith(":$messageId", ignoreCase = true)) {
+                return true
+            }
+        }
+        return false
+    }
+    private val kickBroadcasterUserIds = ConcurrentHashMap<String, Long>()
+    private var kickReplayFallbackEnabled = false
+    private var kickReplayIsClip = false
+    private var kickReplayIsPlaying: () -> Boolean = { false }
+    private var kickReplayFallbackChannelId: String? = null
+    private var kickReplayFallbackChannelLogin: String? = null
+    private var kickReplayFallbackStartTimeMs: Long? = null
+    private var kickReplayFallbackUrl: String? = null
+    private var kickReplayResolvedStartTimeMs: Long? = null
+    private var kickReplayFallbackGetCurrentPosition: (() -> Long?)? = null
+    private var kickReplaySessionKey: String? = null
+    private var kickReplayLastPlaybackPositionMs: Long? = null
+    private var kickInitialRoomStateLoaded = false
+    private var kickRealtimeLastDisconnectMessage: String? = null
+    private var kickRealtimeLastDisconnectAtMs: Long = 0L
+    private var kickRealtimeReconnectAttempt = 0
+    private var kickReplayMessageSources: List<String>? = null
+    private var intentionalChatDisconnectUntilMs: Long = 0L
+    private var lastLiveDisconnectElapsedRealtimeMs: Long = 0L
+    private val kickReplayPreloadWindowMs = 1L * 60L * 1000L
+    private val kickReplayPreloadFallbackWindowsMs = listOf(
+        30L * 60L * 1000L,
+        60L * 60L * 1000L,
+        3L * 60L * 60L * 1000L,
+        6L * 60L * 60L * 1000L,
+    )
+    private val kickReplayPreloadMaxMessages = 200
+    private val kickReplayPollIntervalMs = 1_000L
+    private val kickReplayEmitIntervalMs = 150L
+    private val kickReplayEmitLeadMs = 500L
+    private val kickReplayLargeSeekThresholdMs = 20_000L
+    private val kickReplayBackwardSeekGraceMs = 1_000L
+
+    private fun isKickReplaySeek(newPositionMs: Long, previousPositionMs: Long?): Boolean {
+        if (previousPositionMs == null) return false
+        return newPositionMs < previousPositionMs - kickReplayBackwardSeekGraceMs ||
+            newPositionMs - previousPositionMs > kickReplayLargeSeekThresholdMs
+    }
+
+    /**
+     * How far behind the playhead the queue may fall before pacing is abandoned.
+     *
+     * Preloads and seeks drop a large backlog into the queue at once, and that backlog has to go
+     * out immediately - pacing it would leave chat permanently trailing the video. Only the steady
+     * state, where the head of the queue is roughly at the playhead, gets spread out.
+     */
+    private val kickReplayCatchupThresholdMs = 6_000L
+
+    /** Messages released per emit tick while a deep backlog (preload or seek) drains. */
+    private val kickReplayBacklogReleasePerTick = 12
+
+    /**
+     * How far ahead of the playhead the pending queue should stay stocked.
+     *
+     * The timeline poll used to pull a single page per second, which on a busy channel is about a
+     * second of chat. Any slow response then left the pacer with nothing to release, showing up as
+     * a multi-second freeze rather than a smooth stream. Keeping a buffer this deep means a late
+     * response is invisible.
+     */
+    private val kickReplayTargetLookaheadMs = 30_000L
+    private val kickReplayLowBufferThresholdMs = 12_000L
+
+    /** Pages to pull per timeline poll while the buffer is below [kickReplayTargetLookaheadMs]. */
+    private val kickReplayTimelineMaxPages = 6
+
+    /** Newest timestamp ever queued, i.e. how far ahead history has been fetched. */
+    private var kickReplayQueuedThroughMs: Long? = null
+
+    /** Timestamp bucket currently being spread, or null when none is in flight. */
+    private var kickReplayPacingBucketMs: Long? = null
+
+    /** Messages to release per tick for [kickReplayPacingBucketMs]. */
+    private var kickReplayPacingPerTick = 1
+    private val kickReplyThreadHistoryWindowMs = 6L * 60L * 60L * 1000L
+    private val kickRealtimeChatroomIdPrefix = "kick_realtime_chatroom_id"
+    private val verifiedKickChatroomIds = mutableMapOf<String, Pair<Long, String>>()
+    private val kickPreferredMessageSourcePrefix = "kick_preferred_message_source"
+    private val kickReplayPendingMessages = PriorityQueue(
+        11,
+        compareBy<ChatMessage> { it.timestamp ?: Long.MIN_VALUE }
+            .thenBy { kickMessageKey(it) }
+    )
+    private val kickReplayPendingKeys = LinkedHashSet<String>()
+    private val kickReplayBucketCounts = mutableMapOf<Long, Int>()
+    private val kickReplayChatDebugTag = "KickReplayChatDebug"
+    private val kickReplayChatRequestSeq = AtomicLong(0L)
+    /**
+     * Bumped on every replay job launch and stop; superseded jobs abort before touching
+     * buffers, queues or flows. Cancel alone is not enough: a job suspended in an emit
+     * can resume after the new session cleared the lists and re-insert pre-seek messages.
+     */
+    private val kickReplayGeneration = AtomicLong(0L)
+    var autoReconnect = true
+
+    private var chatReplayManagerLocal: ChatReplayManagerLocal? = null
+
+    val recentEmotes by lazy { playerRepository.loadRecentEmotesFlow() }
+    val hasRecentEmotes = MutableStateFlow(false)
+    val kickEmoteGroups = MutableStateFlow<List<KickRepository.KickEmoteGroup>>(emptyList())
+    val userEmotes = mutableListOf<Emote>()
+    private var loadedUserEmotes = false
+    val localChatEmotes = mutableListOf<ChatEmote>()
+    val thirdPartyEmotes = mutableListOf<Emote>()
+    val globalBadges = mutableListOf<ChatBadge>()
+    val channelBadges = mutableListOf<ChatBadge>()
+
+    val roomState = MutableStateFlow<RoomState?>(null)
+    val raid = MutableStateFlow<Raid?>(null)
+    val raidClicked = MutableStateFlow<Raid?>(null)
+    var raidClosed = false
+    val poll = MutableStateFlow<Poll?>(null)
+    var pollClosed = false
+    val pollSecondsLeft = MutableStateFlow<Int?>(null)
+    var pollTimer: Job? = null
+    val prediction = MutableStateFlow<Prediction?>(null)
+    val latestPrediction = MutableStateFlow<Prediction?>(null)
+    private var currentPrediction: Prediction? = null
+    var predictionClosed = false
+    val predictionSecondsLeft = MutableStateFlow<Int?>(null)
+    var predictionTimerJob: Job? = null
+    var predictionTimer: Job?
+        get() = predictionTimerJob
+        set(value) { predictionTimerJob = value }
+    var streamId: String? = null
+    private val rewardList = mutableListOf<ChatMessage>()
+    private var lastPinnedGiftId: String? = null
+    private val giftTrainAggregator = GiftTrainAggregator()
+    private var giftTrainExpiryJob: Job? = null
+    val namePaints = mutableListOf<NamePaint>()
+    val stvBadges = mutableListOf<StvBadge>()
+    val personalEmoteSets = mutableMapOf<String, List<Emote>>()
+    val stvUsers = mutableListOf<StvUser>()
+    var channelStvEmoteSetId: String? = null
+    private var channelStvEmoteLoadJob: Job? = null
+    private var nativeEmoteLoadJob: Job? = null
+    private var globalStvEmoteLoadJob: Job? = null
+    private var channelStvEmoteRevision = 0
+    var userStvEmoteSetId: String? = null
+    private var currentKickEmoteChannelLogin: String? = null
+
+    val reloadMessages = MutableStateFlow(false)
+    val hideRaid = MutableStateFlow(false)
+    val hidePoll = MutableStateFlow(false)
+    val hidePrediction = MutableStateFlow(false)
+    val pinnedGift = MutableStateFlow<PinnedGift?>(null)
+    val pinnedGiftDismissed = MutableStateFlow(false)
+    val pinnedGiftExpanded = MutableStateFlow(false)
+    val giftTrain = MutableStateFlow<KickGiftTrain?>(null)
+    val channelPointsBalance = MutableStateFlow<Int?>(null)
+    val channelPointRewards = MutableStateFlow<List<ChannelPointReward>>(emptyList())
+    val channelPointRewardsAvailable = MutableStateFlow(false)
+    val channelPointsSummary = MutableStateFlow(ChannelPointsSummary())
+
+    val newMessage = MutableSharedFlow<Triple<ChatMessage, Int, Int>>()
+    val addMessages = MutableSharedFlow<Pair<List<ChatMessage>, Int>>(replay = 1, extraBufferCapacity = 1)
+    val appendMessages = MutableSharedFlow<Pair<List<ChatMessage>, Int>>()
+    val removeMessages = MutableSharedFlow<Int>()
+    val updateUserMessages = MutableSharedFlow<String>()
+    val updateMessages = MutableSharedFlow<List<ChatMessage>>()
+    val liveLatencyMs = MutableStateFlow(0L)
+    val kickViewerCount = MutableStateFlow<Pair<Int, Long>?>(null)
+
+    fun setLiveLatency(ms: Long) {
+        liveLatencyMs.value = ms
+    }
+
+    fun effectiveDelayMs(): Long {
+        return when (applicationContext.prefs().getString(C.CHAT_DELAY_MODE, "0")) {
+            "1" -> liveLatencyMs.value
+            "2" -> applicationContext.prefs().getInt(C.CHAT_DELAY_CUSTOM_SECS, 5) * 1000L
+            else -> 0L
+        }
+    }
+
+    fun dismissPinnedGift() {
+        pinnedGiftDismissed.value = true
+    }
+
+    fun restorePinnedGift() {
+        pinnedGift.value?.let {
+            pinnedGiftDismissed.value = false
+        }
+    }
+
+    fun togglePinnedGiftExpanded() {
+        pinnedGiftExpanded.value = !pinnedGiftExpanded.value
+    }
+
+    private fun clearPinnedGift() {
+        pinnedGift.value = null
+        pinnedGiftDismissed.value = false
+        pinnedGiftExpanded.value = false
+        lastPinnedGiftId = null
+    }
+
+    private fun updatePinnedGift(nextPinnedGift: PinnedGift?) {
+        if (nextPinnedGift == null) {
+            clearPinnedGift()
+            return
+        }
+        val isReplacement = lastPinnedGiftId != nextPinnedGift.id
+        pinnedGift.value = nextPinnedGift
+        if (isReplacement) {
+            pinnedGiftDismissed.value = false
+            pinnedGiftExpanded.value = false
+        }
+        lastPinnedGiftId = nextPinnedGift.id
+    }
+
+    fun dismissGiftTrain() {
+        giftTrainExpiryJob?.cancel()
+        giftTrainExpiryJob = null
+        giftTrainAggregator.clear()
+        giftTrain.value = null
+    }
+
+    private val giftTrainSimulatorGiftees = listOf("kkosu", "CJPJAM", "itnog", "ftschrissy", "porkneck", "aayush_mb", "Mrchow289", "jormas23")
+    private val giftTrainSimulatorGifters = listOf("rembbu", "llnahiara")
+    private var giftTrainSimulatorPressCount = 0
+
+    /** Debug-only: injects fake gifted-subs events so the banner can be previewed without a real gift. Presses alternate gifters to exercise overlapping trains. */
+    fun simulateGiftTrain() {
+        if (!BuildConfig.DEBUG) return
+        val press = giftTrainSimulatorPressCount++
+        val gifter = giftTrainSimulatorGifters[press % giftTrainSimulatorGifters.size]
+        val batch = List(5) { giftTrainSimulatorGiftees[(press * 5 + it) % giftTrainSimulatorGiftees.size] }
+        updateGiftTrain(KickGiftTrainSnapshot(gifterName = gifter, giftees = batch, gifterColor = "#00E701"))
+
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            if (press % 2 == 1) {
+                val kicksMsg = ChatMessage(
+                    id = "sim_kicks_$now",
+                    userName = gifter,
+                    color = "#FF4444",
+                    message = "Let's go!! W stream!",
+                    timestamp = now,
+                    kicksDonation = KicksDonation(
+                        amount = 1000L,
+                        message = "Let's go!! W stream!",
+                        senderName = gifter,
+                        senderColor = "#FF4444",
+                    )
+                )
+                emitKickMessages(listOf(kicksMsg))
+            } else {
+                val community = ChatMessage(
+                    id = "sim_gift_community_$now",
+                    userName = gifter,
+                    color = "#00E701",
+                    timestamp = now,
+                    giftedSubInfo = GiftedSubInfo(
+                        gifterName = gifter,
+                        gifterColor = "#00E701",
+                        count = batch.size,
+                        gifteeNames = batch,
+                        isCommunityGift = true,
+                    )
+                )
+                val individual = batch.mapIndexed { idx, giftee ->
+                    ChatMessage(
+                        id = "sim_gift_indiv_${now}_$idx",
+                        userName = gifter,
+                        color = "#00E701",
+                        timestamp = now + idx + 1,
+                        giftedSubInfo = GiftedSubInfo(
+                            gifterName = gifter,
+                            gifterColor = "#00E701",
+                            count = 1,
+                            gifteeName = giftee,
+                            isCommunityGift = false,
+                        )
+                    )
+                }
+                emitKickMessages(listOf(community) + individual)
+            }
+        }
+    }
+
+    private fun updateGiftTrain(snapshot: KickGiftTrainSnapshot) {
+        if (applicationContext.prefs().getBoolean(C.CHAT_DISABLE_GIFT_TRAIN_BANNER, false)) return
+        viewModelScope.launch {
+            val trains = giftTrainAggregator.onGiftEvent(snapshot, SystemClock.elapsedRealtime())
+            giftTrain.value = trains.maxByOrNull(KickGiftTrain::lastUpdatedAtMs)
+            scheduleGiftTrainExpiry()
+        }
+    }
+
+    private fun scheduleGiftTrainExpiry() {
+        giftTrainExpiryJob?.cancel()
+        val current = giftTrain.value ?: return
+        val delayMs = (current.lastUpdatedAtMs + current.displayDurationMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        giftTrainExpiryJob = viewModelScope.launch {
+            delay(delayMs)
+            val trains = giftTrainAggregator.prune(SystemClock.elapsedRealtime())
+            giftTrain.value = trains.maxByOrNull(KickGiftTrain::lastUpdatedAtMs)
+            if (trains.isNotEmpty()) {
+                scheduleGiftTrainExpiry()
+            }
+        }
+    }
+
+    private fun updateChannelPointsSummary() {
+        channelPointsSummary.value = ChannelPointsSummary(
+            balance = channelPointsBalance.value,
+            rewards = channelPointRewards.value,
+            rewardsAvailable = channelPointRewardsAvailable.value
+        )
+    }
+
+    private fun updateChannelPointsBalance(balance: Int?) {
+        channelPointsBalance.value = balance
+        updateChannelPointsSummary()
+    }
+
+    private fun updateChannelPointRewards(rewards: List<ChannelPointReward>, available: Boolean) {
+        channelPointRewards.value = rewards
+        channelPointRewardsAvailable.value = available
+        updateChannelPointsSummary()
+    }
+
+    private fun getKickAccountId(): String? {
+        return applicationContext.tokenPrefs().getString(C.KICK_USER_ID, null)?.takeIf { it.isNotBlank() }
+            ?: applicationContext.tokenPrefs().getString(C.USER_ID, null)?.takeIf { it.isNotBlank() }
+    }
+
+    private fun getKickAccountLogin(): String? {
+        return applicationContext.tokenPrefs().getString(C.KICK_USER_LOGIN, null)?.takeIf { it.isNotBlank() }
+            ?: applicationContext.tokenPrefs().getString(C.USERNAME, null)?.takeIf { it.isNotBlank() }
+    }
+    val userEmotesUpdated = MutableSharedFlow<Unit>()
+    val thirdPartyEmotesUpdated = MutableSharedFlow<Unit>()
+
+    private var messageLimit = 600
+    // ArrayDeque, not ArrayList: both lists are trimmed from the head on every message once the
+    // channel is busy enough to sit at messageLimit, and removing index 0 from an ArrayList
+    // copies the remaining 600 elements each time. ArrayDeque drops the head in constant time
+    // and still gives the adapter O(1) indexed access.
+    private val rawChatMessages = ArrayDeque<ChatMessage>()
+    val chatMessages = ArrayDeque<ChatMessage>()
+    val refreshMessages = MutableSharedFlow<Unit>(replay = 1, extraBufferCapacity = 1)
+    val autoCompleteList = mutableListOf<Any?>()
+    private val chatters = ConcurrentHashMap<String, Chatter>()
+    @Volatile
+    private var mutedUserKeys = emptySet<String>()
+    @Volatile
+    private var accountMutedUserKeys = emptySet<String>()
+    @Volatile
+    private var kickLivePollingFallbackActive = false
+    init {
+        viewModelScope.launch {
+            mutedChatUsersRepository.loadUsersFlow().collectLatest { users ->
+                mutedUserKeys = buildMutedUserKeys(users)
+                rebuildVisibleMessages()
+            }
+        }
+        viewModelScope.launch {
+            kickAccountMutedUsersStore.users.collectLatest { users ->
+                accountMutedUserKeys = buildAccountMutedUserKeys(users)
+                rebuildVisibleMessages()
+            }
+        }
+        viewModelScope.launch {
+            // Pull the account's silenced users so mutes made on the web or other
+            // devices also filter this chat, like the official app. Failures
+            // (logged out, offline) leave the local mutes in charge.
+            if (kickRepository.hasKickAccountFollowCapability()) {
+                runCatching { kickAccountMutedUsersStore.refreshIfStale() }
+            }
+        }
+        viewModelScope.launch {
+            playerRepository.resolutionChangeFlow.collect { res ->
+                DiagnosticLogger.i("ChatStatus", "resolution auto changed suppressed from chat: $res")
+            }
+        }
+        viewModelScope.launch {
+            playerRepository.qualityChangeFlow.collect { message ->
+                DiagnosticLogger.i("ChatStatus", "quality auto changed suppressed from chat: $message")
+            }
+        }
+    }
+
+    fun loadKickUserRelationship(channelLogin: String?, channelName: String? = null) {
+        if (!channelLogin.isNullOrBlank()) {
+            currentChatChannelLogin = channelLogin
+        }
+        if (!channelName.isNullOrBlank()) {
+            currentChatChannelName = channelName
+        }
+        val targetLogin = currentChatChannelLogin?.trim()?.takeIf { it.isNotBlank() } ?: return
+        val userSlug = getKickAccountLogin()?.trim()?.takeIf { it.isNotBlank() }
+        val isLoggedIn = !userSlug.isNullOrBlank() && com.github.andreyasadchy.xtra.util.AuthStateHelper.isKickLoggedIn(applicationContext)
+        if (!isLoggedIn) {
+            channelUserRelationship.value = null
+            evaluateChatRestriction(targetLogin, currentChatChannelName)
+            return
+        }
+        kickUserRelationshipJob?.cancel()
+        val sessionGeneration = chatSessionGeneration
+        isFetchingUserRelationship = true
+        kickUserRelationshipJob = viewModelScope.launch {
+            val rel = try {
+                kickRepository.getChannelUserRelationship(targetLogin, userSlug)
+            } finally {
+                isFetchingUserRelationship = false
+            }
+            if (sessionGeneration == chatSessionGeneration) {
+                channelUserRelationship.value = rel
+                evaluateChatRestriction(targetLogin, currentChatChannelName)
+            }
+        }
+    }
+
+    private fun evaluateChatRestriction(channelLogin: String?, channelName: String?) {
+        val currentRoomState = roomState.value
+        val relationship = channelUserRelationship.value
+        val userLogin = getKickAccountLogin()
+        val isLoggedIn = !userLogin.isNullOrBlank() && com.github.andreyasadchy.xtra.util.AuthStateHelper.isKickLoggedIn(applicationContext)
+
+        if (isLoggedIn && (isFetchingUserRelationship || relationship == null)) {
+            // Relationship still loading, or the last fetch failed (e.g. mid WiFi-to-data
+            // switch) and came back null. A missing relationship must never be read as
+            // "not following" — defer the restriction until a fetch succeeds.
+            return
+        }
+
+        val restriction: ChatRestriction? = when {
+            relationship?.isBanned == true -> {
+                val reason = relationship.banReason?.takeIf { it.isNotBlank() }
+                val msg = if (reason != null) {
+                    applicationContext.getString(R.string.chat_banned_with_reason, reason)
+                } else {
+                    applicationContext.getString(R.string.chat_banned)
+                }
+                ChatRestriction(
+                    reason = KickChatSendErrorMapper.Reason.FORBIDDEN,
+                    message = msg,
+                    inputHint = applicationContext.getString(R.string.chat_banned)
+                )
+            }
+            relationship?.isModerator == true || relationship?.isChannelOwner == true -> {
+                null
+            }
+            currentRoomState?.subs == "1" && (relationship?.subscribedFor ?: 0) <= 0 -> {
+                ChatRestriction(
+                    reason = KickChatSendErrorMapper.Reason.SUBSCRIBERS_ONLY,
+                    message = applicationContext.getString(R.string.irc_notice_msg_subsonly),
+                    inputHint = applicationContext.getString(R.string.chat_mode_subs_only)
+                )
+            }
+            currentRoomState?.followers != null && currentRoomState.followers != "-1" -> {
+                val reqMinutes = currentRoomState.followers.toIntOrNull() ?: 0
+                val reqDurationSeconds = (reqMinutes * 60).toString()
+                val reqDurationStr = KickApiHelper.getDurationFromSeconds(applicationContext, reqDurationSeconds) ?: "${reqMinutes}m"
+                if (!isLoggedIn || relationship?.followingSince.isNullOrBlank()) {
+                    val msg = if (reqMinutes > 0) {
+                        applicationContext.getString(R.string.irc_notice_msg_followersonly, reqDurationStr)
+                    } else {
+                        applicationContext.getString(R.string.irc_notice_msg_followersonly_zero)
+                    }
+                    val hint = if (reqMinutes > 0) {
+                        applicationContext.getString(R.string.chat_mode_followers_for, reqDurationStr)
+                    } else {
+                        applicationContext.getString(R.string.chat_mode_followers_only)
+                    }
+                    ChatRestriction(
+                        reason = KickChatSendErrorMapper.Reason.FOLLOWERS_ONLY,
+                        message = msg,
+                        inputHint = hint
+                    )
+                } else {
+                    val followedAtMs = KickApiHelper.parseIso8601DateUTC(relationship.followingSince)
+                    if (followedAtMs != null && reqMinutes > 0) {
+                        // Clock skew can make followingSince land in the future; a negative
+                        // elapsed would fabricate a "wait even longer" restriction.
+                        val elapsedMinutes = (((System.currentTimeMillis() - followedAtMs) / 60000L).toInt()).coerceAtLeast(0)
+                        if (elapsedMinutes < reqMinutes) {
+                            val remainingMinutes = reqMinutes - elapsedMinutes
+                            val remainingSeconds = (remainingMinutes * 60).toString()
+                            val remainingDurationStr = KickApiHelper.getDurationFromSeconds(applicationContext, remainingSeconds) ?: "${remainingMinutes}m"
+                            val elapsedSeconds = (elapsedMinutes * 60).toString()
+                            val elapsedDurationStr = KickApiHelper.getDurationFromSeconds(applicationContext, elapsedSeconds) ?: "${elapsedMinutes}m"
+                            val msg = applicationContext.getString(R.string.irc_notice_msg_followersonly_followed, reqDurationStr, elapsedDurationStr)
+                            val hint = applicationContext.getString(R.string.kick_chat_send_followers_wait, remainingDurationStr)
+                            ChatRestriction(
+                                reason = KickChatSendErrorMapper.Reason.FOLLOWERS_ONLY,
+                                message = msg,
+                                inputHint = hint
+                            )
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                }
+            }
+            currentRoomState?.emote == "1" -> {
+                ChatRestriction(
+                    reason = KickChatSendErrorMapper.Reason.EMOTES_ONLY,
+                    message = applicationContext.getString(R.string.irc_notice_msg_emoteonly),
+                    inputHint = applicationContext.getString(R.string.room_emote)
+                )
+            }
+            else -> null
+        }
+
+        chatRestriction.value = restriction
+        if (restriction != null && restriction.message != lastEmittedRestrictionMessage) {
+            lastEmittedRestrictionMessage = restriction.message
+            viewModelScope.launch {
+                onMessage(ChatMessage(systemMsg = restriction.message))
+            }
+        } else if (restriction == null) {
+            lastEmittedRestrictionMessage = null
+        }
+    }
+
+    private fun loadKickInitialRoomStateIfNeeded(channelId: String?, channelLogin: String?, forceRefresh: Boolean = false) {
+        if (channelLogin.isNullOrBlank()) {
+            return
+        }
+        if (!forceRefresh && kickInitialRoomStateLoaded && roomState.value != null) {
+            return
+        }
+        kickInitialRoomStateLoaded = true
+        val sessionGeneration = chatSessionGeneration
+        viewModelScope.launch {
+            runCatching { kickRepository.getInitialRoomState(channelLogin, channelId) }.getOrNull()?.let {
+                if (sessionGeneration == chatSessionGeneration) {
+                    roomState.value = it
+                    evaluateChatRestriction(channelLogin, currentChatChannelName)
+                }
+            }
+        }
+    }
+
+    private fun buildMutedUserKeys(users: List<com.github.andreyasadchy.xtra.model.ui.MutedChatUser>): Set<String> {
+        return buildSet {
+            users.forEach { user ->
+                user.userId?.trim()?.takeIf { it.isNotEmpty() }?.let { add("id:$it") }
+                user.userLogin?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }?.let { add("login:$it") }
+                user.userName?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }?.let { add("name:$it") }
+            }
+        }
+    }
+
+    private fun buildAccountMutedUserKeys(users: List<com.github.andreyasadchy.xtra.model.ui.KickMutedUser>): Set<String> {
+        return buildSet {
+            users.forEach { user ->
+                user.id.trim().takeIf { it.isNotEmpty() }?.let { add("id:$it") }
+                user.username?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }?.let {
+                    add("login:$it")
+                    add("name:$it")
+                }
+            }
+        }
+    }
+
+    private fun isMutedUser(userId: String?, userLogin: String?, userName: String?): Boolean {
+        return isMutedUserByKeys(userId, userLogin, userName, mutedUserKeys) ||
+            isMutedUserByKeys(userId, userLogin, userName, accountMutedUserKeys)
+    }
+
+    private fun isMutedUserByKeys(
+        userId: String?,
+        userLogin: String?,
+        userName: String?,
+        keys: Set<String>,
+    ): Boolean {
+        if (keys.isEmpty()) return false
+        return (!userId.isNullOrBlank() && keys.contains("id:$userId")) ||
+            (!userLogin.isNullOrBlank() && keys.contains("login:${userLogin.lowercase(Locale.ROOT)}")) ||
+            (!userName.isNullOrBlank() && keys.contains("name:${userName.lowercase(Locale.ROOT)}"))
+    }
+
+    private fun isMutedMessage(message: ChatMessage): Boolean {
+        return isMutedUser(message.userId, message.userLogin, message.userName)
+    }
+
+    private suspend fun rebuildVisibleMessages() {
+        synchronized(rawChatMessages) {
+            synchronized(chatMessages) {
+                chatMessages.clear()
+                chatMessages.addAll(rawChatMessages.filterNot(::isMutedMessage))
+            }
+        }
+        refreshMessages.emit(Unit)
+    }
+
+    fun startLive(networkLibrary: String?, channelId: String?, channelLogin: String?, channelName: String?, streamId: String?) {
+        if (kickChatJob == null && channelLogin != null) {
+            messageLimit = applicationContext.prefs().getInt(C.CHAT_LIMIT, 600)
+            this.streamId = streamId
+            kickLivePollingFallbackActive = false
+            kickInitialRoomStateLoaded = false
+            synchronized(channelBadges) {
+                channelBadges.clear()
+            }
+            synchronized(globalBadges) {
+                globalBadges.clear()
+            }
+            currentChatChannelName = channelName
+            currentChatChannelLogin = channelLogin
+            loadKickUserRelationship(channelLogin, channelName)
+            startLiveChat(channelId, channelLogin)
+            addChatter(channelName)
+            loadEmotes(channelId, channelLogin)
+            if (applicationContext.prefs().getBoolean(C.CHAT_RECENT, true)) {
+                loadRecentMessages(networkLibrary, channelLogin, channelId)
+            }
+            val isLoggedIn = com.github.andreyasadchy.xtra.util.AuthStateHelper.isKickLoggedIn(applicationContext)
+            if (isLoggedIn) {
+                loadUserEmotes(channelId)
+                loadActiveChatters(channelId, channelLogin)
+            }
+        }
+    }
+
+    fun startReplay(
+        channelId: String?,
+        channelLogin: String?,
+        chatUrl: String? = null,
+        videoId: String? = null,
+        startTime: Int = 0,
+        getCurrentPosition: () -> Long?,
+        getCurrentSpeed: () -> Float?,
+        kickReplayFallback: Boolean = false,
+        kickReplayStartTime: String? = null,
+        kickReplayUrl: String? = null,
+        isClipReplay: Boolean = false,
+        isPlaybackPlaying: () -> Boolean = { true },
+    ) {
+        if (chatReplayManagerLocal == null) {
+            messageLimit = applicationContext.prefs().getInt(C.CHAT_LIMIT, 600)
+            kickInitialRoomStateLoaded = false
+            if (chatUrl == null) {
+                synchronized(channelBadges) {
+                    channelBadges.clear()
+                }
+                synchronized(globalBadges) {
+                    globalBadges.clear()
+                }
+            }
+            // Replay chat (downloaded VOD or network replay) must not adopt the
+            // channel's current LIVE room state — a followers-only notice from today's
+            // live stream has no meaning over a past VOD.
+            if (chatUrl == null && videoId == null && !kickReplayFallback) {
+                loadKickInitialRoomStateIfNeeded(channelId, channelLogin)
+            }
+            startReplayChat(startTime, chatUrl, getCurrentPosition, getCurrentSpeed, channelId, channelLogin, kickReplayFallback, kickReplayStartTime, kickReplayUrl, isClipReplay, isPlaybackPlaying)
+            if (videoId != null || kickReplayFallback) {
+                loadEmotes(channelId, channelLogin)
+            }
+        }
+    }
+
+    fun resumeLive(channelId: String?, channelLogin: String?) {
+        if (channelLogin != null && autoReconnect && !kickLivePollingFallbackActive && chatReadJob?.isActive != true) {
+            val wasDisconnected = lastLiveDisconnectElapsedRealtimeMs > 0L
+            val disconnectDurationMs = if (wasDisconnected) {
+                SystemClock.elapsedRealtime() - lastLiveDisconnectElapsedRealtimeMs
+            } else 0L
+            lastLiveDisconnectElapsedRealtimeMs = 0L
+            if (wasDisconnected && disconnectDurationMs > LIVE_STALE_RESUME_THRESHOLD_MS) {
+                viewModelScope.launch {
+                    clearChatMessages()
+                    startLiveChat(channelId, channelLogin)
+                    if (applicationContext.prefs().getBoolean(C.CHAT_RECENT, true)) {
+                        val networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, "OkHttp")
+                        loadRecentMessages(networkLibrary, channelLogin, channelId)
+                    }
+                }
+            } else {
+                startLiveChat(channelId, channelLogin)
+            }
+        }
+    }
+
+    fun resumeReplay(
+        channelId: String?,
+        channelLogin: String?,
+        chatUrl: String?,
+        startTime: Int,
+        getCurrentPosition: () -> Long?,
+        getCurrentSpeed: () -> Float?,
+        kickReplayFallback: Boolean = false,
+        kickReplayStartTime: String? = null,
+        kickReplayUrl: String? = null,
+        isClipReplay: Boolean = false,
+        isPlaybackPlaying: () -> Boolean = { true },
+    ) {
+        if (kickReplayFallback) {
+            val sessionStartTimeMs = kickReplayFallbackStartTimeMs
+                ?: kickReplayStartTime?.let { KickApiHelper.parseIso8601DateUTC(it) }
+                ?: 0L
+            val sessionKey = "$channelId|$sessionStartTimeMs"
+            if (kickChatJob?.isActive != true) {
+                if (kickReplayFallbackEnabled && kickReplaySessionKey == sessionKey) {
+                    val currentPos = kickReplayLastPlaybackPositionMs ?: getCurrentPosition()?.coerceAtLeast(0L)
+                    startReplayChatLoad(seekPosition = currentPos, forceNewSession = false)
+                } else {
+                    startReplayChat(startTime, chatUrl, getCurrentPosition, getCurrentSpeed, channelId, channelLogin, true, kickReplayStartTime, kickReplayUrl, isClipReplay, isPlaybackPlaying)
+                }
+            }
+            return
+        }
+        if (chatReplayManagerLocal?.isActive == false) {
+            startReplayChat(startTime, chatUrl, getCurrentPosition, getCurrentSpeed, channelId, channelLogin, kickReplayFallback, kickReplayStartTime, kickReplayUrl, isClipReplay, isPlaybackPlaying)
+        }
+    }
+
+    override fun onCleared() {
+        stopLiveChat()
+        stopReplayChat()
+        pollSecondsLeft.value = null
+        pollTimer?.cancel()
+        currentPrediction = null
+        latestPrediction.value = null
+        predictionSecondsLeft.value = null
+        predictionTimerJob?.cancel()
+    }
+
+    private fun loadEmotes(channelId: String?, channelLogin: String?) {
+        channelStvEmoteLoadJob?.cancel()
+        nativeEmoteLoadJob?.cancel()
+        globalStvEmoteLoadJob?.cancel()
+        currentKickEmoteChannelLogin = channelLogin?.trim()?.lowercase(Locale.ROOT)
+        val networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, "OkHttp")
+        val animateGifs = applicationContext.prefs().getBoolean(C.ANIMATED_EMOTES, true)
+        val useWebp = applicationContext.prefs().getBoolean(C.CHAT_USE_WEBP, true)
+        synchronized(thirdPartyEmotes) {
+            if (chatReplayManagerLocal == null && thirdPartyEmotes.none { it.localData != null }) {
+                thirdPartyEmotes.clear()
+            }
+        }
+        kickEmoteGroups.value = emptyList()
+        if (!channelLogin.isNullOrBlank()) {
+            nativeEmoteLoadJob = viewModelScope.launch {
+                suspend fun publish(groups: List<KickRepository.KickEmoteGroup>) {
+                    kickEmoteGroups.value = groups
+                    val emotes = groups.flatMap { it.emotes }
+                    if (emotes.isNotEmpty()) {
+                        appendToThirdPartyEmotes(emotes)
+                        appendToAutoCompleteList(emotes)
+                        appendToAllEmotes(emotes.mapNotNull { it.name })
+                        reloadMessages.value = true
+                        thirdPartyEmotesUpdated.emit(Unit)
+                    }
+                }
+                try {
+                    val subscriberAccess = async {
+                        runCatching { kickRepository.canAccessKickSubscriberEmotes(channelLogin) }.getOrElse {
+                            if (it is CancellationException) throw it
+                            false
+                        }
+                    }
+                    val publicGroups = kickRepository.loadKickNativeEmoteGroups(channelLogin, includeCurrentChannelSubscriberEmotes = false)
+                    publish(publicGroups)
+                    if (isKickRecentChatDebugEnabled()) {
+                        Log.d("KickRecentChat", "public Kick emote groups channel=$channelLogin count=${publicGroups.size}")
+                    }
+                    if (subscriberAccess.await()) {
+                        val subscriberGroups = kickRepository.loadKickNativeEmoteGroups(channelLogin, includeCurrentChannelSubscriberEmotes = true)
+                        if (subscriberGroups != publicGroups) publish(subscriberGroups)
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                }
+            }
+        }
+        synchronized(globalBadges) {
+            if (chatReplayManagerLocal == null && globalBadges.none { it.localData != null }) {
+                globalBadges.clear()
+            }
+        }
+        synchronized(channelBadges) {
+            if (chatReplayManagerLocal == null && channelBadges.none { it.localData != null }) {
+                channelBadges.clear()
+            }
+        }
+        if (applicationContext.prefs().getBoolean(C.CHAT_ENABLE_STV, true)) {
+            val saved = savedGlobalStvEmotes
+            if (!saved.isNullOrEmpty()) {
+                appendToThirdPartyEmotes(saved)
+                if (!reloadMessages.value) {
+                    reloadMessages.value = true
+                }
+                viewModelScope.launch {
+                    thirdPartyEmotesUpdated.emit(Unit)
+                }
+                appendToAutoCompleteList(saved)
+                appendToAllEmotes(saved.mapNotNull { it.name })
+            } else {
+                globalStvEmoteLoadJob = viewModelScope.launch {
+                    val cached = playerRepository.loadCachedGlobalStvEmotes(useWebp)
+                    if (cached.isNotEmpty()) {
+                        applyStvEmotes(cached, Emote.GLOBAL_STV)
+                        if (isKickRecentChatDebugEnabled()) {
+                            Log.d("KickRecentChat", "global 7TV cache emotes=${cached.size}")
+                        }
+                    }
+                    val refreshed = playerRepository.loadGlobalStvEmotes(networkLibrary, useWebp)
+                    savedGlobalStvEmotes = refreshed.ifEmpty { cached }
+                    if (refreshed.isNotEmpty() && !sameStvEmotes(cached, refreshed)) {
+                        applyStvEmotes(refreshed, Emote.GLOBAL_STV)
+                    }
+                }
+            }
+            if (!channelId.isNullOrBlank()) {
+                channelStvEmoteLoadJob = viewModelScope.launch {
+                    val started = SystemClock.elapsedRealtime()
+                    val revision = channelStvEmoteRevision
+                    val cachedBroadcasterId = channelLogin?.let { kickRepository.getCachedChannel(it)?.userId }
+                        ?.toString()?.takeUnless { it == channelId }
+                    val cached = playerRepository.loadCachedStvChannelEmotes(channelId, useWebp)
+                        ?: cachedBroadcasterId?.let { playerRepository.loadCachedStvChannelEmotes(it, useWebp) }
+                    if (cached != null && revision == channelStvEmoteRevision) {
+                        applyChannelStvEmotes(cached.first, cached.second)
+                        if (isKickRecentChatDebugEnabled()) {
+                            Log.d("KickRecentChat", "7TV cache channel=$channelLogin emotes=${cached.second.size} elapsedMs=${SystemClock.elapsedRealtime() - started}")
+                        }
+                    }
+                    val refreshed = loadStvChannelEmotes(networkLibrary, channelId, channelLogin, useWebp)
+                    if (revision == channelStvEmoteRevision &&
+                        (refreshed.first != null || refreshed.second.isNotEmpty()) &&
+                        (cached == null || cached.first != refreshed.first || !sameStvEmotes(cached.second, refreshed.second))
+                    ) {
+                        applyChannelStvEmotes(refreshed.first, refreshed.second)
+                        if (isKickRecentChatDebugEnabled()) {
+                            Log.d("KickRecentChat", "7TV refresh channel=$channelLogin emotes=${refreshed.second.size} elapsedMs=${SystemClock.elapsedRealtime() - started}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sameStvEmotes(cached: List<Emote>, refreshed: List<Emote>): Boolean {
+        if (cached.size != refreshed.size) return false
+        return cached.indices.all { i ->
+            val before = cached[i]
+            val after = refreshed[i]
+            before.name == after.name && before.url1x == after.url1x && before.url2x == after.url2x &&
+                before.url3x == after.url3x && before.url4x == after.url4x && before.format == after.format &&
+                before.isAnimated == after.isAnimated && before.isOverlayEmote == after.isOverlayEmote
+        }
+    }
+
+    private suspend fun applyChannelStvEmotes(setId: String?, emotes: List<Emote>) {
+        channelStvEmoteSetId = setId
+        applyStvEmotes(emotes, Emote.CHANNEL_STV)
+    }
+
+    private suspend fun applyStvEmotes(emotes: List<Emote>, source: Int) {
+        synchronized(thirdPartyEmotes) {
+            thirdPartyEmotes.removeAll { it.source == source && it.localData == null }
+            appendToThirdPartyEmotes(emotes)
+        }
+        synchronized(autoCompleteList) {
+            autoCompleteList.removeAll { it is Emote && it.source == source && it.localData == null }
+            appendToAutoCompleteList(emotes)
+        }
+        appendToAllEmotes(emotes.mapNotNull { it.name })
+        reloadMessages.value = true
+        thirdPartyEmotesUpdated.emit(Unit)
+        StvEmotePrefetcher.prefetch(applicationContext, viewModelScope, emotes)
+    }
+
+    private fun appendToAutoCompleteList(items: Collection<Any?>) {
+        if (items.isEmpty()) return
+        synchronized(autoCompleteList) {
+            val existing = autoCompleteList.toHashSet()
+            items.forEach {
+                if (it != null && existing.add(it)) {
+                    autoCompleteList.add(it)
+                }
+            }
+        }
+    }
+
+    private fun appendToAllEmotes(names: Collection<String?>) {
+        if (names.isEmpty()) return
+        synchronized(allEmotes) {
+            names.forEach { name ->
+                if (!name.isNullOrBlank()) {
+                    allEmotes.add(name)
+                }
+            }
+        }
+    }
+
+    private fun appendToThirdPartyEmotes(emotes: Collection<Emote>) {
+        if (emotes.isEmpty()) return
+        synchronized(thirdPartyEmotes) {
+            val existingNames = thirdPartyEmotes.mapNotNullTo(hashSetOf()) { it.name }
+            var addedAny = false
+            for (emote in emotes) {
+                val name = emote.name
+                if (name != null && existingNames.add(name)) {
+                    thirdPartyEmotes.add(emote)
+                    addedAny = true
+                }
+            }
+            if (addedAny) {
+                thirdPartyEmotes.sortBy { it.source }
+            }
+        }
+    }
+
+    fun getPrimaryKickEmoteGroup(): KickRepository.KickEmoteGroup? {
+        val currentLogin = currentKickEmoteChannelLogin ?: return kickEmoteGroups.value.firstOrNull()
+        return kickEmoteGroups.value.firstOrNull { group ->
+            group.id.equals(currentLogin, ignoreCase = true)
+        } ?: kickEmoteGroups.value.firstOrNull()
+    }
+
+    fun getCurrentKickEmoteGroup(): KickRepository.KickEmoteGroup? {
+        val currentLogin = currentKickEmoteChannelLogin ?: return null
+        return kickEmoteGroups.value.firstOrNull { group ->
+            group.id.equals(currentLogin, ignoreCase = true)
+        }
+    }
+
+    fun getSevenTvEmotes(): List<Emote> {
+        val personalEmotes = userStvEmoteSetId?.let { setId ->
+            synchronized(personalEmoteSets) {
+                personalEmoteSets[setId]
+            }
+        } ?: emptyList()
+        return (personalEmotes + synchronized(thirdPartyEmotes) {
+            thirdPartyEmotes.filter { it.thirdParty }
+        }).distinctBy { it.name }
+    }
+
+    private fun getEmoteLookupMap(): Map<String, Emote> {
+        val userEmotesCopy = synchronized(userEmotes) { userEmotes.toList() }
+        return ChatEmotePickerUtils.buildEmoteLookupMap(
+            userEmotes = userEmotesCopy,
+            kickEmoteGroups = kickEmoteGroups.value,
+            sevenTvEmotes = getSevenTvEmotes(),
+        )
+    }
+
+    fun getResolvedRecentEmotes(recentEmotes: List<RecentEmote>): List<Emote> =
+        ChatEmotePickerUtils.resolveRecentEmotes(recentEmotes, getEmoteLookupMap())
+
+    fun getEmotePickerSections(recentEmotes: List<RecentEmote>, query: String): List<EmotePickerSection> =
+        ChatEmotePickerUtils.buildEmotePickerSections(
+            context = applicationContext,
+            resolvedRecentEmotes = if (query.isBlank()) getResolvedRecentEmotes(recentEmotes) else emptyList(),
+            kickEmoteGroups = kickEmoteGroups.value,
+            currentKickGroup = getCurrentKickEmoteGroup(),
+            sevenTvEmotes = getSevenTvEmotes(),
+            query = query,
+        )
+
+    /**
+     * Kick has no per-user emote set endpoint, so this only clears whatever a previous
+     * session left behind. The Twitch loader that used to follow was unreachable.
+     */
+    private fun loadUserEmotes(channelId: String?) {
+        synchronized(userEmotes) {
+            userEmotes.clear()
+        }
+        loadedUserEmotes = false
+    }
+
+    fun loadRecentEmotes() {
+        viewModelScope.launch {
+            hasRecentEmotes.value = playerRepository.loadRecentEmotes().isNotEmpty()
+        }
+    }
+
+    fun getEmoteBytes(chatUrl: String, localData: Pair<Long, Int>): ByteArray? {
+        if (localData.first < 0 || localData.second !in 1..(8 * 1024 * 1024)) {
+            return null
+        }
+        return runCatching {
+            (if (chatUrl.toUri().scheme == ContentResolver.SCHEME_CONTENT) {
+                applicationContext.contentResolver.openInputStream(chatUrl.toUri())?.bufferedReader()
+            } else {
+                FileInputStream(File(chatUrl)).bufferedReader()
+            })?.use { fileReader ->
+                val buffer = CharArray(localData.second)
+                var remaining = localData.first
+                while (remaining > 0) {
+                    val skipped = fileReader.skip(remaining)
+                    if (skipped > 0) remaining -= skipped
+                    else if (fileReader.read() == -1) return null
+                    else remaining--
+                }
+                var offset = 0
+                while (offset < buffer.size) {
+                    val count = fileReader.read(buffer, offset, buffer.size - offset)
+                    if (count == -1) return null
+                    offset += count
+                }
+                Base64.decode(buffer.concatToString(), Base64.NO_WRAP or Base64.NO_PADDING)
+            }
+        }.getOrNull()
+    }
+
+    fun reloadEmotes(channelId: String?, channelLogin: String?) {
+        savedGlobalBadges = null
+        savedGlobalStvEmotes = null
+        // An explicit reload must refetch 7TV, not replay the memory cache's
+        // 6h global / 60min channel TTLs.
+        playerRepository.clearStvMemoryCache()
+        loadEmotes(channelId, channelLogin)
+    }
+
+    fun loadRecentMessages(networkLibrary: String?, channelLogin: String, channelId: String?): Job {
+        recentMessagesJob?.cancel()
+        return viewModelScope.launch {
+            val debugKickRealtimeChat = isKickRecentChatDebugEnabled()
+            try {
+                val list = if (!channelId.isNullOrBlank()) {
+                    val kickMessageSources = resolveKickMessageSources(channelId, channelLogin)
+                    if (debugKickRealtimeChat) {
+                        Log.d("KickRecentChat", "preload start channelId=$channelId channelLogin=$channelLogin sources=$kickMessageSources")
+                    }
+                    val verifiedSource = kickRepository.getCachedChannel(channelLogin)?.id?.toString()
+                    val liveHistorySources = verifiedSource?.let { listOf(it) } ?: kickMessageSources.distinct()
+                    if (debugKickRealtimeChat) {
+                        Log.d(
+                            "KickRecentChat",
+                            "preload live history primary channelId=$channelId channelLogin=$channelLogin sources=$liveHistorySources"
+                        )
+                    }
+                    val fetchedMessages = fetchKickLiveHistoryMessages(
+                        messageSources = liveHistorySources,
+                        channelId = channelId,
+                        channelLogin = channelLogin,
+                        acceptVerifiedEmpty = true,
+                    ) ?: run {
+                        if (debugKickRealtimeChat) {
+                            Log.d(
+                                "KickRecentChat",
+                                "preload recent fallback channelId=$channelId channelLogin=$channelLogin sources=$kickMessageSources"
+                            )
+                        }
+                        fetchKickMessages(
+                            messageSources = liveHistorySources,
+                            channelId = channelId,
+                            channelLogin = channelLogin
+                        ).ifEmpty {
+                            val historyStartTime = formatIso8601Utc(
+                                System.currentTimeMillis() - 5L * 60L * 1000L
+                            )
+                            if (debugKickRealtimeChat) {
+                                Log.d("KickRecentChat", "preload history fallback channelId=$channelId channelLogin=$channelLogin start=$historyStartTime")
+                            }
+                            fetchKickHistoryMessages(
+                                messageSources = kickMessageSources,
+                                startTime = historyStartTime,
+                                channelId = channelId,
+                                channelLogin = channelLogin,
+                                debugPhase = "live_preload",
+                                maxPages = 2
+                            )
+                        }
+                    }
+                    val displayMessages = buildKickDisplayMessages(fetchedMessages)
+                    if (debugKickRealtimeChat) {
+                        Log.w(
+                            "KickRecentChat",
+                            "preload result channelId=$channelId channelLogin=$channelLogin fetched=${fetchedMessages.size} display=${displayMessages.size}"
+                        )
+                    }
+                    if (debugKickRealtimeChat) {
+                        Log.d(
+                            "KickRecentChat",
+                            "sources=$kickMessageSources fetched=${fetchedMessages.size} display=${displayMessages.size} channelId=$channelId channelLogin=$channelLogin"
+                        )
+                    }
+                    displayMessages
+                        .onEach { message ->
+                            if (!message.isReply) {
+                                message.id?.let { id ->
+                                    synchronized(kickMessageIds) {
+                                        kickMessageIds.add(id)
+                                    }
+                                }
+                            }
+                        }
+                        .toMutableList()
+                } else emptyList()
+                if (list.isNotEmpty()) {
+                    synchronized(rawChatMessages) {
+                        val left = messageLimit - rawChatMessages.size
+                        if (left > 0) {
+                            val items = list.takeLast(left)
+                            rawChatMessages.addAll(0, items)
+                            val visibleItems = items.filterNot(::isMutedMessage)
+                            synchronized(chatMessages) {
+                                chatMessages.addAll(0, visibleItems)
+                                Pair(visibleItems, chatMessages.lastIndex)
+                            }
+                        } else null
+                    }.let {
+                        if (it != null && it.first.isNotEmpty()) {
+                            if (debugKickRealtimeChat) {
+                                Log.w(
+                                    "KickRecentChat",
+                                    "preload emit channelId=$channelId channelLogin=$channelLogin added=${it.first.size} total=${synchronized(chatMessages) { chatMessages.size }}"
+                                )
+                            }
+                            if (debugKickRealtimeChat) {
+                                Log.d(
+                                    "KickRecentChat",
+                                    "emit added=${it.first.size} lastIndex=${it.second} total=${synchronized(chatMessages) { chatMessages.size }}"
+                                )
+                            }
+                            addMessages.emit(it)
+                        }
+                    }
+                } else if (debugKickRealtimeChat) {
+                    Log.d("KickRecentChat", "no recent messages emitted for channelId=$channelId channelLogin=$channelLogin")
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (debugKickRealtimeChat) {
+                    Log.w("KickRecentChat", "loadRecentMessages failed channelId=$channelId channelLogin=$channelLogin", e)
+                }
+            }
+        }.also { recentMessagesJob = it }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun clearAddMessagesReplay() {
+        addMessages.resetReplayCache()
+    }
+
+    private suspend fun resolveKickMessageSources(channelId: String, channelLogin: String): List<String> {
+        val channel = runCatching { kickRepository.getChannel(channelLogin) }.getOrNull()
+            ?: runCatching { kickRepository.getChannel(channelId) }.getOrNull()
+        val resolvedChatroomIds = linkedSetOf<String>().apply {
+            getCachedKickRealtimeChatroomId(channelId, channelLogin)?.let(::add)
+            if (channel?.id == null) {
+                runCatching { kickRepository.resolveDedicatedChatroomCandidates(channelLogin) }.getOrNull().orEmpty().forEach(::add)
+            }
+            kickRepository.getChatroomId(channel ?: return@apply)?.takeIf { it.isNotBlank() }?.let(::add)
+        }
+        return LinkedHashSet<String>().apply {
+            channel?.id?.toString()?.takeIf { it.isNotBlank() }?.let(::add)
+            getCachedKickPreferredMessageSource(channelId, channelLogin)?.let(::add)
+            addAll(resolvedChatroomIds)
+            channel?.userId?.toString()?.takeIf { it.isNotBlank() }?.let(::add)
+            channel?.user?.id?.toString()?.takeIf { it.isNotBlank() }?.let(::add)
+            add(channelId)
+            add(channelLogin)
+        }.filter { it.isNotBlank() }
+    }
+
+    private fun getKickRealtimeChatroomPreferenceKeys(channelId: String?, channelLogin: String?): List<String> {
+        return buildList {
+            channelId?.trim()?.takeIf { it.isNotBlank() }?.let { add("$kickRealtimeChatroomIdPrefix:id:${it.lowercase(Locale.ROOT)}") }
+            channelLogin?.trim()?.takeIf { it.isNotBlank() }?.let { add("$kickRealtimeChatroomIdPrefix:login:${it.lowercase(Locale.ROOT)}") }
+        }
+    }
+
+    private fun getCachedKickRealtimeChatroomId(channelId: String?, channelLogin: String?): String? {
+        val prefs = applicationContext.prefs()
+        return getKickRealtimeChatroomPreferenceKeys(channelId, channelLogin)
+            .asSequence()
+            .mapNotNull { key -> prefs.getString(key, null)?.trim() }
+            .firstOrNull { it.isNotBlank() }
+    }
+
+    private fun cacheKickRealtimeChatroomId(chatroomId: String, channelId: String?, channelLogin: String?) {
+        val normalizedChatroomId = chatroomId.trim()
+        if (normalizedChatroomId.isBlank()) {
+            return
+        }
+        val keys = getKickRealtimeChatroomPreferenceKeys(channelId, channelLogin)
+        if (keys.isEmpty()) {
+            return
+        }
+        applicationContext.prefs().edit().apply {
+            keys.forEach { key -> putString(key, normalizedChatroomId) }
+        }.apply()
+    }
+
+    private fun getKickMessageSourcePreferenceKeys(channelId: String?, channelLogin: String?): List<String> {
+        return buildList {
+            channelId?.trim()?.takeIf { it.isNotBlank() }?.let { add("$kickPreferredMessageSourcePrefix:id:${it.lowercase(Locale.ROOT)}") }
+            channelLogin?.trim()?.takeIf { it.isNotBlank() }?.let { add("$kickPreferredMessageSourcePrefix:login:${it.lowercase(Locale.ROOT)}") }
+        }
+    }
+
+    private fun getCachedKickPreferredMessageSource(channelId: String?, channelLogin: String?): String? {
+        val prefs = applicationContext.prefs()
+        return getKickMessageSourcePreferenceKeys(channelId, channelLogin)
+            .asSequence()
+            .mapNotNull { key -> prefs.getString(key, null)?.trim() }
+            .firstOrNull { it.isNotBlank() }
+    }
+
+    private fun cacheKickPreferredMessageSource(source: String, channelId: String?, channelLogin: String?) {
+        val normalizedSource = source.trim()
+        if (normalizedSource.isBlank()) {
+            return
+        }
+        val keys = getKickMessageSourcePreferenceKeys(channelId, channelLogin)
+        if (keys.isEmpty()) {
+            return
+        }
+        val prefs = applicationContext.prefs()
+        prefs.edit().apply {
+            keys.forEach { key -> putString(key, normalizedSource) }
+        }.apply()
+    }
+
+    private suspend fun resolveKickRealtimeChatroomId(
+        channelId: String,
+        channelLogin: String,
+        confirmedChatroomId: String? = null,
+    ): String {
+        val login = channelLogin.trim().lowercase(Locale.ROOT)
+        val verifiedKey = if (login.isNotEmpty()) "login:$login" else "id:$channelId"
+        if (confirmedChatroomId != null) {
+            verifiedKickChatroomIds[verifiedKey] = SystemClock.elapsedRealtime() to confirmedChatroomId
+            cacheKickRealtimeChatroomId(confirmedChatroomId, channelId, channelLogin)
+            return confirmedChatroomId
+        }
+        verifiedKickChatroomIds[verifiedKey]?.let { (verifiedAt, id) ->
+            if (SystemClock.elapsedRealtime() - verifiedAt <= 5 * 60_000L) return id
+        }
+        val cached = getCachedKickRealtimeChatroomId(channelId, channelLogin)
+        val fresh = runCatching { kickRepository.resolveDedicatedChatroomCandidates(channelLogin) }.getOrNull().orEmpty().firstOrNull()
+            ?: runCatching { kickRepository.resolveDedicatedChatroomCandidates(channelId) }.getOrNull().orEmpty().firstOrNull()
+            ?: runCatching { kickRepository.getChannel(channelLogin) }.getOrNull()?.let(kickRepository::getChatroomId)
+        // Prefer a freshly resolved dedicated chatroom id: a cached value may be a
+        // poisoned fallback (channel/user id cached after a transient failure).
+        // Subscribing to chatrooms.{channelId}.v2 yields zero messages (e.g. Asmongold
+        // channel 13809 vs chatroom 13808), which presents as "no incoming chat"
+        // on one device while another device with a correct cache works fine.
+        val resolvedChatroomId = fresh?.takeIf { it.isNotBlank() }
+            ?: cached?.takeIf { it.isNotBlank() && !it.equals(channelId, ignoreCase = true) }
+            ?: cached?.takeIf { it.isNotBlank() }
+            ?: channelId
+        cacheKickRealtimeChatroomId(resolvedChatroomId, channelId, channelLogin)
+        return resolvedChatroomId
+    }
+
+    private suspend fun resolveKickBroadcasterUserId(channelId: String?, channelLogin: String?): Long? {
+        val channelIdValue = channelId?.trim().takeUnless { it.isNullOrBlank() }
+        val channelLoginValue = channelLogin?.trim().takeUnless { it.isNullOrBlank() }
+        val candidates = linkedSetOf<String>().apply {
+            channelLoginValue?.let(::add)
+            channelIdValue?.let(::add)
+        }
+        candidates.forEach { candidate ->
+            kickBroadcasterUserIds[candidate]?.let { return it }
+            val resolved = try {
+                kickRepository.getChannel(candidate).userId
+            } catch (_: Exception) {
+                null
+            }
+            if (resolved != null) {
+                kickBroadcasterUserIds[candidate] = resolved
+                channelIdValue?.let { kickBroadcasterUserIds[it] = resolved }
+                channelLoginValue?.let { kickBroadcasterUserIds[it] = resolved }
+                return resolved
+            }
+        }
+        return null
+    }
+
+    private suspend fun getKickAccessTokenForChatSend(
+        forceRefresh: Boolean = false,
+        propagateFailure: Boolean = false,
+    ): String? {
+        if (AuthStateHelper.isKickGoogleSession(applicationContext)) {
+            if (forceRefresh) {
+                return null
+            }
+            val token = applicationContext.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            if (token.isNullOrBlank() && propagateFailure) {
+                throw KickAuthRequestException.HttpFailure(401, synthetic = true)
+            }
+            return token
+        }
+        val networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, "OkHttp")
+        val headers = kickRepository.getKickPublicApiHeadersWithRefresh(
+            networkLibrary = networkLibrary,
+            forceRefresh = forceRefresh,
+            propagateFailure = propagateFailure,
+        )
+        return headers[C.HEADER_TOKEN]
+            ?.removePrefix("Bearer ")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private suspend fun loadStvChannelEmotes(networkLibrary: String?, channelId: String, channelLogin: String?, useWebp: Boolean): Pair<String?, List<Emote>> {
+        val broadcasterId = resolveKickBroadcasterUserId(channelId, channelLogin)?.toString()
+        val candidates = LinkedHashSet<String>().apply {
+            broadcasterId?.let(::add)
+            channelId.trim().takeIf { it.isNotBlank() }?.let(::add)
+            channelLogin?.trim()?.takeIf { it.isNotBlank() }?.let(::add)
+        }
+        for (candidate in candidates) {
+            val result = playerRepository.loadStvEmotes(
+                networkLibrary, candidate, useWebp,
+                preferGraphQl = candidate == broadcasterId,
+                cacheChannelId = channelId,
+                useDiskFallback = false,
+            )
+            if (result.first != null || result.second.isNotEmpty()) return result
+        }
+        return playerRepository.loadCachedStvChannelEmotes(channelId, useWebp) ?: (null to emptyList())
+    }
+
+    private fun addKickInlineEmotes(rawMessage: String?): Boolean {
+        if (rawMessage.isNullOrBlank()) return false
+        val parsed = KICK_INLINE_EMOTE_REGEX.findAll(rawMessage).mapNotNull { match ->
+            val id = match.groupValues.getOrNull(1)?.trim()
+            val name = match.groupValues.getOrNull(2)?.trim()
+            if (!id.isNullOrBlank() && !name.isNullOrBlank()) {
+                Emote(
+                    name = name,
+                    kickId = id,
+                    url1x = "https://files.kick.com/emotes/${id}/fullsize",
+                    url2x = "https://files.kick.com/emotes/${id}/fullsize",
+                    url3x = "https://files.kick.com/emotes/${id}/fullsize",
+                    url4x = "https://files.kick.com/emotes/${id}/fullsize",
+                    format = "gif",
+                    isAnimated = true
+                )
+            } else null
+        }.toList()
+        if (parsed.isEmpty()) return false
+        val added = mutableListOf<Emote>()
+        synchronized(thirdPartyEmotes) {
+            val existingNames = thirdPartyEmotes.mapNotNull { it.name }.toHashSet()
+            parsed.forEach { emote ->
+                val name = emote.name
+                if (name != null && existingNames.add(name)) {
+                    thirdPartyEmotes.add(emote)
+                    added.add(emote)
+                }
+            }
+        }
+        if (added.isEmpty()) return false
+        synchronized(autoCompleteList) {
+            val existingAutocomplete = autoCompleteList.toHashSet()
+            added.forEach { if (existingAutocomplete.add(it)) autoCompleteList.add(it) }
+        }
+        synchronized(allEmotes) {
+            val existingAll = allEmotes.toHashSet()
+            added.forEach { it.name?.let { name -> if (existingAll.add(name)) allEmotes.add(name) } }
+        }
+        return true
+    }
+
+    private data class KickClipEmitStats(
+        val total: Int,
+        val emitted: Int,
+        val deduped: Int,
+    )
+
+    private data class KickClipQueueStats(
+        val total: Int,
+        val queued: Int,
+        val alreadyEmitted: Int,
+        val alreadyQueued: Int,
+    )
+
+    private data class KickRealtimeMessage(
+        val eventName: String?,
+        val message: KickMessage,
+        val aiModerated: Boolean = false,
+    )
+
+    private fun isKickReplayChatDebugEnabled(): Boolean {
+        return BuildConfig.DEBUG && applicationContext.prefs().getBoolean(C.DEBUG_KICK_CLIP_CHAT, false)
+    }
+
+    private fun isKickRecentChatDebugEnabled(): Boolean {
+        if (!BuildConfig.DEBUG) {
+            return false
+        }
+        val prefs = applicationContext.prefs()
+        return prefs.getBoolean(C.DEBUG_KICK_REALTIME_CHAT, false) || prefs.getBoolean(C.DEBUG_KICK_CLIP_CHAT, false)
+    }
+
+    private inline fun logKickReplayChat(stage: String, sessionKey: String?, message: () -> String) {
+        if (!isKickReplayChatDebugEnabled()) return
+        Log.i(kickReplayChatDebugTag, "stage=$stage session=${sessionKey ?: "-"} ${message()}")
+    }
+
+    private fun messageRangeSummary(messages: List<ChatMessage>): String {
+        if (messages.isEmpty()) return "range=empty"
+        return "range=${messages.firstOrNull()?.timestamp ?: "null"}..${messages.lastOrNull()?.timestamp ?: "null"}"
+    }
+
+    private fun kickMessageKey(message: ChatMessage): String {
+        if (message.isReply) {
+            val parentId = message.replyParent?.id ?: message.reply?.threadParentId
+            return "reply:${parentId ?: "unknown"}:${message.reply?.userLogin}:${message.reply?.message}"
+        }
+        return message.id ?: "${message.timestamp}:${message.userName}:${message.message}"
+    }
+
+    private fun findReplyParentMessage(reply: Reply?, additionalMessages: List<ChatMessage> = emptyList()): ChatMessage? {
+        val threadParentId = reply?.threadParentId?.takeIf { it.isNotBlank() } ?: return null
+        return additionalMessages
+            .asReversed()
+            .firstOrNull { !it.isReply && it.id == threadParentId }
+            ?: synchronized(chatMessages) {
+                chatMessages
+                    .asReversed()
+                    .firstOrNull { !it.isReply && it.id == threadParentId }
+            }
+    }
+
+    private fun buildReplyPreviewMessage(
+        message: ChatMessage,
+        additionalMessages: List<ChatMessage> = emptyList(),
+        replyParent: ChatMessage? = findReplyParentMessage(message.reply, additionalMessages),
+    ): ChatMessage? {
+        val reply = message.reply?.takeIf { !it.threadParentId.isNullOrBlank() } ?: return null
+        val previewMessage = replyParent?.message ?: reply.message ?: replyParent?.systemMsg ?: return null
+        val previewEmotes = replyParent?.emotes ?: reply.emotes
+        val effectiveReplyParent = replyParent ?: ChatMessage(
+            id = reply.threadParentId,
+            userLogin = reply.userLogin,
+            userName = reply.userName,
+            message = previewMessage,
+            emotes = previewEmotes,
+            timestamp = message.timestamp,
+        )
+        val previewReply = Reply(
+            threadParentId = reply.threadParentId,
+            userLogin = effectiveReplyParent.userLogin,
+            userName = effectiveReplyParent.userName,
+            message = previewMessage,
+            emotes = previewEmotes,
+        )
+        return ChatMessage(
+            reply = previewReply,
+            isReply = true,
+            replyParent = effectiveReplyParent,
+            emotes = previewEmotes,
+            timestamp = message.timestamp,
+            fullMsg = message.fullMsg
+        )
+    }
+
+    private fun buildKickDisplayMessages(messages: List<ChatMessage>): List<ChatMessage> {
+        val parentsById = LinkedHashMap<String, ChatMessage>()
+        synchronized(chatMessages) {
+            for (msg in chatMessages) {
+                val id = msg.id
+                if (!msg.isReply && id != null) {
+                    parentsById[id] = msg
+                }
+            }
+        }
+        for (msg in messages) {
+            val id = msg.id
+            if (!msg.isReply && id != null) {
+                parentsById[id] = msg
+            }
+        }
+        return buildList {
+            messages.forEach { message ->
+                buildReplyPreviewMessage(message, replyParent = parentsById[message.reply?.threadParentId])?.let(::add)
+                add(message)
+            }
+        }
+    }
+
+    private fun filterKickThreadMessages(messages: List<ChatMessage>, selectedMessage: ChatMessage, threadParentId: String): List<ChatMessage> {
+        val sorted = messages
+            .filter { !it.isReply }
+            .sortedBy { it.timestamp ?: Long.MAX_VALUE }
+        if (sorted.isEmpty()) return emptyList()
+        val knownIds = linkedSetOf(threadParentId).apply {
+            selectedMessage.id?.let(::add)
+            selectedMessage.reply?.threadParentId?.let(::add)
+        }
+        val addedKeys = linkedSetOf<String>()
+        val threadMessages = mutableListOf<ChatMessage>()
+        var changed: Boolean
+        do {
+            changed = false
+            sorted.forEach { message ->
+                val include = message.id == threadParentId ||
+                    message.id == selectedMessage.id ||
+                    message.reply?.threadParentId?.let { it in knownIds } == true
+                if (!include) return@forEach
+                val key = kickMessageKey(message)
+                if (!addedKeys.add(key)) return@forEach
+                threadMessages += message
+                message.id?.let { id ->
+                    if (knownIds.add(id)) {
+                        changed = true
+                    }
+                }
+            }
+        } while (changed)
+        return threadMessages
+    }
+
+    private fun resetKickReplayPendingQueue() {
+        kickReplayPendingMessages.clear()
+        kickReplayPendingKeys.clear()
+        kickReplayBucketCounts.clear()
+        kickReplayPacingBucketMs = null
+        kickReplayPacingPerTick = 1
+        kickReplayQueuedThroughMs = null
+    }
+
+    private fun kickReplayPerTickForBucket(bucketTimestampMs: Long): Int {
+        val bucketSize = kickReplayBucketCounts[bucketTimestampMs] ?: 0
+        return ChatReplayPacing.perTickRelease(bucketSize, kickReplayEmitIntervalMs)
+    }
+
+    private fun queueKickReplayMessages(messages: List<ChatMessage>, minAllowedTimestampMs: Long? = null): KickClipQueueStats {
+        var queued = 0
+        var alreadyEmitted = 0
+        var alreadyQueued = 0
+        messages.forEach { message ->
+            if (minAllowedTimestampMs != null && message.timestamp != null && message.timestamp < minAllowedTimestampMs) {
+                return@forEach
+            }
+            val key = kickMessageKey(message)
+            val seen = synchronized(kickMessageIds) { kickMessageIds.contains(key) }
+            if (seen) {
+                alreadyEmitted += 1
+                return@forEach
+            }
+            if (!kickReplayPendingKeys.add(key)) {
+                alreadyQueued += 1
+                return@forEach
+            }
+            kickReplayPendingMessages.offer(message)
+            message.timestamp?.let { timestamp ->
+                kickReplayBucketCounts[timestamp] = (kickReplayBucketCounts[timestamp] ?: 0) + 1
+                if (timestamp > (kickReplayQueuedThroughMs ?: Long.MIN_VALUE)) {
+                    kickReplayQueuedThroughMs = timestamp
+                }
+            }
+            queued += 1
+        }
+        return KickClipQueueStats(
+            total = messages.size,
+            queued = queued,
+            alreadyEmitted = alreadyEmitted,
+            alreadyQueued = alreadyQueued
+        )
+    }
+
+    private suspend fun emitDueKickReplayMessages(cutoffTimestampMs: Long, replayStartTimeMs: Long): KickClipEmitStats {
+        if (kickReplayPendingMessages.isEmpty()) {
+            return KickClipEmitStats(total = 0, emitted = 0, deduped = 0)
+        }
+        // Kick reports comment times as whole seconds, so every message from the same second falls
+        // due on the same tick. Releasing the whole bucket at once is what made replay lurch a
+        // screenful at a time and scroll most of it past unread; spread it over the ticks that
+        // cover that second instead. Buckets more than kickReplayCatchupThresholdMs behind the
+        // playhead are a backlog from a preload or seek and still go out smoothly paced.
+        val headTimestamp = kickReplayPendingMessages.peek()?.timestamp
+        val paced = headTimestamp != null &&
+            cutoffTimestampMs - headTimestamp <= kickReplayCatchupThresholdMs
+        val perTick = if (paced) {
+            if (headTimestamp != kickReplayPacingBucketMs) {
+                kickReplayPacingBucketMs = headTimestamp
+                kickReplayPacingPerTick = kickReplayPerTickForBucket(headTimestamp)
+            }
+            kickReplayPacingPerTick
+        } else {
+            kickReplayBacklogReleasePerTick
+        }
+
+        val due = mutableListOf<ChatMessage>()
+        while (kickReplayPendingMessages.isNotEmpty() && due.size < perTick) {
+            val next = kickReplayPendingMessages.peek() ?: break
+            val nextTimestamp = next.timestamp
+            if (nextTimestamp != null && nextTimestamp > cutoffTimestampMs) {
+                break
+            }
+            // Deliberately not stopping at a bucket boundary. Doing that drained a second in
+            // about six ticks and then idled until the next second came into range, which read
+            // as a pause on every cycle. Flowing straight into the next eligible bucket keeps
+            // the stream continuous; the release rate is re-derived below when the bucket
+            // changes, so a busier second still gets a bigger allowance.
+            if (paced && nextTimestamp != null && nextTimestamp != kickReplayPacingBucketMs) {
+                kickReplayPacingBucketMs = nextTimestamp
+                kickReplayPacingPerTick = kickReplayPerTickForBucket(nextTimestamp)
+            }
+            kickReplayPendingMessages.poll()
+            nextTimestamp?.let { timestamp ->
+                val remaining = (kickReplayBucketCounts[timestamp] ?: 1) - 1
+                if (remaining == 0) kickReplayBucketCounts.remove(timestamp) else kickReplayBucketCounts[timestamp] = remaining
+            }
+            kickReplayPendingKeys.remove(kickMessageKey(next))
+            due += next
+        }
+        if (due.isEmpty()) {
+            return KickClipEmitStats(total = 0, emitted = 0, deduped = 0)
+        }
+        return emitKickMessages(due, replayStartTimeMs)
+    }
+
+    private fun mapKickMessages(rawMessages: List<KickMessage>, chatScopeId: String? = null): List<ChatMessage> {
+        val nameDisplay = applicationContext.prefs().getString(C.UI_NAME_DISPLAY, "1")
+        val showClearMsg = applicationContext.prefs().getBoolean(C.CHAT_SHOW_CLEARMSG, true)
+        val showClearChat = applicationContext.prefs().getBoolean(C.CHAT_SHOW_CLEARCHAT, true)
+        val mappedMessages = mutableListOf<ChatMessage>()
+        rawMessages.forEach { rawMessage ->
+            val chatMessage = kickRepository.toChatMessage(rawMessage, chatScopeId = chatScopeId)
+            when {
+                kickRepository.isKickSingleMessageDelete(rawMessage) -> {
+                    if (!showClearMsg) {
+                        return@forEach
+                    }
+                    val targetId = kickRepository.getKickModerationTargetMessageId(rawMessage)
+                    val deletedMessageIndex = targetId?.let { id -> mappedMessages.indexOfLast { matchesTargetMessageId(it.id, id) } } ?: -1
+                    val deletedMessage = when {
+                        deletedMessageIndex != -1 -> createDeletedMessage(mappedMessages[deletedMessageIndex]).also { mappedMessages[deletedMessageIndex] = it }
+                        else -> targetId?.let { id ->
+                            synchronized(chatMessages) {
+                                chatMessages.findLast { matchesTargetMessageId(it.id, id) }
+                            }
+                        }
+                    }
+                    if (deletedMessageIndex != -1) {
+                        return@forEach
+                    }
+                    val hasUserOrContent = !chatMessage.userName.isNullOrBlank() ||
+                        !chatMessage.userLogin.isNullOrBlank() ||
+                        !chatMessage.message.isNullOrBlank()
+                    if (deletedMessage != null) {
+                        mappedMessages += getClearMessage(chatMessage, deletedMessage, nameDisplay)
+                    } else if (hasUserOrContent) {
+                        mappedMessages += getClearMessage(chatMessage, null, nameDisplay)
+                    }
+                }
+                chatMessage.msgId == "kick_moderation" -> {
+                    if (showClearChat) {
+                        mappedMessages += chatMessage
+                    }
+                }
+                !chatMessage.message.isNullOrBlank() || !chatMessage.systemMsg.isNullOrBlank() -> {
+                    mappedMessages += chatMessage
+                }
+            }
+        }
+        return mappedMessages
+    }
+
+    private suspend fun fetchKickMessages(
+        messageSources: List<String>,
+        channelId: String? = null,
+        channelLogin: String? = null
+    ): List<ChatMessage> {
+        val debugKickRealtimeChat = BuildConfig.DEBUG && applicationContext.prefs().getBoolean(C.DEBUG_KICK_REALTIME_CHAT, false)
+        val resolvedScope = currentKickChatroomId ?: channelLogin?.let { "login:$it" } ?: channelId?.let { "channel:$it" }
+        for (source in messageSources) {
+            try {
+                val response = kickRepository.getRecentMessages(source)
+                val rawMessages = response.messages
+                val rawCount = rawMessages.size
+                val messages = mapKickMessages(rawMessages, resolvedScope ?: source)
+                    .sortedBy { it.timestamp }
+                if (debugKickRealtimeChat) {
+                    Log.d("KickRecentChat", "source=$source rawCount=$rawCount mappedCount=${messages.size}")
+                }
+                if (rawCount == 0) {
+                    continue
+                }
+                var newKickEmotesAdded = false
+                messages.forEach { message ->
+                    if (addKickInlineEmotes(message.fullMsg)) {
+                        newKickEmotesAdded = true
+                    }
+                }
+                if (newKickEmotesAdded) {
+                    synchronized(thirdPartyEmotes) {
+                        thirdPartyEmotes.sortBy { it.source }
+                    }
+                    if (!reloadMessages.value) {
+                        reloadMessages.value = true
+                    }
+                    thirdPartyEmotesUpdated.emit(Unit)
+                }
+                if (messages.isNotEmpty()) {
+                    cacheKickPreferredMessageSource(source, channelId, channelLogin)
+                    return messages
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (debugKickRealtimeChat) {
+                    Log.d("KickRecentChat", "source=$source fetch failed", e)
+                }
+            }
+        }
+        return emptyList()
+    }
+
+    private suspend fun fetchKickHistoryMessages(
+        messageSources: List<String>,
+        startTime: String,
+        channelId: String? = null,
+        channelLogin: String? = null,
+        debugSessionKey: String? = null,
+        debugPhase: String = "timeline",
+        maxPages: Int = 1,
+        throwOnTotalFailure: Boolean = false,
+        initialCursor: String? = null,
+        minTimestampMs: Long? = null,
+    ): List<ChatMessage> {
+        var lastError: Exception? = null
+        var hadSuccessfulResponse = false
+        for (source in messageSources) {
+            try {
+                val collected = mutableListOf<ChatMessage>()
+                var newKickEmotesAdded = false
+                var cursor: String? = initialCursor
+                var page = 0
+                val seenCursors = mutableSetOf<String>()
+                do {
+                    val requestCursor = cursor
+                    val requestId = kickReplayChatRequestSeq.incrementAndGet()
+                    logKickReplayChat(
+                        stage = "request",
+                        sessionKey = debugSessionKey
+                    ) {
+                        "id=$requestId phase=$debugPhase source=$source startTime=$startTime cursor=${requestCursor ?: "-"} page=${page + 1}"
+                    }
+                    val response = kickRepository.getChatHistory(source, startTime, requestCursor)
+                    hadSuccessfulResponse = true
+                    val rawMessages = response.messages
+                    val rawCount = rawMessages.size
+                    val messages = mapKickMessages(rawMessages, currentKickChatroomId ?: currentChatChannelLogin?.let { "login:$it" } ?: "channel:$source")
+                        .sortedBy { it.timestamp }
+                    logKickReplayChat(
+                        stage = "response",
+                        sessionKey = debugSessionKey
+                    ) {
+                        "id=$requestId phase=$debugPhase source=$source raw=$rawCount mapped=${messages.size} cursor=${response.cursor ?: "-"} page=${page + 1} ${messageRangeSummary(messages)}"
+                    }
+                    messages.forEach { message ->
+                        if (addKickInlineEmotes(message.fullMsg)) {
+                            newKickEmotesAdded = true
+                        }
+                    }
+                    collected += messages
+                    cursor = response.cursor?.takeIf { it.isNotBlank() && it != requestCursor && seenCursors.add(it) }
+                    page += 1
+                } while (shouldFetchKickHistoryPage(cursor, minTimestampMs) && page < maxPages && collected.size < kickReplayPreloadMaxMessages)
+                if (newKickEmotesAdded) {
+                    synchronized(thirdPartyEmotes) {
+                        thirdPartyEmotes.sortBy { it.source }
+                    }
+                    if (!reloadMessages.value) {
+                        reloadMessages.value = true
+                    }
+                    thirdPartyEmotesUpdated.emit(Unit)
+                }
+                val dedupedMessages = collected
+                    .distinctBy(::kickMessageKey)
+                    .sortedBy { it.timestamp }
+                if (dedupedMessages.isNotEmpty()) {
+                    cacheKickPreferredMessageSource(source, channelId, channelLogin)
+                    return dedupedMessages
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                logKickReplayChat(
+                    stage = "request_error",
+                    sessionKey = debugSessionKey
+                ) {
+                    "phase=$debugPhase source=$source error=${e::class.java.simpleName}:${e.message}"
+                }
+                lastError = e
+            }
+        }
+        if (hadSuccessfulResponse || !throwOnTotalFailure) {
+            return emptyList()
+        }
+        if (lastError != null) {
+            throw lastError
+        }
+        return emptyList()
+    }
+
+    private suspend fun fetchKickPreloadHistoryMessages(
+        messageSources: List<String>,
+        playbackTimestampMs: Long,
+        channelId: String,
+        channelLogin: String,
+        debugSessionKey: String,
+        maxPages: Int,
+    ): List<ChatMessage> {
+        val syntheticCursor = (playbackTimestampMs * 1000L).toString()
+        var messages = filterKickPreloadMessages(
+            fetchKickHistoryMessages(
+                messageSources = messageSources,
+                startTime = "",
+                channelId = channelId,
+                channelLogin = channelLogin,
+                debugSessionKey = debugSessionKey,
+                debugPhase = "preload_fast",
+                maxPages = maxPages,
+                initialCursor = syntheticCursor,
+                minTimestampMs = playbackTimestampMs - kickReplayPreloadWindowMs,
+            ),
+            playbackTimestampMs = playbackTimestampMs,
+            maxMessages = kickReplayPreloadMaxMessages
+        )
+
+        if (messages.isEmpty()) {
+            val fallbackStartTime = formatIso8601Utc((playbackTimestampMs - kickReplayPreloadWindowMs).coerceAtLeast(0L))
+            logKickReplayChat(stage = "preload_fast_fallback", sessionKey = debugSessionKey) {
+                "fallback to startTime=$fallbackStartTime"
+            }
+            messages = filterKickPreloadMessages(
+                fetchKickHistoryMessages(
+                    messageSources = messageSources,
+                    startTime = fallbackStartTime,
+                    channelId = channelId,
+                    channelLogin = channelLogin,
+                    debugSessionKey = debugSessionKey,
+                    debugPhase = "preload_fallback",
+                    maxPages = maxPages,
+                    minTimestampMs = playbackTimestampMs - kickReplayPreloadWindowMs,
+                ),
+                playbackTimestampMs = playbackTimestampMs,
+                maxMessages = kickReplayPreloadMaxMessages
+            )
+        }
+
+        logKickReplayChat(stage = "preload_fast", sessionKey = debugSessionKey) {
+            "${messageRangeSummary(messages)} total=${messages.size}"
+        }
+        return messages
+    }
+
+    private suspend fun fetchKickLiveHistoryMessages(
+        messageSources: List<String>,
+        channelId: String? = null,
+        channelLogin: String? = null,
+        acceptVerifiedEmpty: Boolean = false,
+    ): List<ChatMessage>? {
+        val debugKickRealtimeChat = isKickRecentChatDebugEnabled()
+        val verifiedSource = channelLogin?.let { kickRepository.getCachedChannel(it)?.id?.toString() }
+        for (source in messageSources) {
+            try {
+                val response = kickRepository.getLiveChatHistory(source)
+                val rawMessages = response.messages
+                val rawCount = rawMessages.size
+                val messages = mapKickMessages(rawMessages, currentKickChatroomId ?: currentChatChannelLogin?.let { "login:$it" } ?: "channel:$source")
+                    .sortedBy { it.timestamp }
+                if (debugKickRealtimeChat) {
+                    Log.d(
+                        "KickRecentChat",
+                        "live history source=$source rawCount=$rawCount mappedCount=${messages.size}"
+                    )
+                }
+                if (rawCount == 0) {
+                    if (acceptVerifiedEmpty && source == verifiedSource) return emptyList()
+                    continue
+                }
+                var newKickEmotesAdded = false
+                messages.forEach { message ->
+                    if (addKickInlineEmotes(message.fullMsg)) {
+                        newKickEmotesAdded = true
+                    }
+                }
+                if (newKickEmotesAdded) {
+                    synchronized(thirdPartyEmotes) {
+                        thirdPartyEmotes.sortBy { it.source }
+                    }
+                    if (!reloadMessages.value) {
+                        reloadMessages.value = true
+                    }
+                    thirdPartyEmotesUpdated.emit(Unit)
+                }
+                if (messages.isNotEmpty()) {
+                    cacheKickPreferredMessageSource(source, channelId, channelLogin)
+                    return messages
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (debugKickRealtimeChat) {
+                    Log.d("KickRecentChat", "live history source=$source fetch failed", e)
+                }
+            }
+        }
+        return null
+    }
+
+    suspend fun loadKickReplyThreadHistory(
+        channelId: String?,
+        channelLogin: String?,
+        selectedMessage: ChatMessage,
+        historyStartTimeMs: Long,
+    ): List<ChatMessage> {
+        if (channelLogin.isNullOrBlank()) {
+            return emptyList()
+        }
+        val threadParentId = selectedMessage.reply?.threadParentId ?: selectedMessage.id ?: return emptyList()
+        val resolvedChannelId = channelId?.takeIf { it.isNotBlank() }
+            ?: kickRepository.getChannel(channelLogin).id?.toString()
+            ?: return emptyList()
+        val messageSources = resolveKickMessageSources(resolvedChannelId, channelLogin)
+        val historyMessages = fetchKickMessages(
+            messageSources = messageSources,
+            channelId = resolvedChannelId,
+            channelLogin = channelLogin
+        ).ifEmpty {
+            fetchKickLiveHistoryMessages(
+                messageSources = messageSources,
+                channelId = resolvedChannelId,
+                channelLogin = channelLogin
+            ).orEmpty().ifEmpty {
+                fetchKickHistoryMessages(
+                    messageSources = messageSources,
+                    startTime = formatIso8601Utc(historyStartTimeMs.coerceAtLeast(0L)),
+                    channelId = resolvedChannelId,
+                    channelLogin = channelLogin,
+                    debugPhase = "reply_thread"
+                )
+            }
+        }
+        return filterKickThreadMessages(historyMessages, selectedMessage, threadParentId)
+    }
+
+    /**
+     * Appends [messages] as one block, reported with a single [appendMessages] emission.
+     *
+     * For backlogs: the history that fills the screen after a seek or at the start of a session.
+     * Pushing those through [onMessage] one at a time makes the list insert and scroll to the
+     * bottom once per message, so the whole backlog visibly scrolls past - several screenfuls of
+     * chat racing by - instead of simply already being there when the video resumes.
+     */
+    private suspend fun appendChatMessagesInBulk(messages: List<ChatMessage>, replaceMessages: Boolean = false) {
+        if (messages.isEmpty() && !replaceMessages) return
+        val appended = synchronized(rawChatMessages) {
+            if (replaceMessages) clearChatBuffers(rawChatMessages, chatMessages)
+            val left = messageLimit - rawChatMessages.size
+            if (left > 0) {
+                val items = messages.takeLast(left)
+                rawChatMessages.addAll(items)
+                val visibleItems = items.filterNot(::isMutedMessage)
+                synchronized(chatMessages) {
+                    val insertStart = chatMessages.size
+                    chatMessages.addAll(visibleItems)
+                    ChatListParityUtils.ensureVisualParitySlots(chatMessages)
+                    visibleItems to insertStart
+                }
+            } else null
+        }
+        if (replaceMessages) {
+            refreshMessages.emit(Unit)
+        } else {
+            appended?.takeIf { it.first.isNotEmpty() }?.let { appendMessages.emit(it) }
+        }
+    }
+
+    /**
+     * @param asBulk route the surviving messages through [appendChatMessagesInBulk] instead of
+     *   emitting them one by one. Use for backlogs, never for messages arriving in step with
+     *   playback - those need to appear individually to read as a live stream of chat.
+     */
+    private suspend fun emitKickMessages(
+        messages: List<ChatMessage>,
+        replayStartTimeMs: Long? = null,
+        asBulk: Boolean = false,
+        replaceMessages: Boolean = false,
+    ): KickClipEmitStats {
+        var emitted = 0
+        var deduped = 0
+        val bulk = if (asBulk) mutableListOf<ChatMessage>() else null
+        val replayGeneration = replayStartTimeMs?.let { kickReplayGeneration.get() }
+        messages.forEach { message ->
+            val key = message.id ?: "${message.timestamp}:${message.userName}:${message.message}"
+            val shouldEmit = synchronized(kickMessageIds) {
+                val isNew = kickMessageIds.add(key)
+                if (kickMessageIds.size > 5000) {
+                    kickMessageIds.iterator().apply {
+                        if (hasNext()) {
+                            next()
+                            remove()
+                        }
+                    }
+                }
+                isNew
+            }
+            if (shouldEmit) {
+                val displayMessage = if (replayStartTimeMs != null) {
+                    message.withRelativeReplayTimestamp(replayStartTimeMs)
+                } else {
+                    message
+                }
+                val effectiveMessage = if (!displayMessage.isDeleted && isMessageIdDeleted(displayMessage.id)) {
+                    createDeletedMessage(displayMessage)
+                } else {
+                    displayMessage
+                }
+                if (bulk != null) {
+                    buildReplyPreviewMessage(effectiveMessage)?.let { bulk += it }
+                    bulk += effectiveMessage
+                } else {
+                    if (replayStartTimeMs != null) ChatReplayPacing.awaitPlayback(kickReplayIsPlaying)
+                    buildReplyPreviewMessage(effectiveMessage)?.let { onMessage(it, replayGeneration) }
+                    if (replayStartTimeMs != null) ChatReplayPacing.awaitPlayback(kickReplayIsPlaying)
+                    onMessage(effectiveMessage, replayGeneration)
+                }
+                addChatter(effectiveMessage.userName)
+                emitted += 1
+            } else {
+                deduped += 1
+            }
+        }
+        if (bulk != null) {
+            appendChatMessagesInBulk(bulk, replaceMessages)
+        }
+        return KickClipEmitStats(
+            total = messages.size,
+            emitted = emitted,
+            deduped = deduped
+        )
+    }
+
+    /**
+     * Builds the room-mode change notice from Kick's full-state chatroom update event.
+     * Returns null for partial events, the state baseline, or when no chat mode changed,
+     * so the message exists only when Kick itself confirmed the change.
+     */
+    private fun roomStateChangeMessage(eventName: String?, previous: RoomState?, updated: RoomState): ChatMessage? {
+        if (eventName?.contains("ChatroomUpdatedEvent", ignoreCase = true) != true) return null
+        if (previous == null || !hasRoomModeChange(previous, updated)) return null
+        val modes = roomModeStatuses(updated).joinToString(" • ").ifBlank {
+            applicationContext.getString(R.string.chat_modes_none)
+        }
+        return ChatMessage(
+            id = "kick_room_modes:" + System.currentTimeMillis(),
+            systemMsg = applicationContext.getString(R.string.chat_modes_updated, modes),
+        )
+    }
+
+    private fun hasRoomModeChange(previous: RoomState, updated: RoomState): Boolean {
+        return (updated.slow != null && updated.slow != previous.slow) ||
+            (updated.followers != null && updated.followers != previous.followers) ||
+            (updated.subs != null && updated.subs != previous.subs) ||
+            (updated.emote != null && updated.emote != previous.emote) ||
+            (updated.unique != null && updated.unique != previous.unique)
+    }
+
+    // Mirrors the header badge semantics from ChatFragment.buildRoomModeBadgeText.
+    private fun roomModeStatuses(roomState: RoomState): List<String> {
+        val statuses = mutableListOf<String>()
+        if (roomState.slow != null && roomState.slow != "0") {
+            statuses += applicationContext.getString(
+                R.string.chat_mode_slow,
+                KickApiHelper.getDurationFromSeconds(applicationContext, roomState.slow)
+            )
+        }
+        when (roomState.followers) {
+            null, "-1" -> Unit
+            "0" -> statuses += applicationContext.getString(R.string.chat_mode_followers_only)
+            else -> statuses += applicationContext.getString(
+                R.string.chat_mode_followers_for,
+                KickApiHelper.getDurationFromSeconds(applicationContext, (roomState.followers.toInt() * 60).toString())
+            )
+        }
+        if (roomState.subs == "1") statuses += applicationContext.getString(R.string.chat_mode_subs_only)
+        if (roomState.emote == "1") statuses += applicationContext.getString(R.string.chat_mode_emote_only)
+        if (roomState.unique == "1") statuses += applicationContext.getString(R.string.chat_mode_unique)
+        return statuses
+    }
+
+    private fun ChatMessage.withRelativeReplayTimestamp(replayStartTimeMs: Long): ChatMessage {
+        val relativeTimestamp = timestamp?.let { (it - replayStartTimeMs).coerceAtLeast(0L) }
+        return copyContent(timestamp = relativeTimestamp)
+    }
+
+    private suspend fun clearChatMessages(): Int {
+        val size = clearChatBuffers(rawChatMessages, chatMessages)
+        if (size > 0) {
+            removeMessages.emit(size)
+        }
+        return size
+    }
+
+    private fun seedKickMessageIdsFromCurrentMessages() {
+        synchronized(kickMessageIds) {
+            kickMessageIds.clear()
+            synchronized(rawChatMessages) {
+                rawChatMessages.forEach { message ->
+                    val key = message.id ?: "${message.timestamp}:${message.userName}:${message.message}"
+                    kickMessageIds.add(key)
+                }
+            }
+            while (kickMessageIds.size > 5000) {
+                kickMessageIds.iterator().apply {
+                    if (hasNext()) {
+                        next()
+                        remove()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun markIntentionalChatDisconnect() {
+        intentionalChatDisconnectUntilMs = SystemClock.elapsedRealtime() + 5_000L
+    }
+
+    private fun shouldSuppressIntentionalChatDisconnect(message: String?): Boolean {
+        if (SystemClock.elapsedRealtime() > intentionalChatDisconnectUntilMs) {
+            return false
+        }
+        val normalized = message?.lowercase(Locale.ROOT).orEmpty()
+        return normalized.contains("software caused connection abort") ||
+            normalized.contains("socket closed") ||
+            normalized.contains("connection reset") ||
+            normalized.contains("broken pipe")
+    }
+
+    private fun startKickReplayChat(
+        channelId: String,
+        channelLogin: String,
+        channelName: String?,
+        replayStartTimeMs: Long,
+        kickReplayUrl: String?,
+        getCurrentPosition: () -> Long?,
+        showClipStartMarker: Boolean = true,
+        forceNewSession: Boolean = false,
+        seekPosition: Long? = null
+    ) {
+        val previousPlaybackPositionMs = kickReplayLastPlaybackPositionMs
+        val currentPlaybackPositionMs = seekPosition
+            ?: (getCurrentPosition()?.coerceAtLeast(0L)?.takeIf { it > 0L } ?: previousPlaybackPositionMs ?: 0L)
+        val sessionKey = "$channelId|$replayStartTimeMs"
+        val isSeek = isKickReplaySeek(currentPlaybackPositionMs, previousPlaybackPositionMs)
+        val isNewSession = forceNewSession || isSeek || kickReplaySessionKey != sessionKey
+        logKickReplayChat(stage = "session_start", sessionKey = sessionKey) {
+            "channelId=$channelId channelLogin=$channelLogin replayStartMs=$replayStartTimeMs " +
+                "isNewSession=$isNewSession currentPositionMs=$currentPlaybackPositionMs previousPositionMs=$previousPlaybackPositionMs " +
+                "isSeek=$isSeek forceNewSession=$forceNewSession"
+        }
+        val isDifferentSession = kickReplaySessionKey != sessionKey
+        if (isDifferentSession) {
+            kickReplayMessageSources = null
+            kickReplayResolvedStartTimeMs = null
+        }
+        kickReplaySessionKey = sessionKey
+        kickReplayLastPlaybackPositionMs = currentPlaybackPositionMs
+        stopLiveChat()
+        resetKickReplayPendingQueue()
+        if (isNewSession) {
+            synchronized(kickMessageIds) {
+                kickMessageIds.clear()
+            }
+        } else {
+            seedKickMessageIdsFromCurrentMessages()
+        }
+        addChatter(channelName)
+        val myGeneration = kickReplayGeneration.incrementAndGet()
+        kickChatJob?.cancel()
+        kickChatJob = viewModelScope.launch {
+            fun ensureCurrentGeneration() {
+                if (myGeneration != kickReplayGeneration.get()) throw CancellationException()
+            }
+            val jobStartElapsedMs = SystemClock.elapsedRealtime()
+            ensureCurrentGeneration()
+            val messageSources = async {
+                kickReplayMessageSources ?: resolveKickMessageSources(channelId, channelLogin)
+                    .map { it.trim() }
+                    .filter { source -> source.isNotBlank() && source.all(Char::isDigit) }
+                    .ifEmpty { listOf(channelId.trim()) }
+            }
+            val resolvedReplayStartTimeMs = kickReplayResolvedStartTimeMs ?: runCatching {
+                kickReplayUrl?.let { clipUrl -> kickRepository.getClipPlaylistStartTimeMs(clipUrl) }
+            }.getOrNull()?.also { kickReplayResolvedStartTimeMs = it }
+            val effectiveReplayStartTimeMs = resolvedReplayStartTimeMs ?: replayStartTimeMs
+            if (resolvedReplayStartTimeMs != null && resolvedReplayStartTimeMs != replayStartTimeMs) {
+                logKickReplayChat(stage = "replay_start_override", sessionKey = sessionKey) {
+                    "from=$replayStartTimeMs to=$resolvedReplayStartTimeMs clipUrl=$kickReplayUrl"
+                }
+            }
+            val initialPlaybackPositionMs = if (seekPosition != null) {
+                currentPlaybackPositionMs
+            } else {
+                resolveInitialKickReplayPlaybackPosition(
+                    currentPlaybackPositionMs = currentPlaybackPositionMs,
+                    getCurrentPosition = getCurrentPosition,
+                    sessionKey = sessionKey
+                )
+            }
+            val initialPlaybackTimestampMs = effectiveReplayStartTimeMs + initialPlaybackPositionMs
+            
+            val kickMessageSources = messageSources.await()
+            ensureCurrentGeneration()
+            kickReplayMessageSources = kickMessageSources
+            
+            logKickReplayChat(stage = "sources", sessionKey = sessionKey) {
+                "values=${kickMessageSources.joinToString(",")}"
+            }
+            if (isNewSession) {
+                ensureCurrentGeneration()
+                val preloadMessages = try {
+                    fetchKickPreloadHistoryMessages(
+                        messageSources = kickMessageSources,
+                        playbackTimestampMs = initialPlaybackTimestampMs,
+                        channelId = channelId,
+                        channelLogin = channelLogin,
+                        debugSessionKey = sessionKey,
+                        maxPages = 4
+                    )
+                } catch (e: CancellationException) {
+                    logKickReplayChat(stage = "cancelled", sessionKey = sessionKey) {
+                        "phase=preload"
+                    }
+                    throw e
+                } catch (e: Exception) {
+                    logKickReplayChat(stage = "error", sessionKey = sessionKey) {
+                        "phase=preload error=${e::class.java.simpleName}:${e.message}"
+                    }
+                    emptyList()
+                }
+                ensureCurrentGeneration()
+                val initialMessages = preloadMessages.toMutableList()
+                if (showClipStartMarker) {
+                    initialMessages += ChatMessage(
+                        id = "kick_clip_start:$sessionKey",
+                        systemMsg = ContextCompat.getString(applicationContext, R.string.chat_clip_replay_starts)
+                    )
+                    logKickReplayChat(stage = "marker", sessionKey = sessionKey) {
+                        "type=clip_chat_start"
+                    }
+                }
+                val stats = emitKickMessages(initialMessages, effectiveReplayStartTimeMs, asBulk = true, replaceMessages = true)
+                logKickReplayChat(stage = "emit", sessionKey = sessionKey) {
+                    "phase=preload startPositionMs=$initialPlaybackPositionMs playbackTs=$initialPlaybackTimestampMs " +
+                        "${messageRangeSummary(preloadMessages)} total=${stats.total} emitted=${stats.emitted} deduped=${stats.deduped}"
+                }
+            }
+            // Emitting and polling run as separate coroutines on purpose. They used to share one
+            // loop, which awaited fetchKickHistoryMessages inline, so every poll stalled emission
+            // for as long as the request took: chat came out as a few evenly spaced batches and
+            // then a long gap once a second, with the gap being the network round trip. Splitting
+            // them keeps the release cadence at kickReplayEmitIntervalMs regardless of how slow
+            // the timeline request is.
+            //
+            // Both loops touch kickReplayPendingMessages and the pacing state, and both stay on
+            // this scope's main dispatcher, so they interleave only at suspension points - none of
+            // which sit inside the queue reads and writes.
+            var activeSeekAnchorMs: Long? = seekPosition
+            coroutineScope {
+                launch {
+                    while (currentCoroutineContext().isActive) {
+                        try {
+                            ensureCurrentGeneration()
+                            ChatReplayPacing.awaitPlayback(kickReplayIsPlaying, kickReplayEmitIntervalMs)
+                            ensureCurrentGeneration()
+                            val rawPosition = getCurrentPosition()?.coerceAtLeast(0L)
+                            if (rawPosition == null) {
+                                delay(kickReplayEmitIntervalMs)
+                                continue
+                            }
+                            val anchor = activeSeekAnchorMs
+                            val position = if (anchor != null) {
+                                val anchorAgeMs = SystemClock.elapsedRealtime() - jobStartElapsedMs
+                                val resolved = resolveAnchoredReplayPosition(
+                                    rawPositionMs = rawPosition,
+                                    seekAnchorMs = anchor,
+                                    anchorAgeMs = anchorAgeMs
+                                )
+                                if (resolved == rawPosition) {
+                                    activeSeekAnchorMs = null
+                                }
+                                resolved
+                            } else {
+                                rawPosition
+                            }
+                            val previousPosition = kickReplayLastPlaybackPositionMs
+                            kickReplayLastPlaybackPositionMs = position
+                            if (isKickReplaySeek(position, previousPosition)) {
+                                // The explicit seek never arrived: reload from the new playhead
+                                // so a jump cannot leave old messages frozen. This bumps the
+                                // generation, so this loop exits at the ensure below.
+                                startReplayChatLoad(position, forceNewSession = true)
+                                ensureCurrentGeneration()
+                            }
+                            val playbackTimestampMs = effectiveReplayStartTimeMs + position
+                            val dueStats = emitDueKickReplayMessages(playbackTimestampMs + kickReplayEmitLeadMs, effectiveReplayStartTimeMs)
+                            if (dueStats.total > 0) {
+                                logKickReplayChat(stage = "emit_due", sessionKey = sessionKey) {
+                                    "rawPositionMs=$rawPosition positionMs=$position playbackTs=$playbackTimestampMs total=${dueStats.total} emitted=${dueStats.emitted} deduped=${dueStats.deduped} pending=${kickReplayPendingMessages.size}"
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            logKickReplayChat(stage = "cancelled", sessionKey = sessionKey) {
+                                "phase=emit"
+                            }
+                            throw e
+                        } catch (e: Exception) {
+                            logKickReplayChat(stage = "error", sessionKey = sessionKey) {
+                                "phase=emit error=${e::class.java.simpleName}:${e.message}"
+                            }
+                        }
+                        delay(kickReplayEmitIntervalMs)
+                    }
+                }
+                launch {
+                    while (currentCoroutineContext().isActive) {
+                        try {
+                            ensureCurrentGeneration()
+                            ChatReplayPacing.awaitPlayback(kickReplayIsPlaying, kickReplayPollIntervalMs)
+                            ensureCurrentGeneration()
+                            val rawPosition = getCurrentPosition()?.coerceAtLeast(0L)
+                            if (rawPosition == null) {
+                                delay(kickReplayPollIntervalMs)
+                                continue
+                            }
+                            val anchor = activeSeekAnchorMs
+                            val position = if (anchor != null) {
+                                val anchorAgeMs = SystemClock.elapsedRealtime() - jobStartElapsedMs
+                                val resolved = resolveAnchoredReplayPosition(
+                                    rawPositionMs = rawPosition,
+                                    seekAnchorMs = anchor,
+                                    anchorAgeMs = anchorAgeMs
+                                )
+                                if (resolved == rawPosition) {
+                                    activeSeekAnchorMs = null
+                                }
+                                resolved
+                            } else {
+                                rawPosition
+                            }
+                            val playbackTimestampMs = effectiveReplayStartTimeMs + position
+                            // Fetch from the deepest point already buffered rather than from the
+                            // playhead, so each poll extends the buffer instead of re-requesting
+                            // the window we are currently playing out.
+                            val bufferedThroughMs = maxOf(kickReplayQueuedThroughMs ?: playbackTimestampMs, playbackTimestampMs)
+                            val bufferedAheadMs = bufferedThroughMs - playbackTimestampMs
+                            // Rewind one bucket before re-requesting. A page can end part way
+                            // through a second, and if the endpoint treats start_time as exclusive,
+                            // resuming exactly at the last message would drop the rest of that
+                            // second. The overlap costs one redundant second per poll, which
+                            // queueKickReplayMessages already discards by message id.
+                            val fetchFromMs = (bufferedThroughMs - ChatReplayPacing.SPREAD_WINDOW_MS)
+                                .coerceAtLeast(playbackTimestampMs)
+                            val startTime = formatIso8601Utc(fetchFromMs)
+                            logKickReplayChat(stage = "timeline_tick", sessionKey = sessionKey) {
+                                "positionMs=$position startTime=$startTime bufferedAheadMs=$bufferedAheadMs pending=${kickReplayPendingMessages.size}"
+                            }
+                            if (bufferedAheadMs >= kickReplayTargetLookaheadMs) {
+                                // Deep enough already; skipping the request keeps the poll rate off
+                                // Kick's API when there is nothing to gain.
+                                delay(kickReplayPollIntervalMs)
+                                continue
+                            }
+                            val timelineMessages = fetchKickHistoryMessages(
+                                messageSources = kickMessageSources,
+                                startTime = startTime,
+                                channelId = channelId,
+                                channelLogin = channelLogin,
+                                debugSessionKey = sessionKey,
+                                debugPhase = "timeline",
+                                maxPages = kickReplayTimelineMaxPages,
+                                minTimestampMs = playbackTimestampMs,
+                            )
+                            ensureCurrentGeneration()
+                            val queueStats = queueKickReplayMessages(timelineMessages, minAllowedTimestampMs = effectiveReplayStartTimeMs)
+                            if (queueStats.queued > 0 || queueStats.alreadyQueued > 0) {
+                                logKickReplayChat(stage = "queue", sessionKey = sessionKey) {
+                                    "phase=timeline ${messageRangeSummary(timelineMessages)} total=${queueStats.total} queued=${queueStats.queued} alreadyEmitted=${queueStats.alreadyEmitted} alreadyQueued=${queueStats.alreadyQueued} pending=${kickReplayPendingMessages.size}"
+                                }
+                            }
+                            val nextDelay = if (bufferedAheadMs < kickReplayLowBufferThresholdMs && queueStats.queued > 0) {
+                                250L
+                            } else {
+                                kickReplayPollIntervalMs
+                            }
+                            delay(nextDelay)
+                        } catch (e: CancellationException) {
+                            logKickReplayChat(stage = "cancelled", sessionKey = sessionKey) {
+                                "phase=timeline"
+                            }
+                            throw e
+                        } catch (e: Exception) {
+                            logKickReplayChat(stage = "error", sessionKey = sessionKey) {
+                                "phase=timeline error=${e::class.java.simpleName}:${e.message}"
+                            }
+                            delay(kickReplayPollIntervalMs)
+                        }
+                    }
+                }
+            }
+            logKickReplayChat(stage = "session_end", sessionKey = sessionKey) {
+                "reason=job_inactive"
+            }
+        }
+    }
+
+    private fun getClearMessage(
+        chatMessage: ChatMessage,
+        deletedMessage: ChatMessage?,
+        nameDisplay: String?,
+        deletedBy: String? = null,
+    ): ChatMessage {
         val login = deletedMessage?.userLogin ?: chatMessage.userLogin
         val userName = if (deletedMessage?.userName != null && login != null && !login.equals(deletedMessage.userName, true)) {
             when (nameDisplay) {
@@ -1276,16 +2704,29 @@ class ChatViewModel(
         } else {
             deletedMessage?.userName ?: login
         }
-        val message = ContextCompat.getString(applicationContext, R.string.chat_clearmsg).format(userName, deletedMessage?.message ?: chatMessage.message)
+        val deletedText = deletedMessage?.message ?: chatMessage.message
+        val message = if (!deletedBy.isNullOrBlank()) {
+            if (deletedText.isNullOrBlank()) {
+                ContextCompat.getString(applicationContext, R.string.chat_clearmsg_by_generic).format(deletedBy)
+            } else {
+                ContextCompat.getString(applicationContext, R.string.chat_clearmsg_by).format(deletedBy, deletedText)
+            }
+        } else if (userName.isNullOrBlank() && deletedText.isNullOrBlank()) {
+            ContextCompat.getString(applicationContext, R.string.chat_clearmsg_generic)
+        } else {
+            ContextCompat.getString(applicationContext, R.string.chat_clearmsg).format(
+                userName ?: ContextCompat.getString(applicationContext, R.string.pinned_gift_unknown_user),
+                deletedText ?: ""
+            )
+        }
         val messageIndex = message.indexOf(": ") + 2
         return ChatMessage(
-            type = ChatMessage.USER_MESSAGE,
             userId = deletedMessage?.userId,
             userLogin = login,
             userName = deletedMessage?.userName,
             systemMsg = message,
             emotes = deletedMessage?.emotes?.map {
-                TwitchEmote(
+                ChatEmote(
                     id = it.id,
                     begin = it.begin + messageIndex,
                     end = it.end + messageIndex
@@ -1296,543 +2737,386 @@ class ChatViewModel(
         )
     }
 
-    data class StreamWatchMetadata(
-        val streamId: String?,
-        val gameId: String?,
-        val gameName: String?,
-        val needsPresencePing: Boolean,
-    )
+    private fun createDeletedMessage(chatMessage: ChatMessage): ChatMessage = chatMessage.copyContent(isDeleted = true)
 
-    /**
-     * Chat delay (live): what the player shows, in the time of Twitch (null: not known). Given by the chat of the player.
-     */
-    var programTime: (() -> Long?)? = null
-    /** Forces live chat into Auto delay mode without overwriting user prefs while Experimental VOD Adblock is active. */
-    var forceAutoDelay: (() -> Boolean)? = null
-    /** Live stream metadata provider from PlayerFragment / MultiStreamFragment for Spade watch-time and Drops. */
-    var streamMetadataProvider: (() -> StreamWatchMetadata?)? = null
-    /** Typical Twitch Low-Latency stream lag (~2.0s) already experienced by chatters when sending `tmi-sent-ts`. */
-    private val chatterBaselineLatencyMs = 2_000L
-    /** The delay of the chat in Auto, measured on the last message shown with the picture (ms). */
-    @Volatile
-    var autoDelayMs = 0L
-        private set
-    @Volatile
-    private var autoDelayMeasured = false
-    private val delayedMessages = ArrayDeque<Pair<ChatMessage, Long>>()
-    private var delayJob: Job? = null
-    private var ownUserId: String? = null
-    private var ownUserLogin: String? = null
-    private var activeChannelLogin: String? = null
-    private val seenChattersLock = Any()
-    private var seenChattersChannel: String? = null
-    private val seenChatters = ArrayDeque<com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.BlockedUser>()
-    private val slowChatLock = Any()
-    private var slowChatTokens = 1.6
-    private var slowChatLastRefillAt = 0L
-    private var lastSlowChatTarget: ChatMessage? = null
-    private var lastSlowChatAllowed = true
-    private val slowChatPriorityBadges = setOf(
-        "broadcaster", "moderator", "lead_moderator", "vip", "staff", "admin", "global_mod"
-    )
-
-    /** The live chat waits for the stream: "chat_delay_mode" 0 off, 1 auto, 2 manual ("chat_delay_seconds"). */
-    private fun delayMode() = applicationContext.prefs().getString(C.CHAT_DELAY_MODE, "1")?.toIntOrNull() ?: 1
-
-    private fun effectiveDelayMode(): Int = if (forceAutoDelay?.invoke() == true) 1 else delayMode()
-
-    fun isAutoDelayReady(): Boolean = autoDelayMeasured || forceAutoDelay?.invoke() == true
-
-    fun effectiveAutoDelayMs(): Long =
-        if (!autoDelayMeasured && autoDelayMs == 0L && forceAutoDelay?.invoke() == true) {
-            com.github.andreyasadchy.xtra.ui.tv.TvExperimentalAdblock.TARGET_OFFSET_MS
-        } else {
-            autoDelayMs
+    private suspend fun markMessageDeleted(targetId: String?, fallbackMessage: ChatMessage? = null): ChatMessage? {
+        if (!targetId.isNullOrBlank()) {
+            recordDeletedMessageId(targetId)
         }
-
-    /** Slow chat rate ("chat_slow_rate"): 0 off, or max normal messages per second (1, 2, 4, 6). */
-    private fun slowChatRate() = applicationContext.prefs().getString(C.CHAT_SLOW_RATE, "0")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
-
-    private fun resetSlowChat() {
-        synchronized(slowChatLock) {
-            slowChatLastRefillAt = 0L
-            lastSlowChatTarget = null
-        }
-    }
-
-    private fun bodyMentionsUsername(bodyLower: String, uname: String): Boolean {
-        if (uname.length < 2 || bodyLower.isEmpty()) return false
-        var idx = bodyLower.indexOf(uname)
-        while (idx != -1) {
-            val prev = if (idx > 0) bodyLower[idx - 1] else ' '
-            val end = idx + uname.length
-            val next = if (end < bodyLower.length) bodyLower[end] else ' '
-            val validStart = idx == 0 || prev == '@' || !(prev in 'a'..'z' || prev in '0'..'9' || prev == '_')
-            val validEnd = end == bodyLower.length || !(next in 'a'..'z' || next in '0'..'9' || next == '_')
-            if (validStart && validEnd) return true
-            idx = bodyLower.indexOf(uname, idx + 1)
-        }
-        return false
-    }
-
-    private fun isExemptPriorityChatMessage(msg: ChatMessage): Boolean {
-        if (msg.type != ChatMessage.USER_MESSAGE) return true
-        if (!msg.systemMsg.isNullOrBlank() || msg.noticeIcon != null) return true
-        if (msg.reward != null || (msg.bits ?: 0) > 0 || msg.msgId == "highlighted-message") return true
-        if (!ownUserId.isNullOrBlank() && msg.userId == ownUserId) return true
-        val chan = activeChannelLogin
-        if (!chan.isNullOrBlank() && msg.userLogin?.equals(chan, ignoreCase = true) == true) return true
-        if (msg.badges?.any { it.setId in slowChatPriorityBadges } == true) return true
-        if (com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.isHighlighted(applicationContext, msg.userLogin)) return true
-        val myLogin = ownUserLogin?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        if (myLogin != null) {
-            if (msg.userLogin?.equals(myLogin, ignoreCase = true) == true || msg.userName?.equals(myLogin, ignoreCase = true) == true) {
-                return true
+        synchronized(rawChatMessages) {
+            fun sameRawUser(candidate: ChatMessage): Boolean {
+                return fallbackMessage != null && (
+                    (!fallbackMessage.userId.isNullOrBlank() && candidate.userId == fallbackMessage.userId) ||
+                        (!fallbackMessage.userLogin.isNullOrBlank() && candidate.userLogin.equals(fallbackMessage.userLogin, true)) ||
+                        (!fallbackMessage.userName.isNullOrBlank() && candidate.userName.equals(fallbackMessage.userName, true))
+                    )
             }
-            if (msg.reply?.userLogin?.equals(myLogin, ignoreCase = true) == true || msg.reply?.userName?.equals(myLogin, ignoreCase = true) == true) {
-                return true
-            }
-            val bodyLower = msg.message?.lowercase()
-            if (!bodyLower.isNullOrEmpty() && bodyMentionsUsername(bodyLower, myLogin)) {
-                return true
-            }
-        }
-        return false
-    }
 
-    private fun consumeSlowChatSlot(rate: Int): Boolean {
-        val now = System.currentTimeMillis()
-        val maxTokens = if (rate <= 1) 1.0 else 1.6
-        if (slowChatLastRefillAt <= 0L || now < slowChatLastRefillAt) {
-            slowChatLastRefillAt = now
-            slowChatTokens = maxTokens
-        } else {
-            val elapsedMs = now - slowChatLastRefillAt
-            slowChatLastRefillAt = now
-            slowChatTokens = minOf(maxTokens, slowChatTokens + (elapsedMs * rate) / 1000.0)
-        }
-        return if (slowChatTokens >= 1.0) {
-            slowChatTokens -= 1.0
-            true
-        } else {
-            false
-        }
-    }
-
-    private fun shouldAllowSlowChat(message: ChatMessage): Boolean {
-        if (!started && chatReplayManager == null && chatReplayManagerLocal == null) return true
-        val rate = slowChatRate()
-        if (rate <= 0) return true
-        val target = if (message.type == ChatMessage.REPLY_MESSAGE) message.replyParent ?: return true else message
-        synchronized(slowChatLock) {
-            if (target === lastSlowChatTarget) {
-                lastSlowChatTarget = null
-                return lastSlowChatAllowed
-            }
-            val allowed = isExemptPriorityChatMessage(target) || consumeSlowChatSlot(rate)
-            if (message.type == ChatMessage.REPLY_MESSAGE) {
-                lastSlowChatTarget = target
-                lastSlowChatAllowed = allowed
-            } else {
-                lastSlowChatTarget = null
-            }
-            return allowed
-        }
-    }
-
-    private fun recordSeenChatter(
-        message: ChatMessage,
-        channelLogin: String?,
-        myId: String?,
-        myLogin: String?,
-    ) {
-        if (message.type != ChatMessage.USER_MESSAGE || !message.systemMsg.isNullOrBlank() || message.noticeIcon != null) {
-            return
-        }
-        if (!myId.isNullOrBlank() && message.userId == myId) return
-        val norm = com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.normalizeLogin(message.userLogin) ?: return
-        if (!myLogin.isNullOrBlank() && norm.equals(myLogin, ignoreCase = true)) return
-        if (!channelLogin.isNullOrBlank() && norm.equals(channelLogin, ignoreCase = true)) return
-        if (applicationContext.prefs().getBoolean(C.CHAT_HIDE_BOTS, false) &&
-            com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.isBotMessage(message) &&
-            !com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.isBlocked(applicationContext, norm)
-        ) {
-            return
-        }
-        val cleanName = message.userName?.trim()?.takeIf { it.isNotEmpty() }
-        synchronized(seenChattersLock) {
-            if (seenChattersChannel != channelLogin) {
-                seenChattersChannel = channelLogin
-                seenChatters.clear()
-            }
-            seenChatters.removeAll { it.login == norm }
-            seenChatters.addFirst(com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.BlockedUser(norm, cleanName))
-            while (seenChatters.size > 40) {
-                seenChatters.removeLast()
-            }
-        }
-    }
-
-    fun getRecentChatters(limit: Int = 40): List<com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.BlockedUser> {
-        val hideBots = applicationContext.prefs().getBoolean(C.CHAT_HIDE_BOTS, false)
-        val result = ArrayList<com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.BlockedUser>(limit)
-        val seen = HashSet<String>()
-        synchronized(chatMessages) {
-            for (i in chatMessages.lastIndex downTo 0) {
-                val msg = chatMessages[i]
-                if (msg.type != ChatMessage.USER_MESSAGE || !msg.systemMsg.isNullOrBlank() || msg.noticeIcon != null) continue
-                if (!ownUserId.isNullOrBlank() && msg.userId == ownUserId) continue
-                val norm = com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.normalizeLogin(msg.userLogin) ?: continue
-                if (!ownUserLogin.isNullOrBlank() && norm.equals(ownUserLogin, ignoreCase = true)) continue
-                if (!activeChannelLogin.isNullOrBlank() && norm.equals(activeChannelLogin, ignoreCase = true)) continue
-                if (hideBots && com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.isBotMessage(msg) &&
-                    !com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.isBlocked(applicationContext, norm)
-                ) continue
-                if (seen.add(norm)) {
-                    result.add(com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.BlockedUser(norm, msg.userName?.trim()?.takeIf { it.isNotEmpty() }))
-                    if (result.size >= limit) return result
+            val rawIndex = when {
+                !targetId.isNullOrBlank() -> rawChatMessages.indexOfLast { matchesTargetMessageId(it.id, targetId) }
+                fallbackMessage != null -> rawChatMessages.indexOfLast { candidate ->
+                    !candidate.isDeleted &&
+                        candidate.message == fallbackMessage.message &&
+                        sameRawUser(candidate)
                 }
-            }
-        }
-        synchronized(seenChattersLock) {
-            if (seenChattersChannel == activeChannelLogin) {
-                for (entry in seenChatters) {
-                    if (seen.add(entry.login)) {
-                        result.add(entry)
-                        if (result.size >= limit) break
-                    }
+                else -> -1
+            }.takeIf { it != -1 } ?: when {
+                fallbackMessage != null && !fallbackMessage.message.isNullOrBlank() -> rawChatMessages.indexOfLast { candidate ->
+                    !candidate.isDeleted && candidate.message == fallbackMessage.message
                 }
+                fallbackMessage != null -> rawChatMessages.indexOfLast { candidate ->
+                    !candidate.isDeleted && sameRawUser(candidate)
+                }
+                else -> -1
+            }
+            if (rawIndex != -1) {
+                rawChatMessages[rawIndex] = createDeletedMessage(rawChatMessages[rawIndex])
             }
         }
-        return result
-    }
+        val update = synchronized(chatMessages) {
+            fun sameUser(candidate: ChatMessage): Boolean {
+                return fallbackMessage != null && (
+                    (!fallbackMessage.userId.isNullOrBlank() && candidate.userId == fallbackMessage.userId) ||
+                        (!fallbackMessage.userLogin.isNullOrBlank() && candidate.userLogin.equals(fallbackMessage.userLogin, true)) ||
+                        (!fallbackMessage.userName.isNullOrBlank() && candidate.userName.equals(fallbackMessage.userName, true))
+                    )
+            }
 
-    fun purgeFilteredMessages(): Boolean {
-        synchronized(delayedMessages) {
-            delayedMessages.removeAll { (msg, _) ->
-                com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.shouldFilter(
-                    applicationContext, msg, activeChannelLogin, ownUserId, ownUserLogin
-                )
-            }
-        }
-        synchronized(liveBackupBuffer) {
-            liveBackupBuffer.removeAll { msg ->
-                com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.shouldFilter(
-                    applicationContext, msg, activeChannelLogin, ownUserId, ownUserLogin
-                )
-            }
-        }
-        return synchronized(chatMessages) {
-            chatMessages.removeAll { msg ->
-                com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.shouldFilter(
-                    applicationContext, msg, activeChannelLogin, ownUserId, ownUserLogin
-                )
-            }
-        }
-    }
-
-    private fun appendLiveBackup(message: ChatMessage) {
-        if (message.type == ChatMessage.REPLY_MESSAGE && !showReplies()) {
-            return
-        }
-        synchronized(liveBackupBuffer) {
-            liveBackupBuffer.addLast(message)
-            while (liveBackupBuffer.size > 100) {
-                liveBackupBuffer.removeFirst()
-            }
-        }
-    }
-
-    suspend fun onMessage(message: ChatMessage, fromReplay: Boolean = false) {
-        recordSeenChatter(message, activeChannelLogin, ownUserId, ownUserLogin)
-        if (com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.shouldFilter(
-                applicationContext, message, activeChannelLogin, ownUserId, ownUserLogin
-            )
-        ) {
-            return
-        }
-        if (!shouldAllowSlowChat(message)) {
-            return
-        }
-        // a message of the live chat (with its time of Twitch), not one of ours: shown when the stream gets there
-        val forcedAuto = forceAutoDelay?.invoke() == true
-        val modeNow = effectiveDelayMode()
-        if (!fromReplay && (started || forcedAuto) && message.timestamp != null && (message.userId == null || message.userId != ownUserId) && (forcedAuto || modeNow != 0)) {
-            val checkId = if (message.type == ChatMessage.REPLY_MESSAGE) message.replyParent?.id else message.id
-            if (checkId != null) {
-                val alreadyShown = synchronized(chatMessages) { chatMessages.any { it.id == checkId } }
-                if (alreadyShown) return
-            }
-            if (!hybridReplayActive && modeNow == 1 && !forcedAuto) {
-                val queueEmpty = synchronized(delayedMessages) { delayedMessages.isEmpty() }
-                if (queueEmpty) {
-                    val shownNow = runCatching { programTime?.invoke() }.getOrNull()?.plus(chatterBaselineLatencyMs)
-                    if (shownNow != null && shownNow >= message.timestamp) {
-                        autoDelayMs = 0L
-                        autoDelayMeasured = true
-                        showMessage(message)
-                        return
-                    }
+            val index = when {
+                !targetId.isNullOrBlank() -> chatMessages.indexOfLast { matchesTargetMessageId(it.id, targetId) }
+                fallbackMessage != null -> chatMessages.indexOfLast { candidate ->
+                    !candidate.isDeleted &&
+                        candidate.message == fallbackMessage.message &&
+                        sameUser(candidate)
                 }
+                else -> -1
+            }.takeIf { it != -1 } ?: when {
+                fallbackMessage != null && !fallbackMessage.message.isNullOrBlank() -> chatMessages.indexOfLast { candidate ->
+                    !candidate.isDeleted && candidate.message == fallbackMessage.message
+                }
+                fallbackMessage != null -> chatMessages.indexOfLast { candidate ->
+                    !candidate.isDeleted && sameUser(candidate)
+                }
+                else -> -1
             }
-            synchronized(delayedMessages) {
-                val alreadyQueued = checkId != null && delayedMessages.any { (m, _) ->
-                    m.type == message.type && (if (m.type == ChatMessage.REPLY_MESSAGE) m.replyParent?.id else m.id) == checkId
-                }
-                if (!alreadyQueued) {
-                    delayedMessages.addLast(message to System.currentTimeMillis())
-                }
-            }
-            startDelayLoop()
-            return
-        }
-        if (hybridReplayActive && !fromReplay) {
-            appendLiveBackup(message)
-            if (message.userId != null && message.userId == ownUserId) {
-                showMessage(message)
-            }
-            return
-        }
-        showMessage(message)
-    }
-
-    private fun startDelayLoop() {
-        if (delayJob?.isActive == true) {
-            return
-        }
-        delayJob = viewModelScope.launch {
-            while (true) {
-                val forcedAuto = forceAutoDelay?.invoke() == true
-                val mode = if (forcedAuto) 1 else delayMode()
-                val head = synchronized(delayedMessages) { delayedMessages.firstOrNull() }
-                if (head == null) {
-                    if (mode == 0) break
-                    delay(100)
-                    continue
-                }
-                val (message, arrival) = head
-                val waited = System.currentTimeMillis() - arrival
-                if (hybridReplayActive) {
-                    if (waited >= com.github.andreyasadchy.xtra.ui.tv.TvExperimentalAdblock.TARGET_OFFSET_MS) {
-                        synchronized(delayedMessages) {
-                            if (delayedMessages.firstOrNull() === head) delayedMessages.removeFirst()
-                        }
-                        appendLiveBackup(message)
-                    } else {
-                        delay(100)
-                    }
-                    continue
-                }
-                val maxWaitMs = if (forcedAuto) 120_000L else 60_000L
-                val due = when {
-                    // never more than maxWaitMs, and the delay turned off: everything at once
-                    waited >= maxWaitMs || mode == 0 -> true
-                    mode == 2 -> waited >= applicationContext.prefs().getInt(C.CHAT_DELAY_SECONDS, 5).coerceIn(1, 60) * 1000L
-                    else -> {
-                        val shown = try {
-                            programTime?.invoke()?.plus(chatterBaselineLatencyMs)
-                        } catch (e: Exception) {
-                            null
-                        }
-                        if (shown != null && message.timestamp != null) {
-                            (shown >= message.timestamp).also {
-                                if (it) {
-                                    autoDelayMs = if (waited <= 150L) 0L else waited
-                                    autoDelayMeasured = true
-                                }
-                            }
-                        } else {
-                            // not known (start, ad...): the last delay measured, else target offset when experimental VOD is active
-                            val fallbackDelay = if (autoDelayMeasured || autoDelayMs > 0L) {
-                                autoDelayMs
-                            } else if (forcedAuto) {
-                                com.github.andreyasadchy.xtra.ui.tv.TvExperimentalAdblock.TARGET_OFFSET_MS
-                            } else {
-                                0L
-                            }
-                            waited >= fallbackDelay
-                        }
-                    }
-                }
-                if (due) {
-                    synchronized(delayedMessages) {
-                        if (delayedMessages.firstOrNull() === head) delayedMessages.removeFirst()
-                    }
-                    showMessage(message)
-                } else {
-                    delay(100)
-                }
-            }
-        }
-    }
-
-    private fun clearDelayedMessages() {
-        delayJob?.cancel()
-        delayJob = null
-        synchronized(delayedMessages) { delayedMessages.clear() }
-    }
-
-    /** The line "Replying to ..." above a reply, from the chat settings. */
-    private fun showReplies() = applicationContext.prefs().getBoolean(C.CHAT_SHOW_REPLIES, true)
-
-    private suspend fun showMessage(message: ChatMessage) {
-        if (message.type == ChatMessage.REPLY_MESSAGE && !showReplies()) {
-            return
-        }
-        synchronized(chatMessages) {
-            chatMessages.add(message)
-            val removeCount = if (chatMessages.size > messageLimit) {
-                chatMessages.size - messageLimit
-            } else 0
-            if (newMessage.subscriptionCount.value > 0) {
-                Triple(message, chatMessages.lastIndex, removeCount)
-            } else {
-                if (removeCount > 0) {
-                    repeat(removeCount) {
-                        chatMessages.removeAt(0)
-                    }
-                }
+            if (index == -1) {
                 null
+            } else {
+                val updatedMessage = createDeletedMessage(chatMessages[index])
+                chatMessages[index] = updatedMessage
+                index to updatedMessage
+            }
+        }
+        update?.let { updateMessages.emit(listOf(it.second)) }
+        return update?.second
+    }
+
+    private suspend fun markUserMessagesDeleted(userId: String?, userLogin: String?, userName: String?) {
+        synchronized(rawChatMessages) {
+            rawChatMessages.replaceAll { message ->
+                val matchesUser = (!userId.isNullOrBlank() && message.userId == userId) ||
+                    (!userLogin.isNullOrBlank() && message.userLogin.equals(userLogin, true)) ||
+                    (!userName.isNullOrBlank() && message.userName.equals(userName, true))
+                if (!message.isReply && !message.isDeleted && matchesUser) {
+                    createDeletedMessage(message)
+                } else {
+                    message
+                }
+            }
+        }
+        val updates = synchronized(chatMessages) {
+            chatMessages.mapIndexedNotNull { index, message ->
+                val matchesUser = (!userId.isNullOrBlank() && message.userId == userId) ||
+                    (!userLogin.isNullOrBlank() && message.userLogin.equals(userLogin, true)) ||
+                    (!userName.isNullOrBlank() && message.userName.equals(userName, true))
+                if (!message.isReply && !message.isDeleted && matchesUser) {
+                    val updatedMessage = createDeletedMessage(message)
+                    chatMessages[index] = updatedMessage
+                    index to updatedMessage
+                } else {
+                    null
+                }
+            }
+        }
+        if (updates.isNotEmpty()) {
+            updateMessages.emit(updates.map { it.second })
+        }
+    }
+
+    suspend fun onMessage(message: ChatMessage, replayGeneration: Long? = null) {
+        val delayMs = effectiveDelayMs()
+        if (delayMs > 0L) {
+            val sessionGeneration = chatSessionGeneration
+            viewModelScope.launch {
+                delay(delayMs)
+                if (replayGeneration != null) {
+                    ChatReplayPacing.awaitPlayback(isPlaying = {
+                        replayGeneration != kickReplayGeneration.get() || kickReplayIsPlaying()
+                    })
+                    if (replayGeneration != kickReplayGeneration.get()) return@launch
+                }
+                if (sessionGeneration == chatSessionGeneration) processMessage(message)
+            }
+        } else {
+            processMessage(message)
+        }
+    }
+
+    private suspend fun processMessage(message: ChatMessage) {
+        val effectiveMessage = if (!message.isDeleted && isMessageIdDeleted(message.id)) {
+            createDeletedMessage(message)
+        } else {
+            message
+        }
+        synchronized(rawChatMessages) {
+            rawChatMessages.add(effectiveMessage)
+            var removeCount = 0
+            while (rawChatMessages.size > messageLimit) {
+                val removed = rawChatMessages.removeFirst()
+                if (!isMutedMessage(removed)) {
+                    removeCount++
+                }
+            }
+            synchronized(chatMessages) {
+                repeat(removeCount.coerceAtMost(chatMessages.size)) {
+                    chatMessages.removeFirst()
+                }
+                val visibleMessage = effectiveMessage.takeUnless(::isMutedMessage)
+                if (visibleMessage != null) {
+                    chatMessages.add(visibleMessage)
+                    // Assign the row's alternating-shadow slot here, while we know it is the one
+                    // message at the tail without one. Leaving it to bind time made every bind
+                    // pay for a full sweep of the list looking for unassigned slots.
+                    ChatListParityUtils.assignSlotForAppendedMessage(chatMessages)
+                }
+                if (newMessage.subscriptionCount.value > 0 && visibleMessage != null) {
+                    Triple(visibleMessage, chatMessages.lastIndex, removeCount)
+                } else {
+                    null
+                }
             }
         }?.let {
             newMessage.emit(it)
         }
     }
 
-    fun startLiveChat(channelId: String?, channelLogin: String) {
-        stopLiveChat()
-        started = true
-        ownUserId = applicationContext.tokenPrefs().getString(C.USER_ID, null)
-        ownUserLogin = applicationContext.tokenPrefs().getString(C.USERNAME, null)
-        activeChannelLogin = channelLogin
-        val gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext, true)
-        val helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext)
-        val networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false)
-        val accountId = applicationContext.tokenPrefs().getString(C.USER_ID, null)
-        val accountLogin = applicationContext.tokenPrefs().getString(C.USERNAME, null)
-        val isLoggedIn = !accountLogin.isNullOrBlank() && (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() || !helixHeaders[C.HEADER_TOKEN].isNullOrBlank())
-        val usePubSub = applicationContext.prefs().getBoolean(C.CHAT_PUB_SUB_ENABLED, true)
-        val showUserNotice = applicationContext.prefs().getBoolean(C.CHAT_SHOW_USER_NOTICE, true)
-        val showClearMsg = applicationContext.prefs().getBoolean(C.CHAT_SHOW_CLEAR_MSG, true)
-        val showClearChat = applicationContext.prefs().getBoolean(C.CHAT_SHOW_CLEAR_CHAT, true)
-        val nameDisplay = applicationContext.prefs().getString(C.UI_NAME_DISPLAY, "0")
-        val useApiChatMessages = applicationContext.prefs().getBoolean(C.DEBUG_API_CHAT_MESSAGES, true)
-        val showWebSocketDebugInfo = applicationContext.prefs().getBoolean(C.DEBUG_WEBSOCKET_INFO, false)
-        if (applicationContext.prefs().getBoolean(C.DEBUG_EVENT_SUB_CHAT, false) && !helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-            eventSub = EventSubWebSocket(EventSubListener(helixHeaders, channelLogin, showUserNotice, showClearChat, usePubSub, networkLibrary, isLoggedIn, accountId, channelId))
-            chatReadJob = eventSub?.connect(viewModelScope)
-        } else {
-            val gqlToken = gqlHeaders[C.HEADER_TOKEN]?.removePrefix("OAuth ")
-            val helixToken = helixHeaders[C.HEADER_TOKEN]?.removePrefix("Bearer ")
-            if (applicationContext.prefs().getBoolean(C.CHAT_USE_WEBSOCKET, true)) {
-                chatReadWebSocket = ChatReadWebSocket(channelLogin, ChatReadListener(channelLogin, nameDisplay, showUserNotice, showClearMsg, showClearChat, usePubSub, networkLibrary, isLoggedIn, accountId, channelId))
-                chatReadJob = chatReadWebSocket?.connect(viewModelScope)
-                if (isLoggedIn && (!gqlToken.isNullOrBlank() || !helixToken.isNullOrBlank())) {
-                    chatWriteWebSocket = ChatWriteWebSocket(
-                        userLogin = accountLogin,
-                        userToken = gqlToken?.takeIf { it.isNotBlank() } ?: helixToken,
-                        channelLogin = channelLogin,
-                        listener = ChatWriteListener(channelId, showWebSocketDebugInfo)
+    /**
+     * The channel owner's own 7TV paint/badge otherwise only arrives through EventApi deltas,
+     * so a fresh chat session rendered no streamer flair until some cosmetic event happened to
+     * fire. Fetch the equipped style up front and hydrate missing definitions via the public
+     * GQL endpoint. Chatters also arrive from deltas; the bulk active-chatters
+     * roster is fetched separately in loadActiveChatters.
+     */
+    private fun hydrateStvChannelCosmetics(channelId: String?) {
+        val id = channelId?.takeIf { it.isNotBlank() } ?: return
+        val prefs = applicationContext.prefs()
+        val showPaints = prefs.getBoolean(C.CHAT_SHOW_PAINTS, true)
+        val showBadges = prefs.getBoolean(C.CHAT_SHOW_STV_BADGES, true)
+        if (!showPaints && !showBadges) return
+        val networkLibrary = prefs.getString(C.NETWORK_LIBRARY, "OkHttp")
+        viewModelScope.launch(Dispatchers.IO) {
+            val (paintId, badgeId) = runCatching { playerRepository.loadStvChannelStyle(networkLibrary, id) }.getOrNull()
+                ?: return@launch
+            val wantPaint = showPaints && !paintId.isNullOrBlank()
+            val wantBadge = showBadges && !badgeId.isNullOrBlank()
+            if (!wantPaint && !wantBadge) return@launch
+            val missingPaint = wantPaint && synchronized(namePaints) { namePaints.none { it.id == paintId } }
+            val missingBadge = wantBadge && synchronized(stvBadges) { stvBadges.none { it.id == badgeId } }
+            if (missingPaint || missingBadge) {
+                runCatching {
+                    playerRepository.loadStvCosmetics(
+                        paintIds = if (missingPaint) listOf(paintId) else emptyList(),
+                        badgeIds = if (missingBadge) listOf(badgeId) else emptyList(),
                     )
-                    chatWriteJob = chatWriteWebSocket?.connect(viewModelScope)
-                }
-            } else {
-                val useSSL = applicationContext.prefs().getBoolean(C.CHAT_USE_SSL, true)
-                chatReadIRCSocket = ChatReadIRCSocket(useSSL, channelLogin, ChatReadListener(channelLogin, nameDisplay, showUserNotice, showClearMsg, showClearChat, usePubSub, networkLibrary, isLoggedIn, accountId, channelId))
-                chatReadJob = viewModelScope.launch(Dispatchers.IO) {
-                    chatReadIRCSocket?.start()
-                }
-                if (isLoggedIn && (!gqlToken.isNullOrBlank() || !helixToken.isNullOrBlank())) {
-                    chatWriteIRCSocket = ChatWriteIRCSocket(
-                        useSSL = useSSL,
-                        userLogin = accountLogin,
-                        userToken = gqlToken?.takeIf { it.isNotBlank() } ?: helixToken,
-                        channelLogin = channelLogin,
-                        listener = ChatWriteListener(channelId, showWebSocketDebugInfo)
-                    )
-                    chatWriteJob = viewModelScope.launch(Dispatchers.IO) {
-                        chatWriteIRCSocket?.start()
+                }.getOrNull()?.let { defs ->
+                    StvEventApiUtils.hydrateFromGql(defs, prefs.getBoolean(C.CHAT_USE_WEBP, true)).forEach { result ->
+                        when (result) {
+                            is StvEventApiUtils.Cosmetic.Paint -> if (wantPaint && result.paint.id == paintId) {
+                                synchronized(namePaints) {
+                                    namePaints.removeAll { it.id == result.paint.id }
+                                    namePaints.add(result.paint)
+                                }
+                            }
+                            is StvEventApiUtils.Cosmetic.Badge -> if (wantBadge && result.badge.id == badgeId) {
+                                synchronized(stvBadges) {
+                                    stvBadges.removeAll { it.id == result.badge.id }
+                                    stvBadges.add(result.badge)
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
-        if (usePubSub && !channelId.isNullOrBlank()) {
-            val collectPoints = applicationContext.prefs().getBoolean(C.CHAT_POINTS_COLLECT, true)
-            val collectDrops = applicationContext.prefs().getBoolean(C.CHAT_DROPS_COLLECT, true)
-            val gqlWebClientId = applicationContext.prefs().getString(C.GQL_CLIENT_ID_WEB, "kimne78kx3ncx6brgo4mv6wki5h1ko")
-            val gqlWebToken = applicationContext.tokenPrefs().getString(C.GQL_TOKEN_WEB, null)
-            val notifyPoints = applicationContext.prefs().getBoolean(C.CHAT_POINTS_NOTIFY, false)
-            val isTvDevice = applicationContext.resources.getBoolean(R.bool.isTv)
-            val showRaids = applicationContext.prefs().getBoolean(C.CHAT_RAIDS_SHOW, true)
-            val showPolls = applicationContext.prefs().getBoolean(C.CHAT_POLLS_SHOW, true) || isTvDevice
-            val showPredictions = applicationContext.prefs().getBoolean(C.CHAT_PREDICTIONS_SHOW, true) ||
-                C.getTvPredictionsPopupMode(applicationContext.prefs()) != 0 || isTvDevice
-            val primaryGqlToken = gqlHeaders[C.HEADER_TOKEN]?.removePrefix("OAuth ")?.takeIf { it.isNotBlank() }
-            val primaryGqlClientId = gqlHeaders[C.HEADER_CLIENT_ID]?.takeIf { it.isNotBlank() }
-            val webTokenClean = gqlWebToken?.removePrefix("OAuth ")?.takeIf { it.isNotBlank() }
-            val (hermesClientId, hermesToken) = when {
-                enableIntegrity && primaryGqlToken != null -> primaryGqlClientId to primaryGqlToken
-                primaryGqlToken != null && primaryGqlClientId != null -> primaryGqlClientId to primaryGqlToken
-                webTokenClean != null -> gqlWebClientId to webTokenClean
-                else -> (primaryGqlClientId ?: gqlWebClientId) to null
+            val changed = synchronized(stvUsers) {
+                val existing = stvUsers.find { it.userId == id }
+                if (existing != null) {
+                    var touched = false
+                    if (existing.paintId.isNullOrBlank() && wantPaint) {
+                        existing.paintId = paintId
+                        touched = true
+                    }
+                    if (existing.badgeId.isNullOrBlank() && wantBadge) {
+                        existing.badgeId = badgeId
+                        touched = true
+                    }
+                    touched
+                } else {
+                    stvUsers.add(StvUser(
+                        userId = id,
+                        paintId = paintId?.takeIf { wantPaint },
+                        badgeId = badgeId?.takeIf { wantBadge },
+                    ))
+                    true
+                }
             }
-            val effectiveGqlHeaders = if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                gqlHeaders
-            } else if (webTokenClean != null && !gqlWebClientId.isNullOrBlank()) {
-                mapOf(
-                    C.HEADER_CLIENT_ID to gqlWebClientId,
-                    C.HEADER_TOKEN to TwitchApiHelper.addTokenPrefixGQL(webTokenClean),
-                )
+            if (changed) {
+                updateUserMessages.emit(id)
+            }
+        }
+    }
+
+    fun startLiveChat(channelId: String?, channelLogin: String) {
+        stopLiveChat()
+        kickViewerCount.value = null
+        val sessionGeneration = chatSessionGeneration
+        val networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, "OkHttp")
+        val accountId = getKickAccountId()
+        val isLoggedIn = com.github.andreyasadchy.xtra.util.AuthStateHelper.isKickLoggedIn(applicationContext)
+        val showUserNotice = applicationContext.prefs().getBoolean(C.CHAT_SHOW_USERNOTICE, true)
+        val showClearMsg = applicationContext.prefs().getBoolean(C.CHAT_SHOW_CLEARMSG, true)
+        val showClearChat = applicationContext.prefs().getBoolean(C.CHAT_SHOW_CLEARCHAT, true)
+        val notifyKickPoints = applicationContext.prefs().getBoolean(C.CHAT_POINTS_NOTIFY, true)
+        val showPolls = applicationContext.prefs().getBoolean(C.CHAT_POLLS_SHOW, true)
+        val showPredictions = applicationContext.prefs().getBoolean(C.CHAT_PREDICTIONS_SHOW, true)
+        val nameDisplay = applicationContext.prefs().getString(C.UI_NAME_DISPLAY, "1")
+        val showWebSocketDebugInfo = applicationContext.prefs().getBoolean(C.DEBUG_WEBSOCKET_INFO, false)
+        if (showWebSocketDebugInfo) {
+            Log.d("WebSocketRuntime", "connect chat snapshot=${WebSocketRuntime.snapshot()}")
+        }
+        val debugKickRealtimeChat = BuildConfig.DEBUG && applicationContext.prefs().getBoolean(C.DEBUG_KICK_REALTIME_CHAT, false)
+        seedKickMessageIdsFromCurrentMessages()
+        viewModelScope.launch {
+            runCatching { kickRepository.getInitialPinnedGift(channelLogin, channelId) }.getOrNull()?.let { update ->
+                if (sessionGeneration != chatSessionGeneration) return@launch
+                if (update.cleared) {
+                    clearPinnedGift()
+                } else {
+                    updatePinnedGift(update.pinnedGift)
+                }
+            }
+        }
+        loadKickInitialRoomStateIfNeeded(channelId, channelLogin)
+        loadKickUserRelationship(channelLogin, currentChatChannelName)
+        hydrateStvChannelCosmetics(channelId)
+        chatReadJob = viewModelScope.launch {
+            val resolvedChannel = runCatching {
+                kickRepository.getChannel(channelLogin)
+            }.recoverCatching { error ->
+                if (error is CancellationException) throw error
+                channelId?.takeIf { it.isNotBlank() }?.let { fallbackChannelId ->
+                    kickRepository.getChannel(fallbackChannelId)
+                } ?: throw error
+            }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            val effectiveChannelId = resolvedChannel?.id?.toString()?.takeIf { it.isNotBlank() }
+                ?: channelId?.takeIf { it.isNotBlank() }
+            val livestreamId = resolvedChannel?.livestream?.id?.toString()?.takeIf { it.isNotBlank() }
+                ?: runCatching { kickRepository.getChannelLivestream(channelLogin)?.id?.toString() }.getOrNull()?.takeIf { it.isNotBlank() }
+            val categoryId = resolvedChannel?.livestream?.category?.id?.toString()?.takeIf { it.isNotBlank() }
+            val fallbackId = effectiveChannelId ?: channelLogin
+            val confirmedChatroomId = resolvedChannel?.let(kickRepository::getChatroomId)
+            val kickChatroomId = if (!effectiveChannelId.isNullOrBlank() || confirmedChatroomId != null) {
+                resolveKickRealtimeChatroomId(effectiveChannelId.orEmpty(), channelLogin, confirmedChatroomId)
             } else {
-                gqlHeaders
+                fallbackId
             }
-            val needsAuthPresenceFallback = webTokenClean == null && !enableIntegrity
-            hermesWebSocket = HermesWebSocket(
-                channelId = channelId,
-                userId = accountId,
-                gqlClientId = hermesClientId,
-                gqlToken = hermesToken,
-                collectPoints = collectPoints,
-                collectDrops = collectDrops,
-                showRaids = showRaids,
-                showPolls = showPolls,
-                showPredictions = showPredictions,
-                listener = PubSubListener(
-                    channelLogin = channelLogin,
-                    collectPoints = collectPoints,
-                    collectDrops = collectDrops,
-                    notifyPoints = notifyPoints,
-                    showRaids = showRaids,
-                    showPolls = showPolls,
-                    showPredictions = showPredictions,
-                    networkLibrary = networkLibrary,
-                    gqlHeaders = effectiveGqlHeaders,
-                    needsAuthPresenceFallback = needsAuthPresenceFallback,
-                    isLoggedIn = isLoggedIn,
-                    accountId = accountId,
-                    channelId = channelId,
-                    enableIntegrity = enableIntegrity,
-                    showWebSocketDebugInfo = showWebSocketDebugInfo,
-                )
+            currentKickChatroomId = kickChatroomId
+            if (debugKickRealtimeChat) {
+                Log.d("KickRealtimeChat", "resolved chatroomId=$kickChatroomId channelId=$effectiveChannelId channelLogin=$channelLogin confirmedByChannel=${confirmedChatroomId != null}")
+            }
+            if (!isActive || sessionGeneration != chatSessionGeneration) {
+                return@launch
+            }
+            val kickCentrifugoListener = KickCentrifugoChatListener(
+                channelLogin,
+                effectiveChannelId,
+                nameDisplay,
+                showUserNotice,
+                showClearMsg,
+                showClearChat,
+                notifyKickPoints,
+                showPolls,
+                showPredictions,
+                debugKickRealtimeChat,
+                sessionGeneration
             )
-            pubSubJob = hermesWebSocket?.connect(viewModelScope)
+            // Resolve the realtime provider config up front so the server decides
+            // whether Centrifugo runs at all (mirrors the official app's realtime
+            // provider-config flow). Centrifugo stays advisory-only: on config failure
+            // it still starts as before, but a config that lists only other providers
+            // skips it entirely.
+            var centrifugoConnection = runCatching {
+                kickRepository.getCentrifugoChatConnection(effectiveChannelId)
+            }.getOrNull()
+            val centrifugoEnabledByServer = centrifugoConnection == null ||
+                centrifugoConnection.providers.isEmpty() ||
+                centrifugoConnection.providers.any { it.equals("centrifugo", ignoreCase = true) }
+
+            val hasKickWebsiteSession = kickRepository.hasUsableKickWebsiteSession()
+            val publicChannelNames = if (!categoryId.isNullOrBlank()) listOf("drops_category_$categoryId") else emptyList()
+            val privateChannelNames = if (hasKickWebsiteSession) {
+                KickCentrifugoChatWebSocket.buildPrivateChannelNames(accountId, livestreamId)
+            } else {
+                emptyList()
+            }
+
+            kickCentrifugoChatWebSocket = KickCentrifugoChatWebSocket(
+                chatroomId = kickChatroomId,
+                channelId = effectiveChannelId,
+                publicChannelNames = publicChannelNames,
+                privateChannelNames = privateChannelNames,
+                fetchConnectionUrl = {
+                    val refreshed = kickRepository.getCentrifugoChatConnection(effectiveChannelId)
+                    if (refreshed != null) centrifugoConnection = refreshed
+                    (refreshed ?: centrifugoConnection)?.wsUrl
+                },
+                // The connection token must be minted for the client id used in the
+                // connection request, so reuse it instead of generating a fresh UUID.
+                fetchAuthToken = { kickRepository.getCentrifugoToken(centrifugoConnection?.clientId) },
+                fetchChannelToken = { channelName -> kickRepository.getCentrifugoChannelToken(channelName) },
+                trustManager = trustManager,
+                listener = kickCentrifugoListener,
+                debugLogging = debugKickRealtimeChat
+            )
+            val centrifugoJob = if (centrifugoEnabledByServer) {
+                kickCentrifugoChatWebSocket?.connect(this)
+            } else {
+                if (debugKickRealtimeChat) {
+                    Log.d("KickRealtimeChat", "centrifugo skipped: server provider config excludes it")
+                }
+                null
+            }
+
+            listOfNotNull(centrifugoJob).joinAll()
         }
+        updateChannelPointsBalance(null)
+        updateChannelPointRewards(emptyList(), false)
         val showNamePaints = applicationContext.prefs().getBoolean(C.CHAT_SHOW_PAINTS, true)
-        val showSTVBadges = applicationContext.prefs().getBoolean(C.CHAT_SHOW_STV_BADGES, true)
+        val showStvBadges = applicationContext.prefs().getBoolean(C.CHAT_SHOW_STV_BADGES, true)
         val showPersonalEmotes = applicationContext.prefs().getBoolean(C.CHAT_SHOW_PERSONAL_EMOTES, true)
         val stvLiveUpdates = applicationContext.prefs().getBoolean(C.CHAT_STV_LIVE_UPDATES, true)
-        if ((showNamePaints || showSTVBadges || showPersonalEmotes || stvLiveUpdates) && !channelId.isNullOrBlank()) {
+        if ((showNamePaints || showStvBadges || showPersonalEmotes || stvLiveUpdates) && !channelId.isNullOrBlank()) {
             val useWebp = applicationContext.prefs().getBoolean(C.CHAT_USE_WEBP, true)
-            stvEventApi = STVEventApiWebSocket(
+            stvEventApi = StvEventApiWebSocket(
                 channelId = channelId,
-                listener = STVEventApiListener(useWebp, showNamePaints, showSTVBadges, showPersonalEmotes, stvLiveUpdates, networkLibrary, isLoggedIn, accountId, channelId, showWebSocketDebugInfo)
+                trustManager = trustManager,
+                listener = StvEventApiListener(useWebp, showNamePaints, showStvBadges, showPersonalEmotes, stvLiveUpdates, networkLibrary, isLoggedIn, accountId, channelId, showWebSocketDebugInfo, sessionGeneration)
             )
             stvEventApiJob = stvEventApi?.connect(viewModelScope)
             if (isLoggedIn && !accountId.isNullOrBlank()) {
                 viewModelScope.launch {
                     try {
-                        stvUserId = playerRepository.getSTVUser(networkLibrary, accountId).takeIf { !it.isNullOrBlank() }
+                        stvUserId = playerRepository.getStvUser(networkLibrary, accountId).takeIf { !it.isNullOrBlank() }
                     } catch (e: Exception) {
 
                     }
@@ -1841,69 +3125,147 @@ class ChatViewModel(
         }
     }
 
-    fun stopLiveChat() {
-        if (hybridReplayActive) {
-            hybridReplayActive = false
-            hybridReplayVideoId = null
-            chatReplayManager?.stop()
-            chatReplayManager = null
+    fun refreshKickChannelPointState(
+        networkLibrary: String?,
+        channelId: String?,
+        channelLogin: String?,
+        forceRefresh: Boolean = false,
+    ) {
+        loadKickChannelPointState(networkLibrary, channelId, channelLogin, forceRefresh)
+    }
+
+    private fun loadKickChannelPointState(
+        networkLibrary: String?,
+        channelId: String?,
+        channelLogin: String?,
+        forceRefresh: Boolean = false,
+    ) {
+        updateChannelPointsBalance(null)
+        updateChannelPointRewards(emptyList(), false)
+        latestPrediction.value = null
+        if (channelLogin.isNullOrBlank()) {
+            return
         }
-        synchronized(liveBackupBuffer) { liveBackupBuffer.clear() }
-        clearDelayedMessages()
-        resetSlowChat()
-        autoDelayMs = 0L
-        autoDelayMeasured = false
-        effectiveRoomState.value = RoomState("0", "-1", "0", "0", "0")
-        userRoomBadges.value = null
-        if (started) {
-            started = false
-            if (chatReadIRCSocket != null) {
-                MainScope().launch(Dispatchers.IO) {
-                    chatReadIRCSocket?.disconnect(chatReadJob)
-                }
+        viewModelScope.launch {
+            runCatching {
+                kickRepository.getLatestKickPrediction(channelLogin)
+            }.onSuccess {
+                latestPrediction.value = it
+            }
+            val fallbackResult = runCatching {
+                kickRepository.getChannelPointRewards(
+                    channelSlug = channelLogin,
+                    channelId = channelId,
+                    forceRefresh = forceRefresh,
+                )
+            }.getOrNull()
+            val isOwnerChannel = getKickAccountLogin()?.equals(channelLogin, ignoreCase = true) == true
+            val configuredScopes = applicationContext.prefs().getString(C.KICK_SCOPES, null)
+            val canReadOfficialRewards = isOwnerChannel &&
+                (
+                    KickOAuthConfig.hasScopes(configuredScopes, setOf("channel:rewards:read")) ||
+                        KickOAuthConfig.hasScopes(configuredScopes, setOf("channel:rewards:write"))
+                    )
+            val officialRewards = if (canReadOfficialRewards) {
+                runCatching { kickRepository.getOfficialChannelRewards(networkLibrary) }
+                    .getOrDefault(emptyList())
+                    .map(::toChannelPointReward)
             } else {
-                if (chatReadWebSocket != null) {
-                    MainScope().launch(Dispatchers.IO) {
-                        chatReadWebSocket?.disconnect(chatReadJob)
-                    }
+                emptyList()
+            }
+            val mergedRewards = LinkedHashMap<String, ChannelPointReward>()
+            fallbackResult?.rewards.orEmpty().forEach { reward ->
+                val key = reward.id ?: "${reward.title.orEmpty()}|${reward.cost ?: -1}"
+                mergedRewards[key] = reward
+            }
+            officialRewards.forEach { reward ->
+                val key = reward.id ?: "${reward.title.orEmpty()}|${reward.cost ?: -1}"
+                val existing = mergedRewards[key]
+                mergedRewards[key] = if (existing == null) {
+                    reward
                 } else {
-                    if (eventSub != null) {
-                        MainScope().launch(Dispatchers.IO) {
-                            eventSub?.disconnect(chatReadJob)
-                        }
-                    }
+                    existing.copy(
+                        title = reward.title ?: existing.title,
+                        cost = reward.cost ?: existing.cost,
+                        backgroundColor = reward.backgroundColor ?: existing.backgroundColor,
+                        isEnabled = reward.isEnabled ?: existing.isEnabled,
+                        isUserInputRequired = reward.isUserInputRequired ?: existing.isUserInputRequired,
+                        prompt = reward.prompt ?: existing.prompt,
+                    )
                 }
             }
-            if (chatWriteIRCSocket != null) {
-                MainScope().launch(Dispatchers.IO) {
-                    chatWriteIRCSocket?.disconnect(chatWriteJob)
-                }
-            } else {
-                if (chatWriteWebSocket != null) {
-                    MainScope().launch(Dispatchers.IO) {
-                        chatWriteWebSocket?.disconnect(chatWriteJob)
-                    }
-                }
-            }
-            if (hermesWebSocket != null) {
-                MainScope().launch(Dispatchers.IO) {
-                    hermesWebSocket?.disconnect(pubSubJob)
-                }
-            }
-            if (stvEventApi != null) {
-                MainScope().launch(Dispatchers.IO) {
-                    stvEventApi?.disconnect(stvEventApiJob)
-                }
-            }
+            updateChannelPointsBalance(fallbackResult?.balance)
+            updateChannelPointRewards(
+                rewards = mergedRewards.values.toList(),
+                available = fallbackResult?.available == true || officialRewards.isNotEmpty()
+            )
         }
     }
 
-    fun isActive(): Boolean? {
-        return chatReadJob?.isActive
+    private fun toChannelPointReward(reward: KickOfficialReward): ChannelPointReward {
+        return ChannelPointReward(
+            id = reward.id,
+            title = reward.title,
+            cost = reward.cost,
+            backgroundColor = reward.backgroundColor,
+            isEnabled = reward.isEnabled,
+            isUserInputRequired = reward.isUserInputRequired,
+            prompt = reward.description,
+        )
+    }
+
+    fun stopLiveChat() {
+        lastLiveDisconnectElapsedRealtimeMs = SystemClock.elapsedRealtime()
+        chatSessionGeneration++
+        markIntentionalChatDisconnect()
+        if (applicationContext.prefs().getBoolean(C.DEBUG_WEBSOCKET_INFO, false)) {
+            Log.d("WebSocketRuntime", "disconnect chat snapshot(before)=${WebSocketRuntime.snapshot()}")
+        }
+        kickChatJob?.cancel()
+        kickChatJob = null
+        val readJob = chatReadJob
+        chatReadJob = null
+        readJob?.cancel()
+        val eventJob = stvEventApiJob
+        stvEventApiJob = null
+        eventJob?.cancel()
+        synchronized(kickMessageIds) {
+            kickMessageIds.clear()
+        }
+        synchronized(recentDeletedMessageIds) {
+            recentDeletedMessageIds.clear()
+        }
+        val centrifugoSocket = kickCentrifugoChatWebSocket
+        if (centrifugoSocket != null) {
+            MainScope().launch(Dispatchers.IO) {
+                centrifugoSocket.disconnect(readJob)
+            }
+        }
+        kickCentrifugoChatWebSocket = null
+        currentKickChatroomId = null
+        val eventSocket = stvEventApi
+        stvEventApi = null
+        if (eventSocket != null) {
+            MainScope().launch(Dispatchers.IO) {
+                eventSocket.disconnect(eventJob)
+            }
+        }
+        if (applicationContext.prefs().getBoolean(C.DEBUG_WEBSOCKET_INFO, false)) {
+            Log.d("WebSocketRuntime", "disconnect chat snapshot(after)=${WebSocketRuntime.snapshot()}")
+        }
+    }
+
+    fun isActive(): Boolean {
+        if (!autoReconnect) {
+            return false
+        }
+        return kickLivePollingFallbackActive || kickChatJob?.isActive == true || chatReadJob?.isActive == true
     }
 
     fun disconnect() {
+        recentMessagesJob?.cancel()
         stopLiveChat()
+        kickReplaySessionKey = null
         usedRaidId = null
         raidClosed = true
         usedPollId = null
@@ -1911,15 +3273,13 @@ class ChatViewModel(
         pollSecondsLeft.value = null
         pollTimer?.cancel()
         usedPredictionId = null
+        currentPrediction = null
+        latestPrediction.value = null
         predictionClosed = true
         predictionSecondsLeft.value = null
-        predictionTimer?.cancel()
+        predictionTimerJob?.cancel()
         viewModelScope.launch {
-            synchronized(chatMessages) {
-                val size = chatMessages.size
-                chatMessages.clear()
-                size
-            }.let {
+            clearChatBuffers(rawChatMessages, chatMessages).let {
                 removeMessages.emit(it)
             }
             onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.disconnected)))
@@ -1933,638 +3293,489 @@ class ChatViewModel(
         if (!hidePrediction.value) {
             hidePrediction.value = true
         }
+        clearPinnedGift()
+        updateChannelPointsBalance(null)
+        updateChannelPointRewards(emptyList(), false)
         roomState.value = RoomState("0", "-1", "0", "0", "0")
+        kickInitialRoomStateLoaded = false
+        kickUserRelationshipJob?.cancel()
+        isFetchingUserRelationship = false
+        channelUserRelationship.value = null
+        chatRestriction.value = null
+        lastEmittedRestrictionMessage = null
         autoReconnect = false
     }
 
-    private inner class ChatReadListener(
+    private inner class KickCentrifugoChatListener(
         private val channelLogin: String,
+        private val channelId: String?,
         private val nameDisplay: String?,
         private val showUserNotice: Boolean,
         private val showClearMsg: Boolean,
         private val showClearChat: Boolean,
-        private val usePubSub: Boolean,
-        private val networkLibrary: String?,
-        private val isLoggedIn: Boolean,
-        private val accountId: String?,
-        private val channelId: String?,
-    ) : ChatReadWebSocket.Listener {
-        override suspend fun onConnect() {
-            onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.chat_join).format(channelLogin)))
-        }
-
-        override suspend fun onChatMessage(message: ChatUtils.IRCMessage, userNotice: Boolean) {
-            if (userNotice && isLoggedIn) {
-                val msgId = message.tags["msg-id"]
-                val isSelfSub = msgId in setOf("sub", "resub", "giftpaidupgrade", "anongiftpaidupgrade", "primepaidupgrade") &&
-                    ((!accountId.isNullOrBlank() && message.tags["user-id"] == accountId) ||
-                        (!ownUserLogin.isNullOrBlank() && message.tags["login"].equals(ownUserLogin, true)))
-                val isSelfGiftRecipient = msgId in setOf("subgift", "anonsubgift") &&
-                    ((!accountId.isNullOrBlank() && message.tags["msg-param-recipient-id"] == accountId) ||
-                        (!ownUserLogin.isNullOrBlank() && message.tags["msg-param-recipient-user-name"].equals(ownUserLogin, true)))
-                if (isSelfSub || isSelfGiftRecipient) {
-                    userRoomBadges.value = (userRoomBadges.value ?: emptySet()) + "subscriber"
-                }
-            }
-            if (!userNotice || showUserNotice) {
-                val chatMessage = ChatUtils.parseChatMessage(message, if (userNotice) TvChatNotices.build(applicationContext, message.tags) else null)
-                if (chatMessage.reply?.message != null) {
-                    onMessage(ChatMessage(
-                        type = ChatMessage.REPLY_MESSAGE,
-                        reply = chatMessage.reply,
-                        replyParent = chatMessage,
-                        timestamp = chatMessage.timestamp,
-                    ))
-                }
-                if (usePubSub && chatMessage.reward != null && !chatMessage.reward.id.isNullOrBlank()) {
-                    onRewardMessage(chatMessage, networkLibrary, isLoggedIn, accountId, channelId)
-                } else {
-                    onChatMessage(chatMessage, networkLibrary, isLoggedIn, accountId, channelId)
-                    if (chatMessage.msgId == "unraid") {
-                        if (!hideRaid.value) {
-                            hideRaid.value = true
-                        }
-                    }
-                }
-            }
-        }
-
-        override suspend fun onClearMessage(message: ChatUtils.IRCMessage) {
-            // the deleted message is marked in place (grey and struck through, or hidden with the option off), no line added
-            ChatUtils.parseClearMessage(message).targetMsgId?.let { targetId ->
-                markDeleted { it.id == targetId }
-            }
-        }
-
-        override suspend fun onClearChat(message: ChatUtils.IRCMessage) {
-            val clearChat = ChatUtils.parseClearChat(applicationContext, message)
-            // timeout / ban: the messages of the user are marked deleted
-            clearChat.userLogin?.let { login -> markDeleted { it.userLogin.equals(login, true) } }
-            if (showClearChat) {
-                onMessage(clearChat)
-            }
-        }
-
-        override suspend fun onNotice(message: ChatUtils.IRCMessage) {
-            if (!isLoggedIn) {
-                onMessage(ChatUtils.parseNotice(message))
-            }
-        }
-
-        override suspend fun onRoomState(message: ChatUtils.IRCMessage) {
-            val roomId = message.tags["room-id"]
-            if (!roomId.isNullOrBlank()) {
-                onChannelIdResolved(roomId, channelLogin)
-            }
-            val state = RoomState(
-                emote = message.tags["emote-only"],
-                followers = message.tags["followers-only"],
-                unique = message.tags["r9k"],
-                slow = message.tags["slow"],
-                subs = message.tags["subs-only"]
-            )
-            roomState.value = state
-            mergeRoomState(state)
-        }
-
-        override suspend fun onDisconnect(message: String, fullMsg: String?) {
-            onMessage(ChatMessage(
-                systemMsg = ContextCompat.getString(applicationContext, R.string.chat_disconnect).format(channelLogin, message),
-                fullMsg = fullMsg
-            ))
-        }
-    }
-
-    private inner class ChatWriteListener(
-        private val channelId: String?,
-        private val showWebSocketDebugInfo: Boolean,
-    ) : ChatReadWebSocket.Listener {
-        override suspend fun onConnect() {
-            if (showWebSocketDebugInfo) {
-                onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.websocket_connected).format("Chat write socket")))
-            }
-        }
-
-        override suspend fun onNotice(message: ChatUtils.IRCMessage) {
-            val parsed = ChatUtils.parseNotice(message)
-            onMessage(parsed)
-            val msgId = message.tags["msg-id"]
-            if (TvChatNotices.isRestrictionNoticeId(msgId)) {
-                if (msgId == "msg_subsonly" && userRoomBadges.value == null) {
-                    userRoomBadges.value = emptySet()
-                }
-                val followersMin = effectiveRoomState.value.followers?.toIntOrNull()?.takeIf { it > 0 }
-                chatRestrictionToast.tryEmit(
-                    TvChatNotices.restrictionMessage(applicationContext, msgId, parsed.systemMsg, followersMin)
-                )
-            }
-        }
-
-        override suspend fun onUserState(message: ChatUtils.IRCMessage) {
-            val badgeSet = message.tags["badges"]
-                ?.split(',')
-                ?.mapNotNull { it.substringBefore('/').takeIf(String::isNotBlank) }
-                ?.toMutableSet()
-                ?: mutableSetOf()
-            if (message.tags["mod"] == "1") badgeSet.add("moderator")
-            if (message.tags["subscriber"] == "1") badgeSet.add("subscriber")
-            if (!message.tags["vip"].isNullOrBlank() && message.tags["vip"] != "0") badgeSet.add("vip")
-            userRoomBadges.value = badgeSet
-            val emoteSets = message.tags["emote-sets"]?.split(",")
-            if (emoteSets != null && savedEmoteSets != emoteSets) {
-                savedEmoteSets = emoteSets
-                savedBaseEmoteSetEmotes = null
-                if (!loadedUserEmotes) {
-                    loadEmoteSets(channelId ?: resolvedChannelId)
-                }
-            } else if (!loadedUserEmotes && synchronized(userEmotes) { userEmotes.isEmpty() } && !savedEmoteSets.isNullOrEmpty()) {
-                loadEmoteSets(channelId ?: resolvedChannelId)
-            }
-        }
-
-        override suspend fun onDisconnect(message: String, fullMsg: String?) {
-            if (showWebSocketDebugInfo) {
-                onMessage(ChatMessage(
-                    systemMsg = ContextCompat.getString(applicationContext, R.string.websocket_disconnected).format("Chat write socket", message),
-                    fullMsg = fullMsg
-                ))
-            }
-        }
-    }
-
-    private inner class EventSubListener(
-        private val helixHeaders: Map<String, String>,
-        private val channelLogin: String,
-        private val showUserNotice: Boolean,
-        private val showClearChat: Boolean,
-        private val usePubSub: Boolean,
-        private val networkLibrary: String?,
-        private val isLoggedIn: Boolean,
-        private val accountId: String?,
-        private val channelId: String?,
-    ) : EventSubWebSocket.Listener {
-        override suspend fun onConnect() {
-            onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.chat_join).format(channelLogin)))
-        }
-
-        override suspend fun onWelcomeMessage(sessionId: String) {
-            listOf(
-                "channel.chat.clear",
-                "channel.chat.message",
-                "channel.chat.notification",
-                "channel.chat_settings.update",
-            ).forEach {
-                viewModelScope.launch {
-                    try {
-                        helixRepository.createEventSubSubscription(networkLibrary, helixHeaders, accountId, channelId, it, sessionId)?.let {
-                            onMessage(ChatMessage(systemMsg = it))
-                        }
-                    } catch (e: Exception) {
-
-                    }
-                }
-            }
-        }
-
-        override suspend fun onChatMessage(event: JSONObject, timestamp: String?) {
-            val chatMessage = EventSubUtils.parseChatMessage(event, timestamp)
-            if (usePubSub && chatMessage.reward != null && !chatMessage.reward.id.isNullOrBlank()) {
-                onRewardMessage(chatMessage, networkLibrary, isLoggedIn, accountId, channelId)
-            } else {
-                onChatMessage(chatMessage, networkLibrary, isLoggedIn, accountId, channelId)
-            }
-        }
-
-        override suspend fun onUserNotice(event: JSONObject, timestamp: String?) {
-            if (isLoggedIn && !accountId.isNullOrBlank()) {
-                val noticeType = event.optString("notice_type")
-                val isSelfSub = noticeType in setOf("sub", "resub", "gift_paid_upgrade", "prime_paid_upgrade") &&
-                    event.optString("chatter_user_id") == accountId
-                val isSelfGift = noticeType == "sub_gift" &&
-                    event.optJSONObject("sub_gift")?.optString("recipient_user_id") == accountId
-                if (isSelfSub || isSelfGift) {
-                    userRoomBadges.value = (userRoomBadges.value ?: emptySet()) + "subscriber"
-                }
-            }
-            if (showUserNotice) {
-                onChatMessage(EventSubUtils.parseUserNotice(event, timestamp, TvChatNotices.build(applicationContext, event)), networkLibrary, isLoggedIn, accountId, channelId)
-            }
-        }
-
-        override suspend fun onClearChat(event: JSONObject, timestamp: String?) {
-            if (showClearChat) {
-                onMessage(EventSubUtils.parseClearChat(applicationContext, event, timestamp))
-            }
-        }
-
-        override suspend fun onRoomState(event: JSONObject, timestamp: String?) {
-            val state = EventSubUtils.parseRoomState(event)
-            roomState.value = state
-            mergeRoomState(state)
-        }
-
-        override suspend fun onDisconnect(message: String, fullMsg: String?) {
-            onMessage(ChatMessage(
-                systemMsg = ContextCompat.getString(applicationContext, R.string.chat_disconnect).format(channelLogin, message),
-                fullMsg = fullMsg
-            ))
-        }
-    }
-
-    private inner class PubSubListener(
-        private val channelLogin: String,
-        private val collectPoints: Boolean,
-        private val collectDrops: Boolean,
         private val notifyPoints: Boolean,
-        private val showRaids: Boolean,
         private val showPolls: Boolean,
         private val showPredictions: Boolean,
-        private val networkLibrary: String?,
-        private val gqlHeaders: Map<String, String>,
-        private val needsAuthPresenceFallback: Boolean,
-        private val isLoggedIn: Boolean,
-        private val accountId: String?,
-        private val channelId: String?,
-        private val enableIntegrity: Boolean,
-        private val showWebSocketDebugInfo: Boolean,
-    ) : HermesWebSocket.Listener {
-        private var minuteTickCount = 0
-        private var streamLookupAttempted = false
-
-        private fun recordClaimedDrop(dropInstanceId: String): Boolean {
-            return synchronized(claimedDropIds) {
-                val added = claimedDropIds.add(dropInstanceId)
-                while (claimedDropIds.size > 200) {
-                    val iterator = claimedDropIds.iterator()
-                    if (iterator.hasNext()) {
-                        iterator.next()
-                        iterator.remove()
-                    } else {
-                        break
-                    }
-                }
-                added
-            }
-        }
-
-        private suspend fun checkAndClaimInventoryDrops() {
-            if (!collectDrops || gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) return
-            try {
-                val claimable = graphQLRepository.loadClaimableDropsFromInventory(networkLibrary, gqlHeaders)
-                for (item in claimable) {
-                    val alreadyHandled = synchronized(claimedDropIds) { item.dropInstanceId in claimedDropIds }
-                    if (alreadyHandled) continue
-                    val result = graphQLRepository.claimDropRewards(networkLibrary, gqlHeaders, item.dropInstanceId)
-                    if (result == GraphQLRepository.DropClaimResult.CLAIMED ||
-                        result == GraphQLRepository.DropClaimResult.ALREADY_CLAIMED
-                    ) {
-                        val firstClaim = recordClaimedDrop(item.dropInstanceId)
-                        if (firstClaim && result == GraphQLRepository.DropClaimResult.CLAIMED && notifyPoints) {
-                            val notice = if (!item.dropName.isNullOrBlank()) {
-                                ContextCompat.getString(applicationContext, R.string.drop_claimed).format(item.dropName)
-                            } else {
-                                ContextCompat.getString(applicationContext, R.string.drop_claimed_generic)
-                            }
-                            onMessage(ChatMessage(type = ChatMessage.NOTICE_MESSAGE, systemMsg = notice))
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-
-            }
-        }
-
+        private val debugLogging: Boolean,
+        private val sessionGeneration: Long,
+    ) : KickCentrifugoChatWebSocket.Listener {
         override suspend fun onConnect() {
-            if (showWebSocketDebugInfo) {
-                onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.websocket_connected).format("PubSub")))
-            }
-            if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                if (collectPoints) {
-                    onClaimAvailable()
-                }
-                if (collectDrops) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        checkAndClaimInventoryDrops()
-                    }
-                }
-            }
+            if (sessionGeneration != chatSessionGeneration) return
+            kickRealtimeReconnectAttempt = 0
+            DiagnosticLogger.i("KickRealtimeChat", "connected to $channelLogin suppressed from chat timeline")
         }
 
-        override suspend fun onPlaybackMessage(message: JSONObject) {
-            val playbackMessage = PubSubUtils.parsePlaybackMessage(message)
-            if (playbackMessage != null) {
-                playbackMessage.live?.let {
-                    if (it) {
-                        onMessage(ChatMessage(
-                            type = ChatMessage.NOTICE_MESSAGE,
-                            systemMsg = ContextCompat.getString(applicationContext, R.string.stream_live).format(channelLogin),
-                        ))
-                    } else {
-                        onMessage(ChatMessage(
-                            type = ChatMessage.NOTICE_MESSAGE,
-                            systemMsg = ContextCompat.getString(applicationContext, R.string.stream_offline).format(channelLogin),
-                        ))
-                    }
-                }
-                _playbackMessage.value = playbackMessage
+        override suspend fun onChatEvent(eventName: String, channelName: String?, messageJson: String) {
+            if (sessionGeneration != chatSessionGeneration) return
+            kickRepository.parseKickLivestreamViewerCount(eventName, messageJson)?.let { count ->
+                kickViewerCount.value = count to SystemClock.elapsedRealtime()
+                return
             }
-        }
-
-        override suspend fun onStreamInfo(message: JSONObject) {
-            val info = PubSubUtils.parseStreamInfo(message)
-            _streamInfo.value = info
-            if (!info.gameId.isNullOrBlank()) gameId = info.gameId
-            if (!info.gameName.isNullOrBlank()) gameName = info.gameName
-            if (!info.title.isNullOrBlank()) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    discoverMentionedCoStreamers(networkLibrary, gqlHeaders, info.title, channelId ?: resolvedChannelId, channelLogin)
+            val normalizedEvent = eventName.trim().lowercase(Locale.ROOT)
+            if (eventName.equals("App\\Events\\PollDeleteEvent", ignoreCase = true)) {
+                pollTimer?.cancel()
+                pollSecondsLeft.value = null
+                poll.value = null
+                if (!hidePoll.value) {
+                    hidePoll.value = true
                 }
+                return
             }
-        }
-
-        override suspend fun onRewardMessage(message: JSONObject) {
-            val chatMessage = PubSubUtils.parseRewardMessage(message)
-            if (!chatMessage.message.isNullOrBlank()) {
-                onRewardMessage(chatMessage, networkLibrary, isLoggedIn, accountId, channelId)
-            } else {
-                onChatMessage(chatMessage, networkLibrary, isLoggedIn, accountId, channelId)
-            }
-        }
-
-        override suspend fun onPointsEarned(message: JSONObject) {
-            if (notifyPoints) {
-                val result = PubSubUtils.parsePointsEarned(message)
-                val points = result.first
-                val messageChannelId = result.second
-                if (channelId == messageChannelId) {
-                    onMessage(ChatMessage(
-                        type = ChatMessage.NOTICE_MESSAGE,
-                        systemMsg = ContextCompat.getString(applicationContext, R.string.points_earned).format(points.pointsGained),
-                        timestamp = points.timestamp,
-                        fullMsg = points.fullMsg
-                    ))
-                }
-            }
-        }
-
-        override suspend fun onClaimAvailable(claimId: String?, claimChannelId: String?) {
-            if (!claimChannelId.isNullOrBlank() && claimChannelId != channelId) return
-            if (collectPoints) {
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    viewModelScope.launch {
-                        try {
-                            val resolvedClaimId = if (!claimId.isNullOrBlank()) {
-                                claimId
-                            } else {
-                                val response = graphQLRepository.loadChannelPointsContext(networkLibrary, gqlHeaders, channelLogin)
-                                if (enableIntegrity) {
-                                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                        integrity.emit("refresh")
-                                        return@launch
-                                    }
-                                }
-                                response.data?.community?.channel?.self?.communityPoints?.availableClaim?.id
-                            }
-                            if (!resolvedClaimId.isNullOrBlank()) {
-                                val claimResponse = graphQLRepository.loadClaimPoints(networkLibrary, gqlHeaders, channelId, resolvedClaimId)
-                                if (enableIntegrity) {
-                                    claimResponse.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                        integrity.emit("refresh")
-                                        return@launch
-                                    }
-                                }
-                            }
-                        } catch (e: Exception) {
-
-                        }
-                    }
-                }
-            }
-        }
-
-        override suspend fun onDropClaimAvailable(dropInstanceId: String) {
-            if (!collectDrops || gqlHeaders[C.HEADER_TOKEN].isNullOrBlank() || dropInstanceId.isBlank()) return
-            val alreadyHandled = synchronized(claimedDropIds) { dropInstanceId in claimedDropIds }
-            if (alreadyHandled) return
-            viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    val result = graphQLRepository.claimDropRewards(networkLibrary, gqlHeaders, dropInstanceId)
-                    if (result == GraphQLRepository.DropClaimResult.CLAIMED ||
-                        result == GraphQLRepository.DropClaimResult.ALREADY_CLAIMED
-                    ) {
-                        val firstClaim = recordClaimedDrop(dropInstanceId)
-                        if (firstClaim && result == GraphQLRepository.DropClaimResult.CLAIMED && notifyPoints) {
-                            onMessage(
-                                ChatMessage(
-                                    type = ChatMessage.NOTICE_MESSAGE,
-                                    systemMsg = ContextCompat.getString(applicationContext, R.string.drop_claimed_generic),
-                                )
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-
-                }
-            }
-        }
-
-        override suspend fun onMinuteWatched() {
-            minuteTickCount++
-            try {
-                val liveMeta = runCatching { streamMetadataProvider?.invoke() }.getOrNull()
-                var resolvedStreamId = liveMeta?.streamId?.takeIf { it.isNotBlank() } ?: streamId?.takeIf { it.isNotBlank() }
-                var resolvedGameId = _streamInfo.value?.gameId?.takeIf { it.isNotBlank() }
-                    ?: liveMeta?.gameId?.takeIf { it.isNotBlank() }
-                    ?: gameId?.takeIf { it.isNotBlank() }
-                var resolvedGameName = _streamInfo.value?.gameName?.takeIf { it.isNotBlank() }
-                    ?: liveMeta?.gameName?.takeIf { it.isNotBlank() }
-                    ?: gameName?.takeIf { it.isNotBlank() }
-
-                if ((resolvedStreamId.isNullOrBlank() || resolvedGameId.isNullOrBlank() || resolvedGameName.isNullOrBlank()) &&
-                    !streamLookupAttempted
-                ) {
-                    streamLookupAttempted = true
-                    runCatching {
-                        val resp = graphQLRepository.loadQueryUsersStream(
-                            networkLibrary = networkLibrary,
-                            headers = gqlHeaders,
-                            ids = channelId?.takeIf { it.isNotBlank() }?.let { listOf(it) },
-                            logins = if (channelId.isNullOrBlank()) listOf(channelLogin) else null,
-                        )
-                        val remoteStream = resp.data?.users?.firstOrNull()?.stream
-                        remoteStream?.id?.takeIf { it.isNotBlank() }?.let {
-                            streamId = it
-                            if (resolvedStreamId.isNullOrBlank()) resolvedStreamId = it
-                        }
-                        remoteStream?.game?.id?.takeIf { it.isNotBlank() }?.let {
-                            gameId = it
-                            if (resolvedGameId.isNullOrBlank()) resolvedGameId = it
-                        }
-                        remoteStream?.game?.displayName?.takeIf { it.isNotBlank() }?.let {
-                            gameName = it
-                            if (resolvedGameName.isNullOrBlank()) resolvedGameName = it
-                        }
-                    }
-                }
-
-                if (!resolvedStreamId.isNullOrBlank()) {
-                    val needsPresencePing = (liveMeta?.needsPresencePing == true) || needsAuthPresenceFallback
-                    playerRepository.sendMinuteWatched(
-                        networkLibrary = networkLibrary,
-                        userId = accountId,
-                        streamId = resolvedStreamId,
-                        channelId = channelId,
-                        channelLogin = channelLogin,
-                        gameId = resolvedGameId,
-                        gameName = resolvedGameName,
-                        gqlHeaders = gqlHeaders,
-                        needsPresencePing = needsPresencePing,
+            kickRepository.parseKickLiveNotificationEvent(eventName, messageJson)?.let { liveEvent ->
+                viewModelScope.launch {
+                    shownNotificationsRepository.showLiveNotificationFromEvent(
+                        context = applicationContext,
+                        event = liveEvent,
+                        source = ShownNotificationsRepository.EVENT_SOURCE_CHAT,
                     )
                 }
-                if (collectDrops && minuteTickCount % 15 == 0) {
-                    checkAndClaimInventoryDrops()
-                }
-            } catch (e: Exception) {
-
+                return
             }
-        }
-
-        override suspend fun onRaidUpdate(message: JSONObject, openStream: Boolean) {
-            if (showRaids) {
-                PubSubUtils.onRaidUpdate(message, openStream)?.let {
-                    if (it.raidId != usedRaidId) {
-                        usedRaidId = it.raidId
-                        raidClosed = false
-                        if (collectPoints && !gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            viewModelScope.launch {
-                                try {
-                                    val response = graphQLRepository.loadJoinRaid(networkLibrary, gqlHeaders, it.raidId)
-                                    if (enableIntegrity) {
-                                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                            integrity.emit("refresh")
-                                            return@launch
-                                        }
-                                    }
-                                } catch (e: Exception) {
-
-                                }
-                            }
-                        }
+            kickRepository.parseKickRealtimeChannelPointsUpdate(eventName, messageJson)?.let { pointsUpdate ->
+                val currentAccountId = getKickAccountId()
+                val isCurrentUser = currentAccountId.isNullOrBlank() || pointsUpdate.userId.isNullOrBlank() || currentAccountId == pointsUpdate.userId
+                val isCurrentChannel = channelId.isNullOrBlank() || pointsUpdate.channelId.isNullOrBlank() || channelId == pointsUpdate.channelId
+                if (isCurrentUser && isCurrentChannel) {
+                    updateChannelPointsBalance(pointsUpdate.balance)
+                    if (notifyPoints && pointsUpdate.reason.equals("EARNED", ignoreCase = true) && (pointsUpdate.points ?: 0) > 0) {
+                        DiagnosticLogger.i("KickRealtimeChat", "channel points earned suppressed from chat: ${pointsUpdate.points}")
                     }
-                    raid.value = it
                 }
             }
-        }
-
-        override suspend fun onPollUpdate(message: JSONObject) {
             if (showPolls) {
-                PubSubUtils.onPollUpdate(message)?.let {
-                    if (it.id != usedPollId) {
-                        usedPollId = it.id
-                        pollClosed = false
-                        pollTimeoutJob?.cancel()
-                        if (it.remainingMilliseconds != null) {
-                            val secondsLeft = it.remainingMilliseconds / 1000
-                            if (secondsLeft > 0) {
-                                pollSecondsLeft.value = secondsLeft
-                                pollTimer?.cancel()
-                                pollTimer = Timer().apply {
-                                    scheduleAtFixedRate(1000, 1000) {
-                                        val seconds = pollSecondsLeft.value
-                                        if (seconds != null) {
-                                            pollSecondsLeft.value = seconds - 1
-                                            if (seconds <= 1) {
-                                                this@apply.cancel()
-                                            }
-                                        } else {
-                                            this@apply.cancel()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if (it.status == "COMPLETED" || it.status == "TERMINATED") {
-                        pollClosed = false
-                    }
-                    poll.value = it
+                kickRepository.parseKickRealtimePollUpdate(eventName, messageJson)?.let {
+                    applyPollUpdate(it)
+                    return
                 }
             }
-        }
-
-        override suspend fun onPredictionUpdate(message: JSONObject) {
             if (showPredictions) {
-                PubSubUtils.onPredictionUpdate(message)?.let {
-                    if (it.id != usedPredictionId) {
-                        usedPredictionId = it.id
-                        predictionClosed = false
-                        predictionTimeoutJob?.cancel()
-                        if (it.createdAt != null && it.predictionWindowSeconds != null) {
-                            val secondsLeft = ((((it.createdAt + (it.predictionWindowSeconds * 1000)) - System.currentTimeMillis())) / 1000).toInt()
-                            if (secondsLeft > 0) {
-                                predictionSecondsLeft.value = secondsLeft
-                                predictionTimer?.cancel()
-                                predictionTimer = Timer().apply {
-                                    scheduleAtFixedRate(1000, 1000) {
-                                        val seconds = predictionSecondsLeft.value
-                                        if (seconds != null) {
-                                            predictionSecondsLeft.value = seconds - 1
-                                            if (seconds <= 1) {
-                                                this@apply.cancel()
-                                            }
-                                        } else {
-                                            this@apply.cancel()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    } else if (it.status == "LOCKED" || it.status == "CANCEL_PENDING" || it.status == "RESOLVE_PENDING") {
-                        predictionClosed = false
-                    }
-                    prediction.value = it
+                kickRepository.parseKickRealtimePredictionUpdate(eventName, messageJson)?.let {
+                    applyPredictionUpdate(it)
+                    return
                 }
             }
-        }
-
-        override suspend fun onPinnedChatUpdate(message: JSONObject) {
-            updatePinnedMessage(PubSubUtils.parsePinnedChatUpdate(message, pinnedMessage.value))
-        }
-
-        override suspend fun onSharedChatUpdate(message: JSONObject) {
-            val selfId = channelId ?: resolvedChannelId
-            val ids = PubSubUtils.parseSharedChatChannelIds(message, selfId) ?: return
-            if (ids.isEmpty()) {
-                coStreamers.value = emptyList()
-                com.github.andreyasadchy.xtra.ui.tv.TvCoStreamCache.putPartners(selfId, channelLogin, emptyList(), clearIfEmpty = true)
-                if (!selfId.isNullOrBlank()) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        val remaining = graphQLRepository.loadSharedChatChannelIds(networkLibrary, gqlHeaders, selfId)
-                        if (remaining.isNotEmpty()) {
-                            resolveCoStreamersByIds(networkLibrary, gqlHeaders, remaining, selfId, channelLogin)
-                        }
-                    }
+            if (normalizedEvent == "chatroomclearevent" || normalizedEvent == "app\\events\\chatroomclearevent") {
+                if (showClearChat) {
+                    clearChatMessages()
+                    emitKickMessages(
+                        listOf(
+                            ChatMessage(
+                                id = "kick_clear_chat:${messageJson.hashCode()}",
+                                systemMsg = ContextCompat.getString(applicationContext, R.string.chat_clear),
+                                msgId = "kick_moderation",
+                                fullMsg = messageJson,
+                            )
+                        )
+                    )
                 }
-            } else {
-                viewModelScope.launch(Dispatchers.IO) {
-                    resolveCoStreamersByIds(networkLibrary, gqlHeaders, ids, selfId, channelLogin)
+                return
+            }
+            kickRepository.parseKickChannelMoveEvent(eventName, messageJson)?.let { moveEvent ->
+                if (showUserNotice) {
+                    emitKickMessages(
+                        listOf(
+                            ChatMessage(
+                                id = moveEvent.raid.raidId ?: "kick_move:${moveEvent.message.hashCode()}",
+                                systemMsg = moveEvent.message,
+                                msgId = "kick_usernotice",
+                                fullMsg = moveEvent.rawPayload,
+                            )
+                        )
+                    )
+                }
+                if (!moveEvent.raid.raidId.isNullOrBlank() && moveEvent.raid.raidId != usedRaidId) {
+                    usedRaidId = moveEvent.raid.raidId
+                    raidClosed = false
+                }
+                raid.value = moveEvent.raid
+                return
+            }
+            kickRepository.parsePinnedGiftUpdate(eventName, messageJson)?.let { update ->
+                if (update.cleared) {
+                    clearPinnedGift()
+                } else {
+                    updatePinnedGift(update.pinnedGift)
                 }
             }
+            val shouldRefreshRoomState = kickRepository.shouldRefreshRoomStateFromRealtimeEvent(eventName, messageJson)
+            kickRepository.parseRealtimeRoomStateUpdate(eventName, messageJson)?.let { updatedRoomState ->
+                val previousRoomState = roomState.value
+                roomState.value = updatedRoomState
+                evaluateChatRestriction(channelLogin, currentChatChannelName)
+                // Kick sends the full-state event only on real changes: the notice is
+                // Kick's own confirmation, covering browser and other-mod changes too.
+                roomStateChangeMessage(eventName, previousRoomState, updatedRoomState)?.let { notice ->
+                    emitKickMessages(listOf(notice))
+                }
+            }
+            if (shouldRefreshRoomState) {
+                loadKickInitialRoomStateIfNeeded(channelId, channelLogin, forceRefresh = true)
+            }
+            val activeScopeId = currentKickChatroomId ?: "login:$channelLogin"
+            kickRepository.parseKickRealtimeEvent(eventName, messageJson, chatScopeId = activeScopeId)?.let { parsedEvent ->
+                parsedEvent.giftTrain?.let(::updateGiftTrain)
+                if (!parsedEvent.clearTargetUserId.isNullOrBlank() ||
+                    !parsedEvent.clearTargetUserLogin.isNullOrBlank() ||
+                    !parsedEvent.clearTargetUserName.isNullOrBlank()
+                ) {
+                    markUserMessagesDeleted(
+                        parsedEvent.clearTargetUserId,
+                        parsedEvent.clearTargetUserLogin,
+                        parsedEvent.clearTargetUserName
+                    )
+                }
+                val rawMessages = parsedEvent.allChatMessages
+                val messagesToEmit = rawMessages.filter { msg ->
+                    if (msg.msgId == "kick_usernotice" && !showUserNotice) return@filter false
+                    if (msg.msgId == "kick_moderation" && !showClearChat) return@filter false
+                    if (msg.message.isNullOrBlank() &&
+                        msg.systemMsg.isNullOrBlank() &&
+                        msg.msgId == null &&
+                        msg.kicksDonation == null &&
+                        msg.giftedSubInfo == null
+                    ) {
+                        return@filter false
+                    }
+                    true
+                }
+                if (messagesToEmit.isEmpty()) {
+                    return
+                }
+                var emotesUpdated = false
+                messagesToEmit.forEach { msg ->
+                    if (addKickInlineEmotes(msg.fullMsg)) {
+                        emotesUpdated = true
+                    }
+                }
+                if (emotesUpdated) {
+                    thirdPartyEmotesUpdated.emit(Unit)
+                }
+                emitKickMessages(messagesToEmit)
+                return
+            }
+            val realtimeMessage = parseKickRealtimeMessage(eventName, messageJson) ?: run {
+                logUnsupportedKickRealtimeEvent(eventName, channelName, messageJson)
+                return
+            }
+            val kickMessage = realtimeMessage.message
+            val chatMessage = kickRepository.toChatMessage(
+                message = kickMessage,
+                eventName = realtimeMessage.eventName,
+                chatScopeId = currentKickChatroomId ?: "login:$channelLogin",
+            )
+            if (kickRepository.isKickSingleMessageDelete(kickMessage, realtimeMessage.eventName)) {
+                if (!showClearMsg) {
+                    return
+                }
+                val targetId = kickRepository.getKickModerationTargetMessageId(kickMessage, messageJson)
+                val deletedMessage = markMessageDeleted(targetId, chatMessage)
+                if (deletedMessage == null) {
+                    val hasUserOrContent = !chatMessage.userName.isNullOrBlank() ||
+                        !chatMessage.userLogin.isNullOrBlank() ||
+                        !chatMessage.message.isNullOrBlank()
+                    if (hasUserOrContent) {
+                        val deletedBy = if (realtimeMessage.aiModerated) {
+                            ContextCompat.getString(applicationContext, R.string.kick_automod)
+                        } else {
+                            null
+                        }
+                        onMessage(getClearMessage(chatMessage, null, nameDisplay, deletedBy))
+                    }
+                }
+                return
+            }
+            when (realtimeMessage.eventName) {
+                "App\\Events\\UserBannedEvent" -> {
+                    val (targetUserId, targetUserLogin, targetUserName) = kickRepository.getKickModerationTargetUserInfo(kickMessage)
+                    if (!targetUserId.isNullOrBlank() || !targetUserLogin.isNullOrBlank() || !targetUserName.isNullOrBlank()) {
+                        markUserMessagesDeleted(targetUserId, targetUserLogin, targetUserName)
+                    }
+                }
+            }
+            if (chatMessage.message.isNullOrBlank() && chatMessage.systemMsg.isNullOrBlank() && chatMessage.msgId == null) {
+                return
+            }
+            if (chatMessage.msgId == "kick_usernotice" && !showUserNotice) {
+                return
+            }
+            if (chatMessage.msgId == "kick_moderation" && !showClearChat) {
+                return
+            }
+            var newKickEmotesAdded = false
+            if (addKickInlineEmotes(chatMessage.fullMsg)) {
+                newKickEmotesAdded = true
+            }
+            if (newKickEmotesAdded) {
+                thirdPartyEmotesUpdated.emit(Unit)
+            }
+            emitKickMessages(listOf(chatMessage))
+        }
+
+        private fun logUnsupportedKickRealtimeEvent(eventName: String, channelName: String?, messageJson: String) {
+            if (!debugLogging) return
+            DiagnosticLogger.w(
+                "KickRealtimeChat",
+                "unsupported event=$eventName channel=${channelName ?: "<none>"} payload=${messageJson.take(300)}"
+            )
         }
 
         override suspend fun onDisconnect(message: String, fullMsg: String?) {
-            if (showWebSocketDebugInfo) {
-                onMessage(ChatMessage(
-                    systemMsg = ContextCompat.getString(applicationContext, R.string.websocket_disconnected).format("PubSub", message),
-                    fullMsg = fullMsg
-                ))
+            if (sessionGeneration != chatSessionGeneration) return
+            if (shouldSuppressIntentionalChatDisconnect(message)) {
+                return
+            }
+            val isHostResolutionFailure = WebSocketDisconnectUtils.isHostResolutionFailure(message)
+            val isTransientGatewayFailure = WebSocketDisconnectUtils.isTransientGatewayFailure(message)
+            val isTransportError = !isHostResolutionFailure &&
+                WebSocketDisconnectUtils.isTransportError(message)
+            if (isTransientGatewayFailure) {
+                DiagnosticLogger.w(
+                    "KickRealtimeChat",
+                    "transient gateway disconnect channel=$channelLogin attempt=${kickRealtimeReconnectAttempt + 1} message=$message"
+                )
+            }
+            val shouldEmitDisconnect = shouldEmitKickRealtimeDisconnect(message)
+            if (!isHostResolutionFailure && !isTransientGatewayFailure && !isTransportError && shouldEmitDisconnect) {
+                onMessage(
+                    ChatMessage(
+                        systemMsg = ContextCompat.getString(applicationContext, R.string.chat_disconnect).format(channelLogin, message),
+                        fullMsg = fullMsg
+                    )
+                )
+            } else if ((isTransientGatewayFailure || isTransportError) && shouldEmitDisconnect) {
+                onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.chat_reconnecting).format(channelLogin), fullMsg = fullMsg))
+            }
+            if (!channelLogin.isBlank() && autoReconnect && !isHostResolutionFailure) {
+                val delayMs = if (isTransientGatewayFailure) {
+                    kickRealtimeReconnectAttempt = (kickRealtimeReconnectAttempt + 1).coerceAtMost(5)
+                    1000L * kickRealtimeReconnectAttempt
+                } else {
+                    3000L
+                }
+                viewModelScope.launch {
+                    delay(delayMs)
+                    if (sessionGeneration == chatSessionGeneration && autoReconnect && chatReadJob?.isActive != true) {
+                        startLiveChat(channelId, channelLogin)
+                    }
+                }
             }
         }
     }
 
-    private inner class STVEventApiListener(
+    private fun applyPredictionUpdate(predictionUpdate: Prediction) {
+        val mergedPrediction = currentPrediction
+            ?.takeIf { it.id == predictionUpdate.id }
+            ?.let { existing ->
+                Prediction(
+                    id = predictionUpdate.id ?: existing.id,
+                    createdAt = predictionUpdate.createdAt ?: existing.createdAt,
+                    endedAt = predictionUpdate.endedAt ?: existing.endedAt,
+                    outcomes = predictionUpdate.outcomes ?: existing.outcomes,
+                    predictionWindowSeconds = predictionUpdate.predictionWindowSeconds ?: existing.predictionWindowSeconds,
+                    status = predictionUpdate.status ?: existing.status,
+                    title = predictionUpdate.title ?: existing.title,
+                    winningOutcomeId = predictionUpdate.winningOutcomeId ?: existing.winningOutcomeId,
+                    userVote = predictionUpdate.userVote ?: existing.userVote,
+                )
+            } ?: predictionUpdate
+        if (mergedPrediction.id != usedPredictionId) {
+            usedPredictionId = mergedPrediction.id
+            predictionClosed = false
+            predictionTimeoutJob?.cancel()
+            if (mergedPrediction.createdAt != null && mergedPrediction.predictionWindowSeconds != null) {
+                val secondsLeft = ((((mergedPrediction.createdAt + (mergedPrediction.predictionWindowSeconds * 1000)) - System.currentTimeMillis())) / 1000).toInt()
+                if (secondsLeft > 0) {
+                    predictionSecondsLeft.value = secondsLeft
+                    predictionTimerJob?.cancel()
+                    predictionTimerJob = viewModelScope.launch {
+                        while (isActive) {
+                            delay(1000L)
+                            val seconds = predictionSecondsLeft.value ?: break
+                            val next = seconds - 1
+                            predictionSecondsLeft.value = next
+                            if (next <= 0) break
+                        }
+                    }
+                }
+            }
+        } else if (mergedPrediction.status == "LOCKED" || mergedPrediction.status == "CANCEL_PENDING" || mergedPrediction.status == "RESOLVE_PENDING") {
+            predictionClosed = false
+        }
+        currentPrediction = mergedPrediction
+        latestPrediction.value = mergedPrediction
+        prediction.value = mergedPrediction
+    }
+
+    private fun applyPollUpdate(pollUpdate: Poll) {
+        val mergedPoll = poll.value
+            ?.takeIf { it.id == pollUpdate.id }
+            ?.let { existing ->
+                Poll(
+                    id = pollUpdate.id ?: existing.id,
+                    title = pollUpdate.title ?: existing.title,
+                    status = pollUpdate.status ?: existing.status,
+                    choices = pollUpdate.choices ?: existing.choices,
+                    totalVotes = pollUpdate.totalVotes ?: existing.totalVotes,
+                    remainingMilliseconds = pollUpdate.remainingMilliseconds ?: existing.remainingMilliseconds,
+                    resultDisplayMilliseconds = pollUpdate.resultDisplayMilliseconds ?: existing.resultDisplayMilliseconds,
+                    hasVoted = pollUpdate.hasVoted ?: existing.hasVoted,
+                    votedChoiceId = pollUpdate.votedChoiceId ?: existing.votedChoiceId,
+                )
+            } ?: pollUpdate
+        val shouldResetTimer = mergedPoll.status == "ACTIVE"
+        if (mergedPoll.id != usedPollId) {
+            usedPollId = mergedPoll.id
+            pollClosed = false
+            pollTimeoutJob?.cancel()
+        } else if (mergedPoll.status == "COMPLETED" || mergedPoll.status == "TERMINATED") {
+            pollClosed = false
+        }
+        poll.value = mergedPoll
+        if (shouldResetTimer) {
+            restartPollCountdown(mergedPoll)
+        } else {
+            pollTimer?.cancel()
+            pollSecondsLeft.value = null
+        }
+    }
+
+    fun applyLocalPollUpdate(pollUpdate: Poll) {
+        applyPollUpdate(pollUpdate)
+    }
+
+    fun applyLocalPredictionUpdate(predictionUpdate: Prediction) {
+        applyPredictionUpdate(predictionUpdate)
+    }
+
+    private fun restartPollCountdown(pollUpdate: Poll) {
+        val secondsLeft = (pollUpdate.remainingMilliseconds ?: 0) / 1000
+        pollTimer?.cancel()
+        if (secondsLeft <= 0) {
+            pollSecondsLeft.value = null
+            poll.value = pollUpdate.copyCompleted()
+            return
+        }
+        pollSecondsLeft.value = secondsLeft
+        pollTimer = viewModelScope.launch {
+            while (isActive) {
+                delay(1000)
+                val seconds = pollSecondsLeft.value ?: break
+                if (seconds <= 1) {
+                    pollSecondsLeft.value = null
+                    val currentPoll = poll.value
+                    if (currentPoll != null) {
+                        val completedPoll = currentPoll.copyCompleted()
+                        poll.value = completedPoll
+                    }
+                    break
+                } else {
+                    pollSecondsLeft.value = seconds - 1
+                }
+            }
+        }
+    }
+
+    private fun Poll.copyCompleted(): Poll {
+        return Poll(
+            id = id,
+            title = title,
+            status = "COMPLETED",
+            choices = choices,
+            totalVotes = totalVotes,
+            remainingMilliseconds = 0,
+            resultDisplayMilliseconds = resultDisplayMilliseconds,
+            hasVoted = hasVoted,
+            votedChoiceId = votedChoiceId,
+        )
+    }
+
+    private fun shouldEmitKickRealtimeDisconnect(message: String): Boolean {
+        val now = System.currentTimeMillis()
+        val normalized = WebSocketDisconnectUtils.normalizeDisconnectReason(message)
+        val sameAsLast = kickRealtimeLastDisconnectMessage == normalized
+        val recent = now - kickRealtimeLastDisconnectAtMs < 15_000L
+        if (sameAsLast && recent) {
+            return false
+        }
+        kickRealtimeLastDisconnectMessage = normalized
+        kickRealtimeLastDisconnectAtMs = now
+        return true
+    }
+
+    private fun parseKickRealtimeMessage(eventName: String?, messageJson: String): KickRealtimeMessage? {
+        fun decodeCandidate(raw: String?): KickMessage? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching { json.decodeFromString<KickMessage>(raw) }.getOrNull()
+        }
+        val directAiModerated = runCatching { JSONObject(messageJson) }.getOrNull()?.optBoolean("aiModerated", false) == true
+        decodeCandidate(messageJson)?.let { return KickRealtimeMessage(eventName, it, directAiModerated) }
+        val root = runCatching { JSONObject(messageJson) }.getOrNull() ?: return null
+        val candidates = mutableListOf<String>()
+        var aiModerated = root.optBoolean("aiModerated", false)
+        fun addObj(obj: JSONObject?) {
+            if (obj != null) candidates.add(obj.toString())
+        }
+        addObj(root)
+        root.optJSONObject("data")?.let {
+            aiModerated = aiModerated || it.optBoolean("aiModerated", false)
+            addObj(it)
+        }
+        root.optJSONObject("message")?.let {
+            aiModerated = aiModerated || it.optBoolean("aiModerated", false)
+            addObj(it)
+        }
+        root.optJSONObject("payload")?.let {
+            aiModerated = aiModerated || it.optBoolean("aiModerated", false)
+            addObj(it)
+        }
+        val dataRaw = root.opt("data")
+        if (dataRaw is String) {
+            runCatching { JSONObject(dataRaw) }.getOrNull()?.let {
+                aiModerated = aiModerated || it.optBoolean("aiModerated", false)
+                addObj(it)
+            }
+            val arr = runCatching { JSONArray(dataRaw) }.getOrNull()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    addObj(arr.optJSONObject(i))
+                }
+            }
+        }
+        val payload = root.optJSONObject("payload")
+        payload?.optJSONObject("data")?.let {
+            aiModerated = aiModerated || it.optBoolean("aiModerated", false)
+            addObj(it)
+        }
+        for (candidate in candidates) {
+            decodeCandidate(candidate)?.let { return KickRealtimeMessage(eventName, it, aiModerated) }
+        }
+        return null
+    }
+
+    private inner class StvEventApiListener(
         private val useWebp: Boolean,
         private val showNamePaints: Boolean,
-        private val showSTVBadges: Boolean,
+        private val showStvBadges: Boolean,
         private val showPersonalEmotes: Boolean,
         private val stvLiveUpdates: Boolean,
         private val networkLibrary: String?,
@@ -2572,18 +3783,22 @@ class ChatViewModel(
         private val accountId: String?,
         private val channelId: String?,
         private val showWebSocketDebugInfo: Boolean,
-    ) : STVEventApiWebSocket.Listener {
+        private val sessionGeneration: Long,
+    ) : StvEventApiWebSocket.Listener {
         override suspend fun onConnect() {
+            if (sessionGeneration != chatSessionGeneration) return
             if (showWebSocketDebugInfo) {
                 onMessage(ChatMessage(systemMsg = ContextCompat.getString(applicationContext, R.string.websocket_connected).format("7TV Event API")))
             }
         }
 
         override suspend fun onEmoteSetUpdate(body: JSONObject) {
-            val result = STVEventApiUtils.parseEmoteSetUpdate(body, useWebp, channelSTVEmoteSetId)
+            if (sessionGeneration != chatSessionGeneration) return
+            val result = StvEventApiUtils.parseEmoteSetUpdate(body, useWebp, channelStvEmoteSetId)
             if (result != null) {
                 if (result.channelSet) {
                     if (stvLiveUpdates) {
+                        channelStvEmoteRevision++
                         val removedEmotes = (result.removed + result.updated.map { it.first }).map { it.name }
                         val newEmotes = result.added + result.updated.map { it.second }
                         synchronized(thirdPartyEmotes) {
@@ -2610,7 +3825,7 @@ class ChatViewModel(
                             val set = existingSet + result.added + result.updated.map { it.second }
                             personalEmoteSets[result.setId] = set
                         }
-                        if (isLoggedIn && !accountId.isNullOrBlank() && result.setId == userSTVEmoteSetId) {
+                        if (isLoggedIn && !accountId.isNullOrBlank() && result.setId == userStvEmoteSetId) {
                             viewModelScope.launch {
                                 thirdPartyEmotesUpdated.emit(Unit)
                             }
@@ -2621,10 +3836,11 @@ class ChatViewModel(
         }
 
         override suspend fun onCosmetic(body: JSONObject) {
-            val result = STVEventApiUtils.parseCosmetic(body, useWebp)
+            if (sessionGeneration != chatSessionGeneration) return
+            val result = StvEventApiUtils.parseCosmetic(body, useWebp)
             if (result != null) {
                 when (result) {
-                    is STVEventApiUtils.Cosmetic.Paint -> {
+                    is StvEventApiUtils.Cosmetic.Paint -> {
                         if (showNamePaints) {
                             synchronized(namePaints) {
                                 namePaints.find { it.id == result.paint.id }?.let { namePaints.remove(it) }
@@ -2632,8 +3848,8 @@ class ChatViewModel(
                             }
                         }
                     }
-                    is STVEventApiUtils.Cosmetic.Badge -> {
-                        if (showSTVBadges) {
+                    is StvEventApiUtils.Cosmetic.Badge -> {
+                        if (showStvBadges) {
                             synchronized(stvBadges) {
                                 stvBadges.find { it.id == result.badge.id }?.let { stvBadges.remove(it) }
                                 stvBadges.add(result.badge)
@@ -2645,10 +3861,11 @@ class ChatViewModel(
         }
 
         override suspend fun onEntitlement(body: JSONObject) {
-            val result = STVEventApiUtils.parseEntitlement(body)
+            if (sessionGeneration != chatSessionGeneration) return
+            val result = StvEventApiUtils.parseEntitlement(body)
             if (result != null) {
                 when (result) {
-                    is STVEventApiUtils.Entitlement.Paint -> {
+                    is StvEventApiUtils.Entitlement.Paint -> {
                         if (showNamePaints) {
                             synchronized(stvUsers) {
                                 val user = stvUsers.find { it.userId == result.userId }
@@ -2658,7 +3875,7 @@ class ChatViewModel(
                                         true
                                     } else false
                                 } else {
-                                    stvUsers.add(STVUser(
+                                    stvUsers.add(StvUser(
                                         userId = result.userId,
                                         paintId = result.paintId
                                     ))
@@ -2671,8 +3888,8 @@ class ChatViewModel(
                             }
                         }
                     }
-                    is STVEventApiUtils.Entitlement.Badge -> {
-                        if (showSTVBadges) {
+                    is StvEventApiUtils.Entitlement.Badge -> {
+                        if (showStvBadges) {
                             synchronized(stvUsers) {
                                 val user = stvUsers.find { it.userId == result.userId }
                                 if (user != null) {
@@ -2681,7 +3898,7 @@ class ChatViewModel(
                                         true
                                     } else false
                                 } else {
-                                    stvUsers.add(STVUser(
+                                    stvUsers.add(StvUser(
                                         userId = result.userId,
                                         badgeId = result.badgeId
                                     ))
@@ -2694,7 +3911,7 @@ class ChatViewModel(
                             }
                         }
                     }
-                    is STVEventApiUtils.Entitlement.EmoteSet -> {
+                    is StvEventApiUtils.Entitlement.EmoteSet -> {
                         if (showPersonalEmotes) {
                             synchronized(stvUsers) {
                                 val user = stvUsers.find { it.userId == result.userId }
@@ -2704,7 +3921,7 @@ class ChatViewModel(
                                         true
                                     } else false
                                 } else {
-                                    stvUsers.add(STVUser(
+                                    stvUsers.add(StvUser(
                                         userId = result.userId,
                                         emoteSetId = result.setId
                                     ))
@@ -2716,7 +3933,7 @@ class ChatViewModel(
                                 }
                             }
                             if (isLoggedIn && !accountId.isNullOrBlank() && result.userId == accountId) {
-                                userSTVEmoteSetId = result.setId
+                                userStvEmoteSetId = result.setId
                                 viewModelScope.launch {
                                     thirdPartyEmotesUpdated.emit(Unit)
                                 }
@@ -2728,10 +3945,12 @@ class ChatViewModel(
         }
 
         override suspend fun onUpdatePresence(sessionId: String) {
+            if (sessionGeneration != chatSessionGeneration) return
             onUpdatePresence(networkLibrary, sessionId, channelId, true)
         }
 
         override suspend fun onDisconnect(message: String, fullMsg: String?) {
+            if (sessionGeneration != chatSessionGeneration) return
             if (showWebSocketDebugInfo) {
                 onMessage(ChatMessage(
                     systemMsg = ContextCompat.getString(applicationContext, R.string.websocket_disconnected).format("7TV Event API", message),
@@ -2742,48 +3961,9 @@ class ChatViewModel(
     }
 
     private suspend fun onChatMessage(message: ChatMessage, networkLibrary: String?, isLoggedIn: Boolean, accountId: String?, channelId: String?) {
-        val srcRoom = message.sourceRoomId?.takeIf { it.isNotBlank() }
-        val curRoom = message.roomId?.takeIf { it.isNotBlank() } ?: channelId?.takeIf { it.isNotBlank() } ?: resolvedChannelId
-        if (srcRoom != null && srcRoom != curRoom) {
-            val cached = sourceRoomCache[srcRoom]
-            if (cached != null) {
-                message.sourceChannelAvatar = cached.first
-                message.sourceChannelName = cached.second ?: message.sourceChannelName
-            } else if (pendingSourceRoomLookups.add(srcRoom)) {
-                val netLib = networkLibrary ?: applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-                viewModelScope.launch(Dispatchers.IO) {
-                    try {
-                        resolveCoStreamersByIds(
-                            netLib,
-                            TwitchApiHelper.getGQLHeaders(applicationContext),
-                            listOf(srcRoom),
-                            curRoom,
-                            activeChannelLogin,
-                        )
-                        val resolved = sourceRoomCache[srcRoom]
-                        if (resolved != null && !resolved.first.isNullOrBlank()) {
-                            val updated = synchronized(chatMessages) {
-                                chatMessages.filter { it.sourceRoomId == srcRoom }.onEach {
-                                    it.sourceChannelAvatar = resolved.first
-                                    it.sourceChannelName = resolved.second ?: it.sourceChannelName
-                                }
-                            }
-                            if (updated.isNotEmpty()) {
-                                updateMessages.emit(updated)
-                            }
-                        }
-                    } finally {
-                        pendingSourceRoomLookups.remove(srcRoom)
-                    }
-                }
-            }
-        }
         onMessage(message)
         addChatter(message.userName)
         if (isLoggedIn && !accountId.isNullOrBlank() && message.userId == accountId) {
-            message.badges?.let { badges ->
-                userRoomBadges.value = badges.mapNotNull { it.setId.takeIf(String::isNotBlank) }.toSet()
-            }
             onUpdatePresence(networkLibrary, null, channelId, false)
         }
     }
@@ -2798,6 +3978,26 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * The delta-built chatter list only contains people who chatted since the
+     * stream was opened, so seed @-mention autocomplete with the active roster
+     * up front. Best-effort: a failure just leaves the delta-built list in place.
+     */
+    private fun loadActiveChatters(channelId: String?, channelLogin: String? = null) {
+        if (channelId.isNullOrBlank()) return
+        viewModelScope.launch {
+            runCatching {
+                kickRepository.getActiveChatters(channelId, channelLogin)
+            }.onSuccess { names ->
+                names.forEach { addChatter(it) }
+            }.onFailure {
+                if (isKickRecentChatDebugEnabled()) {
+                    Log.d("KickRecentChat", "active chatters fetch failed channelId=$channelId", it)
+                }
+            }
+        }
+    }
+
     private fun onUpdatePresence(networkLibrary: String?, sessionId: String?, channelId: String?, self: Boolean) {
         stvUserId?.let { stvUserId ->
             if (stvUserId.isNotBlank() && !channelId.isNullOrBlank() && (self && !sessionId.isNullOrBlank() || !self) &&
@@ -2805,7 +4005,7 @@ class ChatViewModel(
                 stvLastPresenceUpdate = System.currentTimeMillis()
                 viewModelScope.launch {
                     try {
-                        playerRepository.sendSTVPresence(networkLibrary, stvUserId, channelId, sessionId, self)
+                        playerRepository.sendStvPresence(networkLibrary, stvUserId, channelId, sessionId, self)
                     } catch (e: Exception) {
 
                     }
@@ -2814,128 +4014,10 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun onRewardMessage(message: ChatMessage, networkLibrary: String?, isLoggedIn: Boolean, accountId: String?, channelId: String?) {
-        if (message.reward?.id != null) {
-            synchronized(rewardList) {
-                val item = rewardList.find { it.reward?.id == message.reward.id && it.userId == message.userId }
-                if (item != null) {
-                    rewardList.remove(item)
-                    item
-                } else {
-                    rewardList.add(message)
-                    null
-                }
-            }.let { item ->
-                if (item != null) {
-                    onChatMessage(ChatMessage(
-                        type = ChatMessage.USER_MESSAGE,
-                        id = message.id ?: item.id,
-                        userId = message.userId ?: item.userId,
-                        userLogin = message.userLogin ?: item.userLogin,
-                        userName = message.userName ?: item.userName,
-                        message = message.message ?: item.message,
-                        color = message.color ?: item.color,
-                        emotes = message.emotes ?: item.emotes,
-                        badges = message.badges ?: item.badges,
-                        isAction = message.isAction || item.isAction,
-                        isFirst = message.isFirst || item.isFirst,
-                        bits = message.bits ?: item.bits,
-                        systemMsg = message.systemMsg ?: item.systemMsg,
-                        msgId = message.msgId ?: item.msgId,
-                        reward = ChannelPointReward(
-                            id = message.reward.id,
-                            title = message.reward.title ?: item.reward?.title,
-                            cost = message.reward.cost ?: item.reward?.cost,
-                            url1x = message.reward.url1x ?: item.reward?.url1x,
-                            url2x = message.reward.url2x ?: item.reward?.url2x,
-                            url4x = message.reward.url4x ?: item.reward?.url4x,
-                        ),
-                        timestamp = message.timestamp ?: item.timestamp,
-                        fullMsg = message.fullMsg ?: item.fullMsg,
-                        roomId = message.roomId ?: item.roomId,
-                        sourceRoomId = message.sourceRoomId ?: item.sourceRoomId,
-                    ), networkLibrary, isLoggedIn, accountId, channelId)
-                }
-            }
-        } else {
-            onChatMessage(message, networkLibrary, isLoggedIn, accountId, channelId)
-        }
-    }
-
-    private fun loadEmoteSets(channelId: String?) {
-        val effectiveId = channelId?.takeIf { it.isNotBlank() } ?: resolvedChannelId
-        val cachedBase = savedBaseEmoteSetEmotes
-        if (!cachedBase.isNullOrEmpty()) {
-            val mapped = cachedBase
-                .sortedByDescending { !effectiveId.isNullOrBlank() && it.ownerId == effectiveId }
-                .map { mapTwitchEmote(it, effectiveId) }
-            val shouldPopulateFallback = synchronized(userEmotes) {
-                if (!loadedUserEmotes && userEmotes.isEmpty()) {
-                    userEmotes.addAll(mapped)
-                    true
-                } else {
-                    false
-                }
-            }
-            if (shouldPopulateFallback) {
-                viewModelScope.launch {
-                    userEmotesUpdated.emit(Unit)
-                }
-            }
-            synchronized(autoCompleteList) {
-                autoCompleteList.addAll(mapped.filter { it !in autoCompleteList })
-            }
-            synchronized(allEmotes) {
-                allEmotes.addAll(cachedBase.filter { it.name !in allEmotes }.mapNotNull { it.name })
-            }
-            return
-        }
-        val helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext)
-        if (!savedEmoteSets.isNullOrEmpty() && !helixHeaders[C.HEADER_CLIENT_ID].isNullOrBlank() && !helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-            viewModelScope.launch {
-                try {
-                    val networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-                    val animateGifs = applicationContext.prefs().getBoolean(C.ANIMATED_EMOTES, true)
-                    val emotes = mutableListOf<TwitchEmote>()
-                    savedEmoteSets?.chunked(25)?.forEach { list ->
-                        playerRepository.loadEmotesFromSet(networkLibrary, helixHeaders, list, animateGifs).let { emotes.addAll(it) }
-                    }
-                    if (emotes.isNotEmpty()) {
-                        val sorted = emotes.sortedByDescending { it.setId }
-                        savedBaseEmoteSetEmotes = sorted
-                        val targetId = effectiveId ?: resolvedChannelId
-                        val mapped = sorted
-                            .sortedByDescending { !targetId.isNullOrBlank() && it.ownerId == targetId }
-                            .map { mapTwitchEmote(it, targetId) }
-                        val shouldEmit = synchronized(userEmotes) {
-                            if (!loadedUserEmotes && userEmotes.isEmpty()) {
-                                userEmotes.addAll(mapped)
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        if (shouldEmit) {
-                            userEmotesUpdated.emit(Unit)
-                        }
-                        synchronized(autoCompleteList) {
-                            autoCompleteList.addAll(mapped.filter { it !in autoCompleteList })
-                        }
-                        synchronized(allEmotes) {
-                            allEmotes.addAll(sorted.filter { it.name !in allEmotes }.mapNotNull { it.name })
-                        }
-                    }
-                } catch (e: Exception) {
-
-                }
-            }
-        }
-    }
-
-    fun startPollTimeout(hide: () -> Unit) {
+    fun startPollTimeout(delayMs: Long = 20_000L, hide: () -> Unit) {
         pollTimeoutJob?.cancel()
         pollTimeoutJob = viewModelScope.launch {
-            delay(20.seconds)
+            delay(delayMs)
             hide()
         }
     }
@@ -2943,1379 +4025,607 @@ class ChatViewModel(
     fun startPredictionTimeout(hide: () -> Unit) {
         predictionTimeoutJob?.cancel()
         predictionTimeoutJob = viewModelScope.launch {
-            delay(20.seconds)
+            delay(20000)
             hide()
         }
     }
 
-    fun send(message: CharSequence, replyId: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, accountId: String?, channelId: String?, channelLogin: String?, useApiCommands: Boolean, useApiChatMessages: Boolean, enableIntegrity: Boolean) {
-        if (!message.startsWith("/")) {
-            // statistics of the TV home
-            com.github.andreyasadchy.xtra.ui.tv.TvStats.addMessage(applicationContext)
-        }
-        if (useApiCommands) {
+    fun send(
+        message: CharSequence,
+        replyId: String?,
+        networkLibrary: String?,
+        channelId: String?,
+        channelLogin: String?,
+        useApiCommands: Boolean,
+    ) {
+        val command = message.trimStart().takeWhile { !it.isWhitespace() }.toString()
+        if (command.equals("/w", true) || command.equals("/whisper", true)) {
             viewModelScope.launch {
-                try {
-                    if (replyId == null && message.startsWith("/")) {
-                        sendCommand(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, channelLogin, useApiChatMessages, enableIntegrity)
-                    } else {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity, replyId)
-                    }
-                } catch (e: Exception) {
-
-                }
+                onMessage(ChatMessage(systemMsg = applicationContext.getString(R.string.irc_notice_unavailable_command, command)))
             }
-        } else {
-            if (replyId == null && (message == "/dc" || message == "/disconnect")) {
-                disconnect()
-            } else {
+            return
+        }
+        if (replyId != null) {
+            sendMessage(message, networkLibrary, channelId, channelLogin, replyId)
+        } else if (useApiCommands && message.startsWith("/")) {
+            try {
+                slashCommandDispatcher.dispatch(message, networkLibrary, channelId, channelLogin)
+            } catch (error: Exception) {
                 viewModelScope.launch {
-                    try {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity, replyId)
-                    } catch (e: Exception) {
-
-                    }
+                    onMessage(ChatMessage(systemMsg = applicationContext.getString(R.string.chat_send_msg_error, formatKickChatSendError(error))))
                 }
             }
+        } else if (!useApiCommands && (message.toString() == "/dc" || message.toString() == "/disconnect")) {
+            disconnect()
+        } else {
+            sendMessage(message, networkLibrary, channelId, channelLogin)
         }
     }
 
-    private suspend fun sendMessage(message: CharSequence, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, accountId: String?, channelId: String?, useApiChatMessages: Boolean, enableIntegrity: Boolean, replyId: String? = null) {
-        if (useApiChatMessages) {
-            if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                val response = graphQLRepository.sendMessage(networkLibrary, gqlHeaders, channelId, message.toString(), replyId)
-                if (enableIntegrity) {
-                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                        integrity.emit("refresh")
-                        return
+    private fun sendMessage(message: CharSequence, networkLibrary: String?, channelId: String?, channelLogin: String?, replyId: String? = null) {
+        val content = synchronized(thirdPartyEmotes) {
+            encodeKickChatMessage(message.toString(), kickEmoteGroups.value.flatMap { it.emotes } + thirdPartyEmotes)
+        }
+        try {
+            viewModelScope.launch {
+                val sessionGeneration = chatSessionGeneration
+                // NOTE: chatRestriction is advisory only (input hint + timeline notice).
+                // Never hard-block sends on local follow/sub/ban state: the relationship
+                // fetch returns an empty default on any network failure, which previously
+                // false-blocked legitimate sends (e.g. long-time followers). The server
+                // is authoritative and its errors are mapped via formatKickChatSendError.
+                val chatroomId = currentKickChatroomId
+                    ?: channelId?.let { getCachedKickRealtimeChatroomId(it, channelLogin) }
+                    ?: resolveKickRealtimeChatroomId(channelId.orEmpty(), channelLogin.orEmpty())
+                val accessToken = try {
+                    getKickAccessTokenForChatSend(propagateFailure = true)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (KickAuthRequestException.isBackendUnavailable(e)) {
+                        onMessage(ChatMessage(systemMsg = applicationContext.getString(R.string.chat_send_msg_error, applicationContext.getString(R.string.kick_oauth_backend_unreachable))))
+                    } else if (KickAuthRequestException.isSessionUnusable(e)) {
+                        AuthStateHelper.markUnexpectedLogout(applicationContext)
+                        AuthStateHelper.clearKickAuth(applicationContext)
+                        AuthStateHelper.clearLegacyWebAuth(applicationContext)
+                        onMessage(ChatMessage(systemMsg = applicationContext.getString(R.string.chat_send_msg_error, applicationContext.getString(R.string.token_expired))))
+                    } else {
+                        // Retryable refresh failure (signature/clock error, transport):
+                        // keep the session and surface the error without logging out.
+                        onMessage(ChatMessage(systemMsg = applicationContext.getString(R.string.chat_send_msg_error, formatKickChatSendError(e))))
                     }
+                    return@launch
                 }
-                val dropReason = response.data?.sendChatMessage?.dropReason
-                val dropMessage = response.data?.sendChatMessage?.dropReasonMessage
-                when {
-                    !dropReason.isNullOrBlank() -> {
-                        if (dropReason == "SUBSCRIBERS_ONLY" && userRoomBadges.value == null) {
-                            userRoomBadges.value = emptySet()
-                        }
-                        val followersMin = effectiveRoomState.value.followers?.toIntOrNull()?.takeIf { it > 0 }
-                        val toastMsg = TvChatNotices.restrictionMessage(applicationContext, dropReason, dropMessage, followersMin)
-                        chatRestrictionToast.emit(toastMsg)
-                        dropMessage?.takeIf { it.isNotBlank() } ?: toastMsg
-                    }
-                    !response.errors.isNullOrEmpty() -> {
-                        val errMsg = response.errors
-                            .mapNotNull { it.message?.takeIf(String::isNotBlank) }
-                            .joinToString("; ")
-                            .ifBlank { applicationContext.getString(R.string.tv_chat_restricted_generic) }
-                        chatRestrictionToast.emit(TvChatNotices.restrictionMessage(applicationContext, null, errMsg))
-                        errMsg
-                    }
-                    else -> null
-                }
-            } else {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    val raw = helixRepository.sendMessage(networkLibrary, helixHeaders, accountId, channelId, message.toString(), replyId)
-                    when {
-                        raw != null && raw.startsWith("DROP:") -> {
-                            val payload = raw.removePrefix("DROP:")
-                            val code = payload.substringBefore('|')
-                            val msg = payload.substringAfter('|', "")
-                            if (code == "msg_subsonly" && userRoomBadges.value == null) {
-                                userRoomBadges.value = emptySet()
+                val broadcasterId = resolveKickBroadcasterUserId(channelId, channelLogin)
+                if (!accessToken.isNullOrBlank() && broadcasterId != null) {
+                    runCatching {
+                        kickRepository.sendChatMessage(accessToken, broadcasterId, content, replyId, chatroomId)
+                    }.onFailure { initialError ->
+                        if (initialError.message?.contains("(401)", ignoreCase = true) == true ||
+                            (initialError is KickAuthRequestException.HttpFailure && initialError.statusCode == 401)
+                        ) {
+                            var refreshFailureMessage: String? = null
+                            val retryToken = try {
+                                getKickAccessTokenForChatSend(forceRefresh = true, propagateFailure = true)
+                            } catch (refreshError: Exception) {
+                                if (refreshError is CancellationException) throw refreshError
+                                refreshFailureMessage = when {
+                                    KickAuthRequestException.isBackendUnavailable(refreshError) ->
+                                        applicationContext.getString(R.string.kick_oauth_backend_unreachable)
+                                    KickAuthRequestException.isSessionUnusable(refreshError) -> {
+                                        AuthStateHelper.markUnexpectedLogout(applicationContext)
+                                        AuthStateHelper.clearKickAuth(applicationContext)
+                                        AuthStateHelper.clearLegacyWebAuth(applicationContext)
+                                        applicationContext.getString(R.string.token_expired)
+                                    }
+                                    // Retryable refresh failure: keep the session.
+                                    else -> formatKickChatSendError(refreshError)
+                                }
+                                null
                             }
-                            val followersMin = effectiveRoomState.value.followers?.toIntOrNull()?.takeIf { it > 0 }
-                            val toastMsg = TvChatNotices.restrictionMessage(applicationContext, code, msg, followersMin)
-                            chatRestrictionToast.emit(toastMsg)
-                            msg.ifBlank { toastMsg }
+                            if (!retryToken.isNullOrBlank()) {
+                                runCatching {
+                                    kickRepository.sendChatMessage(retryToken, broadcasterId, content, replyId, chatroomId)
+                                }.onFailure { retryError ->
+                                    if (retryError.message?.contains("(401)", ignoreCase = true) == true ||
+                                        (retryError is KickAuthRequestException.HttpFailure && retryError.statusCode == 401)
+                                    ) {
+                                        AuthStateHelper.markUnexpectedLogout(applicationContext)
+                                        AuthStateHelper.clearKickAuth(applicationContext)
+                                        AuthStateHelper.clearLegacyWebAuth(applicationContext)
+                                    }
+                                    reportKickChatSendFailure(retryError, channelLogin, channelId, sessionGeneration)
+                                }
+                            } else {
+                                // The refresh either threw (message captured above, logout
+                                // already applied when the session was truly revoked) or a
+                                // Google session returned null: its mobile token is dead.
+                                if (refreshFailureMessage == null) {
+                                    AuthStateHelper.markUnexpectedLogout(applicationContext)
+                                    AuthStateHelper.clearKickAuth(applicationContext)
+                                    AuthStateHelper.clearLegacyWebAuth(applicationContext)
+                                    refreshFailureMessage = applicationContext.getString(R.string.token_expired)
+                                }
+                                onMessage(ChatMessage(systemMsg = applicationContext.getString(R.string.chat_send_msg_error, refreshFailureMessage)))
+                            }
+                        } else {
+                            reportKickChatSendFailure(initialError, channelLogin, channelId, sessionGeneration)
                         }
-                        !raw.isNullOrBlank() -> {
-                            chatRestrictionToast.emit(TvChatNotices.restrictionMessage(applicationContext, null, raw))
-                            raw
-                        }
-                        else -> null
                     }
-                } else null
-            }?.let {
-                onMessage(ChatMessage(systemMsg = it))
+                } else {
+                    val reason = if (accessToken.isNullOrBlank()) {
+                        applicationContext.getString(R.string.token_expired)
+                    } else {
+                        "missing kick broadcaster user id"
+                    }
+                    onMessage(ChatMessage(systemMsg = applicationContext.getString(R.string.chat_send_msg_error, reason)))
+                }
             }
-        } else {
-            chatWriteIRCSocket?.send(message, replyId) ?: chatWriteWebSocket?.send(message, replyId)
+        } catch (e: Exception) {
+
         }
         val usedEmotes = hashSetOf<RecentEmote>()
         val currentTime = System.currentTimeMillis()
         synchronized(allEmotes) {
             message.split(' ').forEach { word ->
-                allEmotes.find { it == word }?.let { usedEmotes.add(RecentEmote(word, currentTime)) }
+                if (word in allEmotes) {
+                    usedEmotes.add(RecentEmote(word, currentTime))
+                }
             }
         }
         if (usedEmotes.isNotEmpty()) {
-            playerRepository.insertRecentEmotes(usedEmotes)
+            viewModelScope.launch {
+                playerRepository.insertRecentEmotes(usedEmotes)
+            }
         }
     }
 
-    private suspend fun sendCommand(message: CharSequence, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, accountId: String?, channelId: String?, channelLogin: String?, useApiChatMessages: Boolean, enableIntegrity: Boolean) {
-        val command = message.toString().substringBefore(" ")
-        when {
-            command.startsWith("/announce", true) -> {
-                val splits = message.split(" ", limit = 2)
-                val color = splits.getOrNull(0)?.lowercase()?.substringAfter("/announce", "")?.takeIf { it.isNotBlank() }
-                val message = splits.getOrNull(1)?.takeIf { it.isNotBlank() }
-                if (message != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.sendAnnouncement(networkLibrary, gqlHeaders, channelId, message, color).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            helixRepository.sendAnnouncement(networkLibrary, helixHeaders, channelId, accountId, message, color)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
+    private suspend fun reportKickChatSendFailure(
+        error: Throwable,
+        channelLogin: String?,
+        channelId: String?,
+        sessionGeneration: Long,
+    ) {
+        if (error is CancellationException) throw error
+        if (sessionGeneration != chatSessionGeneration) return
+        val previousState = roomState.value
+        val reason = KickChatSendErrorMapper.classify(error.message, previousState)
+        val subscriberModeConfirmed = if (reason == KickChatSendErrorMapper.Reason.SUBSCRIBERS_ONLY) {
+            val refreshedState = withTimeoutOrNull(3_000) {
+                kickRepository.getInitialRoomState(channelLogin, channelId, forceRefresh = true)
             }
-            command.equals("/ban", true) -> {
-                val splits = message.split(" ", limit = 3)
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                val reason = splits.getOrNull(2)?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.banUser(networkLibrary, gqlHeaders, channelId, targetLogin, reason = reason).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            helixRepository.banUser(networkLibrary, helixHeaders, channelId, accountId, targetId, reason = reason)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
+            if (sessionGeneration != chatSessionGeneration) return
+            val latestState = roomState.value
+            if (latestState === previousState && refreshedState != null) {
+                roomState.value = refreshedState
+                evaluateChatRestriction(channelLogin, currentChatChannelName)
             }
-            command.equals("/unban", true) -> {
-                val splits = message.split(" ")
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.unbanUser(networkLibrary, gqlHeaders, channelId, targetLogin).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            helixRepository.unbanUser(networkLibrary, helixHeaders, channelId, accountId, targetId)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
-            }
-            command.equals("/clear", true) -> {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    helixRepository.deleteMessages(networkLibrary, helixHeaders, channelId, accountId)?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
+            val confirmedState = if (latestState === previousState) refreshedState else latestState
+            confirmedState?.subs == "1"
+        } else false
+        val message = formatKickChatSendError(error, reason, subscriberModeConfirmed)
+        onMessage(ChatMessage(systemMsg = applicationContext.getString(R.string.chat_send_msg_error, message)))
+    }
+
+    private fun formatKickChatSendError(
+        error: Throwable,
+        reason: KickChatSendErrorMapper.Reason = KickChatSendErrorMapper.classify(error.message, roomState.value),
+        subscriberModeConfirmed: Boolean = false,
+    ): String {
+        return when (reason) {
+            KickChatSendErrorMapper.Reason.TOKEN_EXPIRED -> applicationContext.getString(R.string.token_expired)
+            KickChatSendErrorMapper.Reason.FOLLOWERS_ONLY -> {
+                val followersDurationMinutes = roomState.value?.followers?.toIntOrNull()?.takeIf { it > 0 }
+                if (followersDurationMinutes != null) {
+                    val durationStr = KickApiHelper.getDurationFromSeconds(applicationContext, (followersDurationMinutes * 60).toString()) ?: "${followersDurationMinutes}m"
+                    applicationContext.getString(
+                        R.string.kick_chat_send_followers_for,
+                        durationStr
+                    )
                 } else {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity)
-                    }
+                    applicationContext.getString(R.string.kick_chat_send_followers_only)
                 }
             }
-            command.equals("/color", true) -> {
-                val splits = message.split(" ")
-                val color = splits.getOrNull(1)?.takeIf { it.isNotBlank() }
-                if (color != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.updateChatColor(networkLibrary, gqlHeaders, color).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            helixRepository.updateChatColor(networkLibrary, helixHeaders, accountId, color)
-                        } else null
-                    }
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.getChatColor(networkLibrary, helixHeaders, accountId)
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
+            KickChatSendErrorMapper.Reason.SUBSCRIBERS_ONLY -> applicationContext.getString(
+                if (subscriberModeConfirmed) R.string.irc_notice_msg_subsonly else R.string.kick_chat_send_forbidden
+            )
+            KickChatSendErrorMapper.Reason.EMOTES_ONLY -> applicationContext.getString(R.string.irc_notice_msg_emoteonly)
+            KickChatSendErrorMapper.Reason.SLOW_MODE -> applicationContext.getString(
+                R.string.irc_notice_msg_slowmode,
+                roomState.value?.slow?.takeIf { it != "0" } ?: "0"
+            )
+            KickChatSendErrorMapper.Reason.BOT_PROTECTION -> applicationContext.getString(R.string.kick_chat_send_bot_protection)
+            KickChatSendErrorMapper.Reason.RATE_LIMITED -> applicationContext.getString(R.string.irc_notice_msg_ratelimit)
+            KickChatSendErrorMapper.Reason.FORBIDDEN -> {
+                extractKickErrorMessage(error) ?: applicationContext.getString(R.string.kick_chat_send_forbidden)
             }
-            command.equals("/commercial", true) -> {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    val splits = message.split(" ")
-                    val length = splits.getOrNull(1)?.takeIf { it.isNotBlank() }
-                    if (length != null) {
-                        helixRepository.startCommercial(networkLibrary, helixHeaders, channelId, length)?.let {
-                            onMessage(ChatMessage(systemMsg = it))
-                        }
-                    }
-                } else {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity)
-                    }
-                }
+            KickChatSendErrorMapper.Reason.GENERIC -> {
+                extractKickErrorMessage(error)
+                    ?: error.message
+                        ?.takeUnless { it.contains('{') || it.contains("Kick request failed", ignoreCase = true) }
+                        ?.take(180)
+                    ?: applicationContext.getString(R.string.kick_chat_send_forbidden)
             }
-            command.equals("/delete", true) -> {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    val splits = message.split(" ")
-                    val messageId = splits.getOrNull(1)?.takeIf { it.isNotBlank() }
-                    if (messageId != null) {
-                        helixRepository.deleteMessages(networkLibrary, helixHeaders, channelId, accountId, messageId)?.let {
-                            onMessage(ChatMessage(systemMsg = it))
-                        }
-                    }
-                } else {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity)
-                    }
-                }
-            }
-            command.equals("/disconnect", true) -> disconnect()
-            command.equals("/emoteonly", true) -> {
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    graphQLRepository.updateChatSettings(networkLibrary, gqlHeaders, channelId, emote = true).also { response ->
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return
-                            }
-                        }
-                    }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId, emote = true)
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
-            }
-            command.equals("/emoteonlyoff", true) -> {
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    graphQLRepository.updateChatSettings(networkLibrary, gqlHeaders, channelId, emote = false).also { response ->
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return
-                            }
-                        }
-                    }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId, emote = false)
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
-            }
-            command.equals("/followers", true) -> {
-                val splits = message.split(" ")
-                val duration = splits.getOrNull(1)?.takeIf { it.isNotBlank() }?.toIntOrNull()
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    graphQLRepository.setFollowersOnlyMode(networkLibrary, gqlHeaders, channelId, duration ?: 0).also { response ->
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return
-                            }
-                        }
-                    }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId,
-                            followers = true,
-                            followersDuration = duration
-                        )
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
-            }
-            command.equals("/followersoff", true) -> {
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    graphQLRepository.setFollowersOnlyMode(networkLibrary, gqlHeaders, channelId, -1).also { response ->
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return
-                            }
-                        }
-                    }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId, followers = false)
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
-            }
-            command.equals("/marker", true) -> {
-                val splits = message.split(" ", limit = 2)
-                val description = splits.getOrNull(1)?.takeIf { it.isNotBlank() }
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    graphQLRepository.createStreamMarker(networkLibrary, gqlHeaders, channelLogin).also { response ->
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return
-                            }
-                        }
-                    }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.createStreamMarker(networkLibrary, helixHeaders, channelId, description)
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
-            }
-            command.equals("/mod", true) -> {
-                val splits = message.split(" ")
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.addModerator(networkLibrary, gqlHeaders, channelId, targetLogin).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            helixRepository.addModerator(networkLibrary, helixHeaders, channelId, targetId)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
-            }
-            command.equals("/unmod", true) -> {
-                val splits = message.split(" ")
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.removeModerator(networkLibrary, gqlHeaders, channelId, targetLogin).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            helixRepository.removeModerator(networkLibrary, helixHeaders, channelId, targetId)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
-            }
-            command.equals("/mods", true) -> {
-                graphQLRepository.getModerators(networkLibrary, gqlHeaders, channelLogin).also { response ->
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            return
-                        }
-                    }
-                }.let {
-                    onMessage(ChatMessage(systemMsg = it.data?.user?.mods?.edges?.map { it.node.login }?.toString() ?: it.toString()))
-                }
-            }
-            command.equals("/raid", true) -> {
-                val splits = message.split(" ")
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        val targetId = try {
-                            graphQLRepository.loadQueryUser(networkLibrary, gqlHeaders, login = targetLogin).also { response ->
-                                if (enableIntegrity) {
-                                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                        integrity.emit("refresh")
-                                        return
-                                    }
-                                }
-                            }.data!!.user?.id
-                        } catch (e: Exception) {
-                            if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                                helixRepository.getUsers(
-                                    networkLibrary = networkLibrary,
-                                    headers = helixHeaders,
-                                    logins = listOf(targetLogin)
-                                ).data.firstOrNull()?.id
-                            } else null
-                        }
-                        if (targetId != null) {
-                            graphQLRepository.startRaid(networkLibrary, gqlHeaders, channelId, targetId).also { response ->
-                                if (enableIntegrity) {
-                                    response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                        integrity.emit("refresh")
-                                        return
-                                    }
-                                }
-                            }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                        } else null
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            helixRepository.startRaid(networkLibrary, helixHeaders, channelId, targetId)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
-            }
-            command.equals("/unraid", true) -> {
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    graphQLRepository.cancelRaid(networkLibrary, gqlHeaders, channelId).also { response ->
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return
-                            }
-                        }
-                    }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.cancelRaid(networkLibrary, helixHeaders, channelId)
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
-            }
-            command.equals("/slow", true) -> {
-                val splits = message.split(" ")
-                val duration = if (splits.size >= 2) splits[1].toIntOrNull() else null
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    graphQLRepository.setSlowMode(networkLibrary, gqlHeaders, channelId, duration ?: 30).also { response ->
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return
-                            }
-                        }
-                    }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId,
-                            slow = true,
-                            slowDuration = duration
-                        )
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
-            }
-            command.equals("/slowoff", true) -> {
-                if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    graphQLRepository.setSlowMode(networkLibrary, gqlHeaders, channelId, 0).also { response ->
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return
-                            }
-                        }
-                    }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                } else {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId, slow = false)
-                    } else null
-                }?.let {
-                    onMessage(ChatMessage(systemMsg = it))
-                }
-            }
-            command.equals("/subscribers", true) -> {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId, subs = true)?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                } else {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity)
-                    }
-                }
-            }
-            command.equals("/subscribersoff", true) -> {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId, subs = false)?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                } else {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity)
-                    }
-                }
-            }
-            command.equals("/timeout", true) -> {
-                val splits = message.split(" ", limit = 4)
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                val duration = splits.getOrNull(2)?.takeIf { it.isNotBlank() }
-                val reason = splits.getOrNull(3)?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.banUser(networkLibrary, gqlHeaders, channelId, targetLogin, duration ?: "10m", reason).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            val durationSeconds = duration?.lastOrNull()?.takeIf { it.isLetter() }?.let { char ->
-                                duration.substringBefore(char).toIntOrNull()?.let { input ->
-                                    when (char.lowercaseChar()) {
-                                        's' -> input
-                                        'm' -> input * 60
-                                        'h' -> input * 3600
-                                        'd' -> input * 86400
-                                        else -> null
-                                    }
-                                }
-                            }
-                            helixRepository.banUser(networkLibrary, helixHeaders, channelId, accountId, targetId, durationSeconds ?: 600, reason)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
-            }
-            command.equals("/untimeout", true) -> {
-                val splits = message.split(" ")
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.unbanUser(networkLibrary, gqlHeaders, channelId, targetLogin).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            helixRepository.unbanUser(networkLibrary, helixHeaders, channelId, accountId, targetId)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
-            }
-            command.equals("/uniquechat", true) -> {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId, unique = true)?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                } else {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity)
-                    }
-                }
-            }
-            command.equals("/uniquechatoff", true) -> {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    helixRepository.updateChatSettings(networkLibrary, helixHeaders, channelId, accountId, unique = false)?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                } else {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity)
-                    }
-                }
-            }
-            command.equals("/vip", true) -> {
-                val splits = message.split(" ")
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.addVip(networkLibrary, gqlHeaders, channelId, targetLogin).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            helixRepository.addVip(networkLibrary, helixHeaders, channelId, targetId)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
-            }
-            command.equals("/unvip", true) -> {
-                val splits = message.split(" ")
-                val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                if (targetLogin != null) {
-                    if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        graphQLRepository.removeVip(networkLibrary, gqlHeaders, channelId, targetLogin).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return
-                                }
-                            }
-                        }.takeIf { !it.errors.isNullOrEmpty() }?.toString()
-                    } else {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            val targetId = helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = listOf(targetLogin)
-                            ).data.firstOrNull()?.id
-                            helixRepository.removeVip(networkLibrary, helixHeaders, channelId, targetId)
-                        } else null
-                    }?.let {
-                        onMessage(ChatMessage(systemMsg = it))
-                    }
-                }
-            }
-            command.equals("/vips", true) -> {
-                graphQLRepository.getVips(networkLibrary, gqlHeaders, channelLogin).also { response ->
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            return
-                        }
-                    }
-                }.let {
-                    onMessage(ChatMessage(systemMsg = it.data?.user?.vips?.edges?.map { it.node.login }?.toString() ?: it.toString()))
-                }
-            }
-            command.equals("/w", true) -> {
-                if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    val splits = message.split(" ", limit = 3)
-                    val targetLogin = splits.getOrNull(1)?.removePrefix("@")?.takeIf { it.isNotBlank() }
-                    val message = splits.getOrNull(2)?.takeIf { it.isNotBlank() }
-                    if (targetLogin != null && message != null) {
-                        val targetId = helixRepository.getUsers(
-                            networkLibrary = networkLibrary,
-                            headers = helixHeaders,
-                            logins = listOf(targetLogin)
-                        ).data.firstOrNull()?.id
-                        helixRepository.sendWhisper(networkLibrary, helixHeaders, accountId, targetId, message)?.let {
-                            onMessage(ChatMessage(systemMsg = it))
-                        }
-                    }
-                }
-            }
-            else -> sendMessage(message, networkLibrary, gqlHeaders, helixHeaders, accountId, channelId, useApiChatMessages, enableIntegrity)
         }
     }
 
-    fun startReplayChat(videoId: String?, createdAt: String?, startTime: Int, chatUrl: String?, getCurrentPosition: () -> Long?, getCurrentSpeed: () -> Float?, channelId: String?, channelLogin: String?) {
+    private fun extractKickErrorMessage(error: Throwable): String? {
+        val msg = error.message ?: return null
+        return runCatching {
+            val jsonStart = msg.indexOf('{')
+            val jsonEnd = msg.lastIndexOf('}')
+            if (jsonStart in 0 until jsonEnd) {
+                val jsonStr = msg.substring(jsonStart, jsonEnd + 1)
+                val obj = JSONObject(jsonStr)
+                obj.optString("message").takeIf { it.isNotBlank() }
+                    ?: obj.optString("error").takeIf { it.isNotBlank() }
+            } else null
+        }.getOrNull()
+    }
+
+    private fun startReplayChat(
+        startTime: Int,
+        chatUrl: String?,
+        getCurrentPosition: () -> Long?,
+        getCurrentSpeed: () -> Float?,
+        channelId: String?,
+        channelLogin: String?,
+        kickReplayFallback: Boolean = false,
+        kickReplayStartTime: String? = null,
+        kickReplayUrl: String? = null,
+        isClipReplay: Boolean = false,
+        isPlaybackPlaying: () -> Boolean = { true },
+    ) {
         stopReplayChat()
-        ownUserId = applicationContext.tokenPrefs().getString(C.USER_ID, null)
-        ownUserLogin = applicationContext.tokenPrefs().getString(C.USERNAME, null)
-        activeChannelLogin = channelLogin
+        kickReplayIsClip = isClipReplay
+        kickReplayIsPlaying = isPlaybackPlaying
         if (!chatUrl.isNullOrBlank()) {
+            logKickReplayChat(stage = "fallback_disabled", sessionKey = kickReplaySessionKey) {
+                "reason=chat_url_present"
+            }
+            kickReplayFallbackEnabled = false
+            kickReplayFallbackChannelId = null
+            kickReplayFallbackChannelLogin = null
+            kickReplayFallbackStartTimeMs = null
+            kickReplayFallbackGetCurrentPosition = null
+            kickReplaySessionKey = null
+            kickReplayLastPlaybackPositionMs = null
             chatReplayManagerLocal = ChatReplayManagerLocal(
-                createdAt = createdAt?.toLongOrNull() ?: createdAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 } },
                 getCurrentPosition = getCurrentPosition,
                 getCurrentSpeed = getCurrentSpeed,
                 coroutineScope = viewModelScope,
                 listener = ChatReplayListener(),
+                isPlaybackPlaying = isPlaybackPlaying,
             )
-            readChatFile(chatUrl, channelId, channelLogin)
-            chatReplayManagerLocal?.startWhenReady()
+            readChatFile(chatUrl, channelId, channelLogin, startTime.takeIf { it >= 0 })
         } else {
-            if (!videoId.isNullOrBlank()) {
-                chatReplayManager = ChatReplayManager(
-                    networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext, true),
-                    graphQLRepository = graphQLRepository,
-                    json = json,
-                    enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-                    videoId = videoId,
-                    createdAt = createdAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 } },
-                    startTime = startTime.times(1000L),
-                    getCurrentPosition = getCurrentPosition,
-                    getCurrentSpeed = getCurrentSpeed,
-                    coroutineScope = viewModelScope,
-                    listener = ChatReplayListener(),
-                ).also { it.startWhenReady() }
-            }
-        }
-    }
-
-    fun startReplayChatLoad() {
-        chatReplayManager?.start() ?: chatReplayManagerLocal?.startLoad()
-    }
-
-    fun syncReplayWithPlayer() {
-        chatReplayManager?.syncWithPlayer() ?: chatReplayManagerLocal?.syncWithPlayer()
-    }
-
-    fun startHybridReplay(
-        videoId: String,
-        createdAt: String?,
-        getCurrentPosition: () -> Long?,
-        getCurrentSpeed: () -> Float?,
-    ) {
-        if (videoId.isBlank()) return
-        if (hybridReplayActive && hybridReplayVideoId == videoId && chatReplayManager?.isActive == true) {
-            return
-        }
-        if (!hybridReplayActive) {
-            val snapshot = synchronized(chatMessages) { chatMessages.takeLast(100) }
-            synchronized(liveBackupBuffer) {
-                liveBackupBuffer.clear()
-                liveBackupBuffer.addAll(snapshot)
-            }
-        }
-        chatReplayManager?.stop()
-        hybridReplayActive = true
-        hybridReplayVideoId = videoId
-        chatReplayManager = ChatReplayManager(
-            networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-            gqlHeaders = TwitchApiHelper.getGQLHeaders(applicationContext, true),
-            graphQLRepository = graphQLRepository,
-            json = json,
-            enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-            videoId = videoId,
-            createdAt = createdAt?.let { Instant.parseOrNull(it)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 } },
-            startTime = 0L,
-            getCurrentPosition = getCurrentPosition,
-            getCurrentSpeed = getCurrentSpeed,
-            coroutineScope = viewModelScope,
-            listener = ChatReplayListener(),
-        )
-        chatReplayManager?.start()
-    }
-
-    fun stopHybridReplay() {
-        if (!hybridReplayActive) return
-        hybridReplayActive = false
-        hybridReplayVideoId = null
-        chatReplayManager?.stop()
-        chatReplayManager = null
-        resetSlowChat()
-        val restored = synchronized(liveBackupBuffer) {
-            val items = liveBackupBuffer.toList()
-            liveBackupBuffer.clear()
-            items
-        }
-        viewModelScope.launch {
-            val oldSize = synchronized(chatMessages) {
-                val s = chatMessages.size
-                chatMessages.clear()
-                s
-            }
-            if (oldSize > 0) {
-                removeMessages.emit(oldSize)
-            }
-            if (restored.isNotEmpty()) {
-                val inserted = synchronized(chatMessages) {
-                    val items = restored.takeLast(messageLimit)
-                    chatMessages.addAll(0, items)
-                    Pair(items, chatMessages.lastIndex)
+            if (kickReplayFallback && !channelId.isNullOrBlank() && !channelLogin.isNullOrBlank()) {
+                logKickReplayChat(stage = "fallback_enabled", sessionKey = null) {
+                    "channelId=$channelId channelLogin=$channelLogin replayStart=$kickReplayStartTime"
                 }
-                addMessages.emit(inserted)
+                kickReplayFallbackEnabled = true
+                kickReplayFallbackChannelId = channelId
+                kickReplayFallbackChannelLogin = channelLogin
+                kickReplayFallbackStartTimeMs = kickReplayStartTime
+                    ?.let { KickApiHelper.parseIso8601DateUTC(it) }
+                kickReplayFallbackUrl = kickReplayUrl
+                kickReplayFallbackGetCurrentPosition = getCurrentPosition
+                val startTimeMs = kickReplayFallbackStartTimeMs ?: 0L
+                val initialSeekPosition = initialKickReplaySeekPosition(startTime, isClipReplay)
+                startKickReplayChat(
+                    channelId = channelId,
+                    channelLogin = channelLogin,
+                    channelName = channelLogin,
+                    replayStartTimeMs = startTimeMs,
+                    kickReplayUrl = kickReplayUrl,
+                    getCurrentPosition = getCurrentPosition,
+                    showClipStartMarker = isClipReplay,
+                    seekPosition = initialSeekPosition
+                )
+                return
             }
+            logKickReplayChat(stage = "fallback_disabled", sessionKey = kickReplaySessionKey) {
+                "reason=kick_replay_not_applicable"
+            }
+            kickReplayFallbackEnabled = false
+            kickReplayFallbackChannelId = null
+            kickReplayFallbackChannelLogin = null
+            kickReplayFallbackStartTimeMs = null
+            kickReplayFallbackUrl = null
+            kickReplayFallbackGetCurrentPosition = null
+            kickReplaySessionKey = null
+            kickReplayLastPlaybackPositionMs = null
+        }
+    }
+
+    fun updateKickReplayStartTime(startTime: String?) {
+        val newTimeMs = startTime?.let { KickApiHelper.parseIso8601DateUTC(it) } ?: return
+        if (kickReplayFallbackStartTimeMs != newTimeMs) {
+            kickReplayFallbackStartTimeMs = newTimeMs
+            if (kickReplayFallbackEnabled) {
+                startReplayChatLoad(seekPosition = kickReplayLastPlaybackPositionMs ?: kickReplayFallbackGetCurrentPosition?.invoke())
+            }
+        }
+    }
+
+    fun startReplayChatLoad(seekPosition: Long? = null, forceNewSession: Boolean = false) {
+        if (kickReplayFallbackEnabled) {
+            val channelId = kickReplayFallbackChannelId
+            val channelLogin = kickReplayFallbackChannelLogin
+            // Mirror startReplayChat: missing/unparseable start time falls back to 0L and
+            // the resolved clip playlist start wins anyway. Requiring non-null here turned
+            // every seek into a silent no-op for dateless clips while initial load worked.
+            val replayStartTimeMs = kickReplayFallbackStartTimeMs ?: 0L
+            val kickReplayUrl = kickReplayFallbackUrl
+            val getCurrentPosition = kickReplayFallbackGetCurrentPosition
+            if (
+                !channelId.isNullOrBlank() &&
+                !channelLogin.isNullOrBlank() &&
+                getCurrentPosition != null &&
+                (seekPosition != null || kickChatJob?.isActive != true)
+            ) {
+                if (seekPosition != null && kickChatJob?.isActive == true && kickReplayLastPlaybackPositionMs == seekPosition && !forceNewSession) {
+                    return
+                }
+                logKickReplayChat(stage = "startReplayChatLoad", sessionKey = kickReplaySessionKey) {
+                    "restarting_fallback channelId=$channelId seekPosition=$seekPosition forceNewSession=$forceNewSession"
+                }
+                startKickReplayChat(
+                    channelId = channelId,
+                    channelLogin = channelLogin,
+                    channelName = channelLogin,
+                    replayStartTimeMs = replayStartTimeMs,
+                    kickReplayUrl = kickReplayUrl,
+                    getCurrentPosition = getCurrentPosition,
+                    showClipStartMarker = kickReplayIsClip && (seekPosition == null || seekPosition == 0L),
+                    forceNewSession = forceNewSession,
+                    seekPosition = seekPosition
+                )
+            }
+        } else {
+            chatReplayManagerLocal?.startLoad()
+        }
+    }
+
+    fun startLiveRewindChat(
+        channelId: String,
+        channelLogin: String,
+        channelName: String?,
+        replayStartTimeMs: Long,
+        targetPositionMs: Long,
+        getCurrentPosition: () -> Long?,
+        getCurrentSpeed: () -> Float? = { 1.0f },
+        isPlaybackPlaying: () -> Boolean = { true },
+    ) {
+        logKickReplayChat(stage = "startLiveRewindChat", sessionKey = null) {
+            "channelId=$channelId channelLogin=$channelLogin targetPos=$targetPositionMs startTime=$replayStartTimeMs"
+        }
+        stopReplayChat()
+        stopLiveChat()
+        kickReplayFallbackEnabled = true
+        kickReplayIsPlaying = isPlaybackPlaying
+        kickReplayFallbackChannelId = channelId
+        kickReplayFallbackChannelLogin = channelLogin
+        kickReplayFallbackStartTimeMs = replayStartTimeMs
+        kickReplayFallbackUrl = null
+        kickReplayFallbackGetCurrentPosition = getCurrentPosition
+        startKickReplayChat(
+            channelId = channelId,
+            channelLogin = channelLogin,
+            channelName = channelName ?: channelLogin,
+            replayStartTimeMs = replayStartTimeMs,
+            kickReplayUrl = null,
+            getCurrentPosition = getCurrentPosition,
+            showClipStartMarker = false,
+            forceNewSession = true,
+            seekPosition = targetPositionMs
+        )
+    }
+
+    fun returnToLiveChat(
+        networkLibrary: String?,
+        channelId: String?,
+        channelLogin: String?,
+        channelName: String?,
+        streamId: String?,
+    ) {
+        logKickReplayChat(stage = "returnToLiveChat", sessionKey = kickReplaySessionKey) {
+            "channelId=$channelId channelLogin=$channelLogin"
+        }
+        stopReplayChat()
+        kickReplayFallbackEnabled = false
+        kickReplayFallbackChannelId = null
+        kickReplayFallbackChannelLogin = null
+        kickReplayFallbackStartTimeMs = null
+        kickReplayFallbackUrl = null
+        kickReplayFallbackGetCurrentPosition = null
+        kickReplaySessionKey = null
+        kickReplayLastPlaybackPositionMs = null
+        this.streamId = streamId
+        currentChatChannelName = channelName
+        currentChatChannelLogin = channelLogin
+        viewModelScope.launch {
+            clearChatMessages()
+            if (!channelLogin.isNullOrBlank()) {
+                startLiveChat(channelId, channelLogin)
+                if (applicationContext.prefs().getBoolean(C.CHAT_RECENT, true)) {
+                    loadRecentMessages(networkLibrary, channelLogin, channelId)
+                }
+            }
+            refreshMessages.emit(Unit)
         }
     }
 
     fun stopReplayChat() {
-        resetSlowChat()
-        chatReplayManager?.stop() ?: chatReplayManagerLocal?.stop()
+        kickReplayGeneration.incrementAndGet()
+        if (kickReplayFallbackEnabled) {
+            val hadKickChatJob = kickChatJob != null
+            if (hadKickChatJob) {
+                logKickReplayChat(stage = "stopReplayChat", sessionKey = kickReplaySessionKey) {
+                    "cancelKickChatJob=true"
+                }
+            }
+            kickChatJob?.cancel()
+            kickChatJob = null
+            resetKickReplayPendingQueue()
+            lastSeekToPositionMs = null
+            lastSeekToTimeMs = 0L
+        } else {
+            chatReplayManagerLocal?.stop()
+        }
     }
 
     fun updatePosition(position: Long) {
-        chatReplayManager?.updatePosition(position) ?: chatReplayManagerLocal?.updatePosition(position)
+        if (kickReplayFallbackEnabled) {
+            val prev = kickReplayLastPlaybackPositionMs
+            if (prev != null && isKickReplaySeek(position, prev)) {
+                startReplayChatLoad(position, forceNewSession = true)
+            }
+        }
+        chatReplayManagerLocal?.updatePosition(position)
+    }
+
+    private var lastSeekToPositionMs: Long? = null
+    private var lastSeekToTimeMs: Long = 0L
+
+    fun seekTo(position: Long) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastSeekToPositionMs == position && (now - lastSeekToTimeMs) < 300L && kickChatJob?.isActive == true) {
+            return
+        }
+        lastSeekToPositionMs = position
+        lastSeekToTimeMs = now
+        if (kickReplayFallbackEnabled) {
+            logKickReplayChat(stage = "seekTo", sessionKey = kickReplaySessionKey) {
+                "position=$position"
+            }
+            startReplayChatLoad(position, forceNewSession = true)
+        }
+        chatReplayManagerLocal?.updatePosition(position)
     }
 
     fun updateSpeed(speed: Float) {
-        chatReplayManager?.updateSpeed(speed) ?: chatReplayManagerLocal?.updateSpeed(speed)
+        chatReplayManagerLocal?.updateSpeed(speed)
     }
 
-    private inner class ChatReplayListener : ChatReplayManager.Listener {
+    private suspend fun resolveInitialKickReplayPlaybackPosition(
+        currentPlaybackPositionMs: Long,
+        getCurrentPosition: () -> Long?,
+        sessionKey: String,
+    ): Long {
+        if (currentPlaybackPositionMs > 0L) {
+            return currentPlaybackPositionMs
+        }
+        repeat(10) {
+            delay(150L)
+            val resolvedPosition = getCurrentPosition()?.coerceAtLeast(0L) ?: 0L
+            if (resolvedPosition > 0L) {
+                logKickReplayChat(stage = "initial_position_resolved", sessionKey = sessionKey) {
+                    "from=$currentPlaybackPositionMs to=$resolvedPosition"
+                }
+                return resolvedPosition
+            }
+        }
+        return currentPlaybackPositionMs
+    }
+
+    private fun formatIso8601Utc(timestampMs: Long): String {
+        // Kick's history API requires milliseconds in the timestamp (e.g. 2026-04-30T17:06:00.000Z).
+        // Without milliseconds the VOD history endpoint returns empty results.
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val instant = java.time.Instant.ofEpochMilli(timestampMs)
+            val seconds = instant.epochSecond
+            val millis = instant.nano / 1_000_000
+            val base = java.time.Instant.ofEpochSecond(seconds).toString() // e.g. 2026-04-30T17:06:00Z
+            if (base.endsWith("Z")) {
+                base.dropLast(1) + "." + millis.toString().padStart(3, '0') + "Z"
+            } else {
+                base
+            }
+        } else {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.format(Date(timestampMs))
+        }
+    }
+
+    private inner class ChatReplayListener : ChatReplayManagerLocal.Listener {
         override suspend fun onChatMessage(message: ChatMessage) {
-            onMessage(message, fromReplay = true)
+            onMessage(message)
         }
 
-        override suspend fun onReplayBatch(messages: List<ChatMessage>) {
-            val filtered = messages.filter { msg ->
-                recordSeenChatter(msg, activeChannelLogin, ownUserId, ownUserLogin)
-                !com.github.andreyasadchy.xtra.util.chat.ChatBlocklist.shouldFilter(
-                    applicationContext, msg, activeChannelLogin, ownUserId, ownUserLogin
-                )
-            }
-            if (filtered.isEmpty()) return
-            synchronized(chatMessages) {
-                val existingIds = chatMessages.mapNotNullTo(HashSet()) { it.id }
-                val deduped = filtered.filter { it.id == null || it.id !in existingIds }
-                val left = messageLimit - chatMessages.size
-                if (left > 0 && deduped.isNotEmpty()) {
-                    val items = deduped.takeLast(left)
-                    chatMessages.addAll(0, items)
-                    Pair(items, chatMessages.lastIndex)
-                } else null
-            }?.let { inserted ->
-                addMessages.emit(inserted)
-            }
+        override suspend fun onChatMessages(messages: List<ChatMessage>) {
+            appendChatMessagesInBulk(messages)
         }
 
         override suspend fun clearMessages() {
-            val size = synchronized(chatMessages) {
-                val s = chatMessages.size
-                chatMessages.clear()
-                s
+            clearChatBuffers(rawChatMessages, chatMessages).let {
+                removeMessages.emit(it)
             }
-            if (size > 0) {
-                removeMessages.emit(size)
-            }
-        }
-
-        override suspend fun getIntegrityToken() {
-            integrity.emit("refresh")
         }
     }
 
-    private fun readChatFile(url: String, channelId: String?, channelLogin: String?) {
+    private fun readChatFile(url: String, channelId: String?, channelLogin: String?, fallbackStartTimeSeconds: Int? = null) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val nameDisplay = applicationContext.prefs().getString(C.UI_NAME_DISPLAY, "0")
-                val liveMessages = mutableListOf<ChatMessage>()
-                val messages = mutableListOf<VideoChatMessage>()
-                var startTimeMs = 0L
-                val twitchEmotes = mutableListOf<TwitchEmote>()
-                val twitchBadges = mutableListOf<TwitchBadge>()
-                val cheerEmotesList = mutableListOf<CheerEmote>()
-                val emotes = mutableListOf<Emote>()
-                if (url.toUri().scheme == ContentResolver.SCHEME_CONTENT) {
-                    applicationContext.contentResolver.openInputStream(url.toUri())?.bufferedReader()
-                } else {
-                    FileInputStream(File(url)).bufferedReader()
-                }?.use { fileReader ->
-                    JsonReader(fileReader).use { reader ->
-                        reader.isLenient = true
-                        var position = 0L
-                        var token: JsonToken
-                        do {
-                            token = reader.peek()
-                            when (token) {
-                                JsonToken.END_DOCUMENT -> {}
-                                JsonToken.BEGIN_OBJECT -> {
-                                    reader.beginObject().also { position += 1 }
-                                    while (reader.hasNext()) {
-                                        when (reader.peek()) {
-                                            JsonToken.NAME -> {
-                                                when (reader.nextName().also { position += it.length + 3 }) {
-                                                    "liveStartTime" -> {
-                                                        val time = reader.nextString().also { position += it.length + 2 }
-                                                        Instant.parseOrNull(time)?.toEpochMilliseconds()?.takeIf { ms -> ms > 0 }?.let { startTimeMs = it }
-                                                    }
-                                                    "liveComments" -> {
-                                                        reader.beginArray().also { position += 1 }
-                                                        while (reader.hasNext()) {
-                                                            val message = reader.nextString().also { position += it.length + 2 + it.count { c -> c == '"' || c == '\\' } }
-                                                            val ircMessage = ChatUtils.parseIRCMessage(message)
-                                                            when (ircMessage.command) {
-                                                                "PRIVMSG", "USERNOTICE" -> {
-                                                                    val chatMessage = ChatUtils.parseChatMessage(ircMessage)
-                                                                    if (chatMessage.reply?.message != null && showReplies()) {
-                                                                        liveMessages.add(ChatMessage(
-                                                                            type = ChatMessage.REPLY_MESSAGE,
-                                                                            reply = chatMessage.reply,
-                                                                            replyParent = chatMessage,
-                                                                        ))
-                                                                    }
-                                                                    liveMessages.add(chatMessage)
-                                                                }
-                                                                "CLEARMSG" -> {
-                                                                    val chatMessage = ChatUtils.parseClearMessage(ircMessage)
-                                                                    val deletedMessage = chatMessage.targetMsgId?.let { targetId ->
-                                                                        liveMessages.find { it.id == targetId }
-                                                                    }
-                                                                    liveMessages.add(getClearMessage(chatMessage, deletedMessage, nameDisplay))
-                                                                }
-                                                                "CLEARCHAT" -> liveMessages.add(ChatUtils.parseClearChat(applicationContext, ircMessage))
-                                                                "NOTICE" -> liveMessages.add(ChatUtils.parseNotice(ircMessage))
-                                                            }
-                                                            if (reader.peek() != JsonToken.END_ARRAY) {
-                                                                position += 1
-                                                            }
-                                                        }
-                                                        reader.endArray().also { position += 1 }
-                                                    }
-                                                    "comments" -> {
-                                                        reader.beginArray().also { position += 1 }
-                                                        while (reader.hasNext()) {
-                                                            reader.beginObject().also { position += 1 }
-                                                            val message = StringBuilder()
-                                                            var id: String? = null
-                                                            var offsetSeconds: Int? = null
-                                                            var createdAt: String? = null
-                                                            var userId: String? = null
-                                                            var userLogin: String? = null
-                                                            var userName: String? = null
-                                                            var color: String? = null
-                                                            val emotesList = mutableListOf<TwitchEmote>()
-                                                            val badgesList = mutableListOf<Badge>()
-                                                            while (reader.hasNext()) {
-                                                                when (reader.nextName().also { position += it.length + 3 }) {
-                                                                    "id" -> id = reader.nextString().also { position += it.length + 2 }
-                                                                    "commenter" -> {
-                                                                        reader.beginObject().also { position += 1 }
-                                                                        while (reader.hasNext()) {
-                                                                            when (reader.nextName().also { position += it.length + 3 }) {
-                                                                                "id" -> userId = reader.nextString().also { position += it.length + 2 }
-                                                                                "login" -> userLogin = reader.nextString().also { position += it.length + 2 }
-                                                                                "displayName" -> userName = reader.nextString().also { position += it.length + 2 }
-                                                                                else -> position += skipJsonValue(reader)
-                                                                            }
-                                                                            if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                                position += 1
-                                                                            }
-                                                                        }
-                                                                        reader.endObject().also { position += 1 }
-                                                                    }
-                                                                    "contentOffsetSeconds" -> offsetSeconds = reader.nextInt().also { position += it.toString().length }
-                                                                    "createdAt" -> createdAt = reader.nextString().also { position += it.length + 2 }
-                                                                    "message" -> {
-                                                                        reader.beginObject().also { position += 1 }
-                                                                        while (reader.hasNext()) {
-                                                                            when (reader.nextName().also { position += it.length + 3 }) {
-                                                                                "fragments" -> {
-                                                                                    reader.beginArray().also { position += 1 }
-                                                                                    while (reader.hasNext()) {
-                                                                                        reader.beginObject().also { position += 1 }
-                                                                                        var emoteId: String? = null
-                                                                                        var fragmentText: String? = null
-                                                                                        while (reader.hasNext()) {
-                                                                                            when (reader.nextName().also { position += it.length + 3 }) {
-                                                                                                "emote" -> {
-                                                                                                    when (reader.peek()) {
-                                                                                                        JsonToken.BEGIN_OBJECT -> {
-                                                                                                            reader.beginObject().also { position += 1 }
-                                                                                                            while (reader.hasNext()) {
-                                                                                                                when (reader.nextName().also { position += it.length + 3 }) {
-                                                                                                                    "emoteID" -> emoteId = reader.nextString().also { position += it.length + 2 }
-                                                                                                                    else -> position += skipJsonValue(reader)
-                                                                                                                }
-                                                                                                                if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                                                                    position += 1
-                                                                                                                }
-                                                                                                            }
-                                                                                                            reader.endObject().also { position += 1 }
-                                                                                                        }
-                                                                                                        else -> position += skipJsonValue(reader)
-                                                                                                    }
-                                                                                                }
-                                                                                                "text" -> fragmentText = reader.nextString().also { position += it.length + 2 + it.count { c -> c == '"' || c == '\\' } }
-                                                                                                else -> position += skipJsonValue(reader)
-                                                                                            }
-                                                                                            if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                                                position += 1
-                                                                                            }
-                                                                                        }
-                                                                                        if (fragmentText != null && !emoteId.isNullOrBlank()) {
-                                                                                            emotesList.add(TwitchEmote(
-                                                                                                id = emoteId,
-                                                                                                begin = message.codePointCount(0, message.length),
-                                                                                                end = message.codePointCount(0, message.length) + fragmentText.lastIndex
-                                                                                            ))
-                                                                                        }
-                                                                                        message.append(fragmentText)
-                                                                                        reader.endObject().also { position += 1 }
-                                                                                        if (reader.peek() != JsonToken.END_ARRAY) {
-                                                                                            position += 1
-                                                                                        }
-                                                                                    }
-                                                                                    reader.endArray().also { position += 1 }
-                                                                                }
-                                                                                "userBadges" -> {
-                                                                                    reader.beginArray().also { position += 1 }
-                                                                                    while (reader.hasNext()) {
-                                                                                        reader.beginObject().also { position += 1 }
-                                                                                        var set: String? = null
-                                                                                        var version: String? = null
-                                                                                        while (reader.hasNext()) {
-                                                                                            when (reader.nextName().also { position += it.length + 3 }) {
-                                                                                                "setID" -> set = reader.nextString().also { position += it.length + 2 }
-                                                                                                "version" -> version = reader.nextString().also { position += it.length + 2 }
-                                                                                                else -> position += skipJsonValue(reader)
-                                                                                            }
-                                                                                            if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                                                position += 1
-                                                                                            }
-                                                                                        }
-                                                                                        if (!set.isNullOrBlank() && !version.isNullOrBlank()) {
-                                                                                            badgesList.add(Badge(set, version))
-                                                                                        }
-                                                                                        reader.endObject().also { position += 1 }
-                                                                                        if (reader.peek() != JsonToken.END_ARRAY) {
-                                                                                            position += 1
-                                                                                        }
-                                                                                    }
-                                                                                    reader.endArray().also { position += 1 }
-                                                                                }
-                                                                                "userColor" -> {
-                                                                                    when (reader.peek()) {
-                                                                                        JsonToken.STRING -> color = reader.nextString().also { position += it.length + 2 }
-                                                                                        else -> position += skipJsonValue(reader)
-                                                                                    }
-                                                                                }
-                                                                                else -> position += skipJsonValue(reader)
-                                                                            }
-                                                                            if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                                position += 1
-                                                                            }
-                                                                        }
-                                                                        reader.endObject().also { position += 1 }
-                                                                    }
-                                                                    else -> position += skipJsonValue(reader)
-                                                                }
-                                                                if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                    position += 1
-                                                                }
-                                                            }
-                                                            messages.add(VideoChatMessage(
-                                                                id = id,
-                                                                offsetSeconds = offsetSeconds,
-                                                                createdAt = createdAt,
-                                                                userId = userId,
-                                                                userLogin = userLogin,
-                                                                userName = userName,
-                                                                message = message.toString(),
-                                                                color = color,
-                                                                emotes = emotesList,
-                                                                badges = badgesList,
-                                                                fullMsg = null
-                                                            ))
-                                                            reader.endObject().also { position += 1 }
-                                                            if (reader.peek() != JsonToken.END_ARRAY) {
-                                                                position += 1
-                                                            }
-                                                        }
-                                                        reader.endArray().also { position += 1 }
-                                                    }
-                                                    "twitchEmotes" -> {
-                                                        reader.beginArray().also { position += 1 }
-                                                        while (reader.hasNext()) {
-                                                            reader.beginObject().also { position += 1 }
-                                                            var id: String? = null
-                                                            var data: Pair<Long, Int>? = null
-                                                            while (reader.hasNext()) {
-                                                                when (reader.nextName().also { position += it.length + 3 }) {
-                                                                    "data" -> {
-                                                                        position += 1
-                                                                        val length = reader.nextString().length
-                                                                        data = Pair(position, length)
-                                                                        position += length + 1
-                                                                    }
-                                                                    "id" -> id = reader.nextString().also { position += it.length + 2 }
-                                                                    else -> position += skipJsonValue(reader)
-                                                                }
-                                                                if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                    position += 1
-                                                                }
-                                                            }
-                                                            if (!id.isNullOrBlank() && data != null) {
-                                                                twitchEmotes.add(TwitchEmote(
-                                                                    id = id,
-                                                                    localData = data
-                                                                ))
-                                                            }
-                                                            reader.endObject().also { position += 1 }
-                                                            if (reader.peek() != JsonToken.END_ARRAY) {
-                                                                position += 1
-                                                            }
-                                                        }
-                                                        reader.endArray().also { position += 1 }
-                                                    }
-                                                    "twitchBadges" -> {
-                                                        reader.beginArray().also { position += 1 }
-                                                        while (reader.hasNext()) {
-                                                            reader.beginObject().also { position += 1 }
-                                                            var setId: String? = null
-                                                            var version: String? = null
-                                                            var data: Pair<Long, Int>? = null
-                                                            while (reader.hasNext()) {
-                                                                when (reader.nextName().also { position += it.length + 3 }) {
-                                                                    "data" -> {
-                                                                        position += 1
-                                                                        val length = reader.nextString().length
-                                                                        data = Pair(position, length)
-                                                                        position += length + 1
-                                                                    }
-                                                                    "setId" -> setId = reader.nextString().also { position += it.length + 2 }
-                                                                    "version" -> version = reader.nextString().also { position += it.length + 2 }
-                                                                    else -> position += skipJsonValue(reader)
-                                                                }
-                                                                if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                    position += 1
-                                                                }
-                                                            }
-                                                            if (!setId.isNullOrBlank() && !version.isNullOrBlank() && data != null) {
-                                                                twitchBadges.add(TwitchBadge(
-                                                                    setId = setId,
-                                                                    version = version,
-                                                                    localData = data
-                                                                ))
-                                                            }
-                                                            reader.endObject().also { position += 1 }
-                                                            if (reader.peek() != JsonToken.END_ARRAY) {
-                                                                position += 1
-                                                            }
-                                                        }
-                                                        reader.endArray().also { position += 1 }
-                                                    }
-                                                    "cheerEmotes" -> {
-                                                        reader.beginArray().also { position += 1 }
-                                                        while (reader.hasNext()) {
-                                                            reader.beginObject().also { position += 1 }
-                                                            var name: String? = null
-                                                            var data: Pair<Long, Int>? = null
-                                                            var minBits: Int? = null
-                                                            var color: String? = null
-                                                            while (reader.hasNext()) {
-                                                                when (reader.nextName().also { position += it.length + 3 }) {
-                                                                    "data" -> {
-                                                                        position += 1
-                                                                        val length = reader.nextString().length
-                                                                        data = Pair(position, length)
-                                                                        position += length + 1
-                                                                    }
-                                                                    "name" -> name = reader.nextString().also { position += it.length + 2 }
-                                                                    "minBits" -> minBits = reader.nextInt().also { position += it.toString().length }
-                                                                    "color" -> {
-                                                                        when (reader.peek()) {
-                                                                            JsonToken.STRING -> color = reader.nextString().also { position += it.length + 2 }
-                                                                            else -> position += skipJsonValue(reader)
-                                                                        }
-                                                                    }
-                                                                    else -> position += skipJsonValue(reader)
-                                                                }
-                                                                if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                    position += 1
-                                                                }
-                                                            }
-                                                            if (!name.isNullOrBlank() && minBits != null && data != null) {
-                                                                cheerEmotesList.add(CheerEmote(
-                                                                    name = name,
-                                                                    localData = data,
-                                                                    minBits = minBits,
-                                                                    color = color
-                                                                ))
-                                                            }
-                                                            reader.endObject().also { position += 1 }
-                                                            if (reader.peek() != JsonToken.END_ARRAY) {
-                                                                position += 1
-                                                            }
-                                                        }
-                                                        reader.endArray().also { position += 1 }
-                                                    }
-                                                    "emotes" -> {
-                                                        reader.beginArray().also { position += 1 }
-                                                        while (reader.hasNext()) {
-                                                            reader.beginObject().also { position += 1 }
-                                                            var data: Pair<Long, Int>? = null
-                                                            var name: String? = null
-                                                            var isOverlayEmote = false
-                                                            while (reader.hasNext()) {
-                                                                when (reader.nextName().also { position += it.length + 3 }) {
-                                                                    "data" -> {
-                                                                        position += 1
-                                                                        val length = reader.nextString().length
-                                                                        data = Pair(position, length)
-                                                                        position += length + 1
-                                                                    }
-                                                                    "name" -> name = reader.nextString().also { position += it.length + 2 }
-                                                                    "isZeroWidth" -> isOverlayEmote = reader.nextBoolean().also { position += it.toString().length }
-                                                                    else -> position += skipJsonValue(reader)
-                                                                }
-                                                                if (reader.peek() != JsonToken.END_OBJECT) {
-                                                                    position += 1
-                                                                }
-                                                            }
-                                                            if (!name.isNullOrBlank() && data != null) {
-                                                                emotes.add(Emote(
-                                                                    name = name,
-                                                                    localData = data,
-                                                                    isOverlayEmote = isOverlayEmote
-                                                                ))
-                                                            }
-                                                            reader.endObject().also { position += 1 }
-                                                            if (reader.peek() != JsonToken.END_ARRAY) {
-                                                                position += 1
-                                                            }
-                                                        }
-                                                        reader.endArray().also { position += 1 }
-                                                    }
-                                                    "startTime" -> { startTimeMs = reader.nextInt().also { position += it.toString().length }.times(1000L) }
-                                                    else -> position += skipJsonValue(reader)
-                                                }
-                                            }
-                                            else -> position += skipJsonValue(reader)
-                                        }
-                                        if (reader.peek() != JsonToken.END_OBJECT) {
-                                            position += 1
-                                        }
-                                    }
-                                    reader.endObject().also { position += 1 }
-                                }
-                                else -> position += skipJsonValue(reader)
-                            }
-                        } while (token != JsonToken.END_DOCUMENT)
-                    }
-                }
-                synchronized(localTwitchEmotes) {
-                    localTwitchEmotes.clear()
-                    localTwitchEmotes.addAll(twitchEmotes)
+                val parsed = OfflineChatFileReader.read(
+                    context = applicationContext,
+                    kickRepository = kickRepository,
+                    url = url,
+                    fallbackStartTimeSeconds = fallbackStartTimeSeconds,
+                    buildReplyPreview = ::buildReplyPreviewMessage,
+                    createDeletedMessage = ::createDeletedMessage,
+                    createClearMessage = { msg, deleted, display -> getClearMessage(msg, deleted, display) },
+                )
+                synchronized(localChatEmotes) {
+                    localChatEmotes.clear()
+                    localChatEmotes.addAll(parsed.chatEmotes)
                 }
                 synchronized(channelBadges) {
                     channelBadges.clear()
-                    channelBadges.addAll(twitchBadges)
-                }
-                synchronized(cheerEmotes) {
-                    cheerEmotes.clear()
-                    cheerEmotes.addAll(cheerEmotesList)
+                    channelBadges.addAll(parsed.channelBadges)
                 }
                 synchronized(thirdPartyEmotes) {
                     thirdPartyEmotes.clear()
-                    thirdPartyEmotes.addAll(emotes)
+                    thirdPartyEmotes.addAll(parsed.emotes)
                 }
-                if (emotes.isEmpty()) {
+                if (parsed.emotes.isEmpty()) {
                     viewModelScope.launch {
                         loadEmotes(channelId, channelLogin)
                     }
                 }
-                if (liveMessages.isNotEmpty() || messages.isNotEmpty()) {
+                if (parsed.messages.isNotEmpty()) {
                     viewModelScope.launch {
-                        chatReplayManagerLocal?.setMessages(liveMessages, messages, startTimeMs)
+                        chatReplayManagerLocal?.setMessages(parsed.messages, parsed.startTimeMs)
                     }
                 }
-            } catch (e: Exception) {
-
+            } catch (_: Exception) {
             }
         }
-    }
-
-    private fun skipJsonValue(reader: JsonReader): Int {
-        var length = 0
-        when (reader.peek()) {
-            JsonToken.BEGIN_ARRAY -> {
-                reader.beginArray().also { length += 1 }
-                while (reader.hasNext()) {
-                    when (reader.peek()) {
-                        JsonToken.NAME -> length += reader.nextName().length + 3
-                        else -> {
-                            length += skipJsonValue(reader)
-                            if (reader.peek() != JsonToken.END_ARRAY) {
-                                length += 1
-                            }
-                        }
-                    }
-                }
-                reader.endArray().also { length += 1 }
-            }
-            JsonToken.END_ARRAY -> length += 1
-            JsonToken.BEGIN_OBJECT -> {
-                reader.beginObject().also { length += 1 }
-                while (reader.hasNext()) {
-                    when (reader.peek()) {
-                        JsonToken.NAME -> length += reader.nextName().length + 3
-                        else -> {
-                            length += skipJsonValue(reader)
-                            if (reader.peek() != JsonToken.END_OBJECT) {
-                                length += 1
-                            }
-                        }
-                    }
-                }
-                reader.endObject().also { length += 1 }
-            }
-            JsonToken.END_OBJECT -> length += 1
-            JsonToken.STRING -> reader.nextString().let { length += it.length + 2 + it.count { c -> c == '"' || c == '\\' } }
-            JsonToken.NUMBER -> length += reader.nextString().length
-            JsonToken.BOOLEAN -> length += reader.nextBoolean().toString().length
-            else -> reader.skipValue()
-        }
-        return length
     }
 
     companion object {
-        private var savedEmoteSets: List<String>? = null
-        private val savedChannelUserEmotes = LinkedHashMap<String, List<TwitchEmote>>()
-        private var savedBaseEmoteSetEmotes: List<TwitchEmote>? = null
-        private var savedGlobalBadges: List<TwitchBadge>? = null
-        private var savedGlobalSTVEmotes: List<Emote>? = null
-        private var savedGlobalBTTVEmotes: List<Emote>? = null
-        private var savedGlobalFFZEmotes: List<Emote>? = null
-
         val ChatViewModelFactory = viewModelFactory {
             initializer {
-                val application = (this[APPLICATION_KEY] as XtraApp)
-                val xtraModule = application.xtraModule
-                ChatViewModel(application.applicationContext, xtraModule.graphQLRepository, xtraModule.helixRepository, xtraModule.playerRepository, xtraModule.json)
+                val app = this[APPLICATION_KEY] as XtraApp
+                val xtraModule = app.xtraModule
+                ChatViewModel(
+                    app,
+                    xtraModule.kickRepository,
+                    xtraModule.mutedChatUsersRepository,
+                    xtraModule.kickAccountMutedUsersStore,
+                    xtraModule.playerRepository,
+                    xtraModule.shownNotificationsRepository,
+                    xtraModule.trustManager,
+                    xtraModule.json,
+                )
             }
         }
+
+        private const val LIVE_STALE_RESUME_THRESHOLD_MS = 60_000L
+        private val KICK_INLINE_EMOTE_REGEX = Regex("\\[emote:(\\d+):([^\\]]+)]")
+        private var savedEmoteSets: List<String>? = null
+        private var savedUserEmotes: List<ChatEmote>? = null
+        private var savedGlobalBadges: List<ChatBadge>? = null
+        private var savedGlobalStvEmotes: List<Emote>? = null
     }
 }

@@ -1283,8 +1283,7 @@ class MultiStreamFragment : Fragment() {
     }
 
     private fun isTileChatLoggedIn(context: android.content.Context): Boolean {
-        return !com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(context, true)[C.HEADER_TOKEN].isNullOrBlank() ||
-            !com.github.andreyasadchy.xtra.util.TwitchApiHelper.getHelixHeaders(context)[C.HEADER_TOKEN].isNullOrBlank()
+        return com.github.andreyasadchy.xtra.util.AuthStateHelper.isKickLoggedIn(context)
     }
 
     private fun findChatFragment(login: String?): ChatFragment? {
@@ -1367,123 +1366,35 @@ class MultiStreamFragment : Fragment() {
         val login = tile.stream.channelLogin?.takeIf { it.isNotBlank() } ?: return
         val loginKey = login.lowercase()
         val app = ctx.applicationContext as com.github.andreyasadchy.xtra.XtraApp
-        val networkLibrary = ctx.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val gqlHeaders = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(ctx, true)
-        val helixHeaders = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getHelixHeaders(ctx)
-        val userId = ctx.tokenPrefs().getString(C.USER_ID, null)
+        val userId = com.github.andreyasadchy.xtra.util.AuthStateHelper.getKickUserId(ctx)
         var channelId = tile.effectiveChannelId
         if (channelId.isNullOrBlank()) {
-            val user = runCatching {
-                app.xtraModule.graphQLRepository.loadQueryUsersStream(
-                    networkLibrary,
-                    com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(ctx),
-                    ids = null,
-                    logins = listOf(login),
-                ).data?.users?.firstOrNull()
+            val ch = runCatching {
+                app.xtraModule.kickRepository.getChannel(login, prefetchBadgeCatalog = false)
             }.getOrNull()
-            if (!user?.id.isNullOrBlank()) {
-                channelId = user!!.id
-                tile.resolvedChannelId = channelId
+            val cid = ch?.id?.toString()
+            if (!cid.isNullOrBlank()) {
+                channelId = cid
+                tile.resolvedChannelId = cid
             }
         }
         if (!channelId.isNullOrBlank() && !followCache.containsKey(channelId)) {
             if (!userId.isNullOrBlank() && userId == channelId) {
                 followCache[channelId] = true to 1L
             } else {
-                var known = false
-                val followedMs = runCatching {
-                    val self = if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        runCatching {
-                            app.xtraModule.graphQLRepository.loadQueryFollowingUser(
-                                networkLibrary = networkLibrary,
-                                headers = gqlHeaders,
-                                id = channelId,
-                                login = null,
-                            ).data?.user?.self
-                        }.getOrNull()
-                    } else null
-                    when {
-                        self != null -> {
-                            known = true
-                            self.follower?.followedAt?.toString()?.let {
-                                kotlin.time.Instant.parseOrNull(it)?.toEpochMilliseconds() ?: 1L
-                            }
-                        }
-                        !helixHeaders[C.HEADER_TOKEN].isNullOrBlank() && !userId.isNullOrBlank() -> {
-                            val first = app.xtraModule.helixRepository.getUserFollows(networkLibrary, helixHeaders, userId, channelId).data.firstOrNull()
-                            known = true
-                            first?.let { f -> f.followedAt?.let { kotlin.time.Instant.parseOrNull(it)?.toEpochMilliseconds() } ?: 1L }
-                        }
-                        else -> null
-                    }
+                val following = runCatching {
+                    app.xtraModule.kickRepository.getKickAccountFollowState(login)
                 }.getOrNull()
-                if (known) {
-                    followCache[channelId] = true to followedMs
+                if (following != null) {
+                    followCache[channelId] = following to if (following) 1L else null
                 }
             }
         }
         if (findChatFragment(login) == null && !roomStateCache.containsKey(loginKey)) {
-            val accountLogin = ctx.tokenPrefs().getString(C.USERNAME, null)
-            val gqlToken = gqlHeaders[C.HEADER_TOKEN]?.removePrefix("OAuth ")?.takeIf { it.isNotBlank() }
-            val helixToken = helixHeaders[C.HEADER_TOKEN]?.removePrefix("Bearer ")?.takeIf { it.isNotBlank() }
-            val oauthToken = gqlToken ?: helixToken
-            val gotRoom = kotlinx.coroutines.CompletableDeferred<Unit>()
-            val gotUser = kotlinx.coroutines.CompletableDeferred<Unit>()
-            val useAuthSocket = !accountLogin.isNullOrBlank() && !oauthToken.isNullOrBlank()
-            if (!useAuthSocket) {
-                gotUser.complete(Unit)
-            }
-            val listener = object : com.github.andreyasadchy.xtra.util.chat.ChatReadWebSocket.Listener {
-                override suspend fun onRoomState(message: com.github.andreyasadchy.xtra.util.chat.ChatUtils.IRCMessage) {
-                    roomStateCache[loginKey] = com.github.andreyasadchy.xtra.model.chat.RoomState(
-                        emote = message.tags["emote-only"],
-                        followers = message.tags["followers-only"],
-                        unique = message.tags["r9k"],
-                        slow = message.tags["slow"],
-                        subs = message.tags["subs-only"],
-                    )
-                    gotRoom.complete(Unit)
-                }
-
-                override suspend fun onUserState(message: com.github.andreyasadchy.xtra.util.chat.ChatUtils.IRCMessage) {
-                    val badgeSet = message.tags["badges"]
-                        ?.split(',')
-                        ?.mapNotNull { it.substringBefore('/').takeIf(String::isNotBlank) }
-                        ?.toMutableSet()
-                        ?: mutableSetOf()
-                    if (message.tags["mod"] == "1") badgeSet.add("moderator")
-                    if (message.tags["subscriber"] == "1") badgeSet.add("subscriber")
-                    if (!message.tags["vip"].isNullOrBlank() && message.tags["vip"] != "0") badgeSet.add("vip")
-                    userBadgesCache[loginKey] = badgeSet
-                    gotUser.complete(Unit)
-                }
-
-                override suspend fun onDisconnect(message: String, fullMsg: String?) {
-                    gotRoom.complete(Unit)
-                    gotUser.complete(Unit)
-                }
-            }
-            kotlinx.coroutines.supervisorScope {
-                var writeSocket: com.github.andreyasadchy.xtra.util.chat.ChatWriteWebSocket? = null
-                var readSocket: com.github.andreyasadchy.xtra.util.chat.ChatReadWebSocket? = null
-                var job: kotlinx.coroutines.Job? = null
-                try {
-                    if (useAuthSocket) {
-                        writeSocket = com.github.andreyasadchy.xtra.util.chat.ChatWriteWebSocket(accountLogin, oauthToken, login, listener)
-                        job = writeSocket.connect(this)
-                    } else {
-                        readSocket = com.github.andreyasadchy.xtra.util.chat.ChatReadWebSocket(login, listener)
-                        job = readSocket.connect(this)
-                    }
-                    kotlinx.coroutines.withTimeoutOrNull(2000L) {
-                        gotRoom.await()
-                        gotUser.await()
-                    }
-                } catch (_: Exception) {
-                } finally {
-                    runCatching { writeSocket?.disconnect(job) }
-                    runCatching { readSocket?.disconnect(job) }
-                }
+            runCatching {
+                app.xtraModule.kickRepository.getInitialRoomState(login, channelId)
+            }.getOrNull()?.let { rs ->
+                roomStateCache[loginKey] = rs
             }
         }
     }
@@ -1583,7 +1494,7 @@ class MultiStreamFragment : Fragment() {
             ).distinctBy { it.name }
         return buildList {
             if (channelEmotes.isNotEmpty()) add(ctx.getString(R.string.tv_emotes_channel) to channelEmotes)
-            if (fallbackTwitch.isNotEmpty()) add("Twitch" to fallbackTwitch.distinctBy { it.name })
+            if (fallbackTwitch.isNotEmpty()) add("Kick" to fallbackTwitch.distinctBy { it.name })
             if (thirdParty.isNotEmpty()) add("7TV/BTTV/FFZ" to thirdParty)
         }
     }
@@ -1597,25 +1508,13 @@ class MultiStreamFragment : Fragment() {
         val app = ctx.applicationContext as com.github.andreyasadchy.xtra.XtraApp
         val prefs = ctx.prefs()
         val networkLibrary = prefs.getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val gqlHeaders = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(ctx, true)
-        val helixHeaders = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getHelixHeaders(ctx)
-        val userId = ctx.tokenPrefs().getString(C.USER_ID, null)
-        val animateGifs = prefs.getBoolean(C.ANIMATED_EMOTES, true)
-        val enableIntegrity = prefs.getBoolean(C.ENABLE_INTEGRITY, false)
         val useWebp = prefs.getBoolean(C.CHAT_USE_WEBP, true)
         val enableStv = prefs.getBoolean(C.CHAT_ENABLE_STV, true)
-        val enableBttv = prefs.getBoolean(C.CHAT_ENABLE_BTTV, true)
-        val enableFfz = prefs.getBoolean(C.CHAT_ENABLE_FFZ, true)
         viewLifecycleOwner.lifecycleScope.launch {
             var channelId = tile.effectiveChannelId
             if (channelId.isNullOrBlank()) {
                 channelId = runCatching {
-                    app.xtraModule.graphQLRepository.loadQueryUsersStream(
-                        networkLibrary,
-                        com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(ctx),
-                        ids = null,
-                        logins = listOf(login),
-                    ).data?.users?.firstOrNull()?.id
+                    app.xtraModule.kickRepository.getChannel(login, prefetchBadgeCatalog = false).id?.toString()
                 }.getOrNull()
                 if (!channelId.isNullOrBlank()) {
                     tile.resolvedChannelId = channelId
@@ -1627,32 +1526,13 @@ class MultiStreamFragment : Fragment() {
                 return@launch
             }
             if (!twitchEmotesCache.containsKey(resolvedId)) {
-                val loadedTwitch = runCatching {
-                    app.xtraModule.playerRepository.loadUserEmotes(
-                        networkLibrary = networkLibrary,
-                        helixHeaders = helixHeaders,
-                        gqlHeaders = gqlHeaders,
-                        channelId = resolvedId,
-                        userId = userId,
-                        animateGifs = animateGifs,
-                        enableIntegrity = enableIntegrity,
-                    ).sortedByDescending { it.setId }
-                        .sortedByDescending { it.ownerId == resolvedId }
-                        .map {
-                            com.github.andreyasadchy.xtra.model.chat.Emote(
-                                name = it.name,
-                                url1x = it.url1x,
-                                url2x = it.url2x,
-                                url3x = it.url3x,
-                                url4x = it.url4x,
-                                format = it.format,
-                                source = if (it.ownerId == resolvedId) com.github.andreyasadchy.xtra.model.chat.Emote.CHANNEL_TWITCH else null,
-                            )
-                        }
+                val loadedKick = runCatching {
+                    app.xtraModule.kickRepository.loadKickNativeEmoteGroups(login, false)
+                        .flatMap { it.emotes }
                         .distinctBy { it.name }
                 }.getOrNull()
-                if (!loadedTwitch.isNullOrEmpty()) {
-                    twitchEmotesCache[resolvedId] = loadedTwitch
+                if (!loadedKick.isNullOrEmpty()) {
+                    twitchEmotesCache[resolvedId] = loadedKick
                     if (isAdded) state.value = buildFallbackTileEmoteGroups(resolvedId)
                 }
             }
@@ -1661,27 +1541,7 @@ class MultiStreamFragment : Fragment() {
                 val channel3p = mutableListOf<com.github.andreyasadchy.xtra.model.chat.Emote>()
                 if (enableStv) {
                     runCatching {
-                        val userResp = repo.loadSTVUserResponse(networkLibrary, resolvedId)
-                        val (setId, direct) = repo.loadSTVUser(userResp, useWebp)
-                        when {
-                            !direct.isNullOrEmpty() -> channel3p.addAll(direct)
-                            !setId.isNullOrBlank() -> {
-                                val setResp = repo.loadSTVEmoteSetResponse(networkLibrary, setId)
-                                channel3p.addAll(repo.loadSTVEmoteSet(setResp, useWebp, false).second)
-                            }
-                        }
-                    }
-                }
-                if (enableBttv) {
-                    runCatching {
-                        val resp = repo.loadBTTVEmotesResponse(networkLibrary, resolvedId)
-                        channel3p.addAll(repo.loadBTTVEmotes(resp, useWebp))
-                    }
-                }
-                if (enableFfz) {
-                    runCatching {
-                        val resp = repo.loadFFZEmotesResponse(networkLibrary, resolvedId)
-                        channel3p.addAll(repo.loadFFZEmotes(resp, useWebp))
+                        channel3p.addAll(repo.loadStvEmotes(networkLibrary, resolvedId, useWebp).second)
                     }
                 }
                 thirdPartyEmotesCache[resolvedId] = channel3p.distinctBy { it.name }
@@ -1699,10 +1559,6 @@ class MultiStreamFragment : Fragment() {
         val login = tile.stream.channelLogin ?: return
         val loginKey = login.lowercase()
         val initialChannelId = tile.effectiveChannelId
-        val networkLibrary = appCtx.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val gqlHeaders = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(appCtx, true)
-        val helixHeaders = com.github.andreyasadchy.xtra.util.TwitchApiHelper.getHelixHeaders(appCtx)
-        val accountId = appCtx.tokenPrefs().getString(C.USER_ID, null)
         if (!trimmed.startsWith("/")) {
             com.github.andreyasadchy.xtra.ui.tv.TvStats.addMessage(appCtx)
         }
@@ -1711,58 +1567,37 @@ class MultiStreamFragment : Fragment() {
                 var channelId = initialChannelId
                 if (channelId.isNullOrBlank()) {
                     channelId = runCatching {
-                        app.xtraModule.graphQLRepository.loadQueryUsersStream(
-                            networkLibrary,
-                            com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(appCtx),
-                            ids = null,
-                            logins = listOf(login),
-                        ).data?.users?.firstOrNull()?.id
+                        app.xtraModule.kickRepository.getChannel(login, prefetchBadgeCatalog = false).id?.toString()
                     }.getOrNull()
                     if (!channelId.isNullOrBlank()) {
                         tile.resolvedChannelId = channelId
                     }
                 }
-                if (channelId.isNullOrBlank()) return@launch
-                val followersMin = roomStateCache[loginKey]?.followers?.toIntOrNull()?.takeIf { it > 0 }
-                val toastMsg: String? = if (!gqlHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    val response = app.xtraModule.graphQLRepository.sendMessage(networkLibrary, gqlHeaders, channelId, trimmed, null)
-                    val dropReason = response.data?.sendChatMessage?.dropReason
-                    val dropMessage = response.data?.sendChatMessage?.dropReasonMessage
-                    when {
-                        !dropReason.isNullOrBlank() -> {
-                            if (dropReason == "SUBSCRIBERS_ONLY" && !userBadgesCache.containsKey(loginKey)) {
-                                userBadgesCache[loginKey] = emptySet()
-                            }
-                            com.github.andreyasadchy.xtra.util.chat.TvChatNotices.restrictionMessage(appCtx, dropReason, dropMessage, followersMin)
-                        }
-                        !response.errors.isNullOrEmpty() -> {
-                            val errMsg = response.errors
-                                .mapNotNull { it.message?.takeIf(String::isNotBlank) }
-                                .joinToString("; ")
-                                .ifBlank { appCtx.getString(R.string.tv_chat_restricted_generic) }
-                            com.github.andreyasadchy.xtra.util.chat.TvChatNotices.restrictionMessage(appCtx, null, errMsg)
-                        }
-                        else -> null
-                    }
-                } else if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                    val raw = app.xtraModule.helixRepository.sendMessage(networkLibrary, helixHeaders, accountId, channelId, trimmed, null)
-                    when {
-                        raw != null && raw.startsWith("DROP:") -> {
-                            val payload = raw.removePrefix("DROP:")
-                            val code = payload.substringBefore('|')
-                            val msg = payload.substringAfter('|', "")
-                            if (code == "msg_subsonly" && !userBadgesCache.containsKey(loginKey)) {
-                                userBadgesCache[loginKey] = emptySet()
-                            }
-                            com.github.andreyasadchy.xtra.util.chat.TvChatNotices.restrictionMessage(appCtx, code, msg, followersMin)
-                        }
-                        !raw.isNullOrBlank() -> com.github.andreyasadchy.xtra.util.chat.TvChatNotices.restrictionMessage(appCtx, null, raw)
-                        else -> null
-                    }
-                } else null
-                if (!toastMsg.isNullOrBlank()) {
-                    com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(appCtx, toastMsg, android.widget.Toast.LENGTH_LONG).show()
+                val cidLong = channelId?.toLongOrNull() ?: return@launch
+                val token = com.github.andreyasadchy.xtra.util.AuthStateHelper.getKickAccessToken(appCtx)
+                    ?: com.github.andreyasadchy.xtra.util.AuthStateHelper.getKickBearerToken(appCtx)
+                if (token.isNullOrBlank()) {
+                    com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(
+                        appCtx,
+                        appCtx.getString(R.string.login_required_message),
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                    return@launch
                 }
+                val sent = runCatching {
+                    app.xtraModule.kickRepository.sendChatMessage(
+                        accessToken = token,
+                        broadcasterUserId = cidLong,
+                        content = trimmed,
+                        chatroomId = app.xtraModule.kickRepository.resolveDedicatedChatroomCandidates(login).firstOrNull(),
+                    )
+                }.onFailure { err ->
+                    val toastMsg = com.github.andreyasadchy.xtra.util.chat.TvChatNotices.restrictionMessage(appCtx, null, err.message)
+                    if (!toastMsg.isNullOrBlank()) {
+                        com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(appCtx, toastMsg, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }.isSuccess
+                if (!sent) return@launch
             } catch (_: Exception) {
             }
         }
@@ -2303,31 +2138,27 @@ class MultiStreamFragment : Fragment() {
         tile.expUpgradeJob = null
         tile.experimentalVodActive = false
         tile.experimentalCreatedAtMs = null
-        if (tile.effectiveChannelId.isNullOrBlank() || tile.stream.createdAt.isNullOrBlank() || tile.stream.title.isNullOrBlank() || tile.stream.viewerCount == null) {
+        if (tile.effectiveChannelId.isNullOrBlank() || tile.stream.startedAt.isNullOrBlank() || tile.stream.title.isNullOrBlank() || tile.stream.viewerCount == null) {
             tile.infoJob = viewLifecycleOwner.lifecycleScope.launch {
                 val context = context ?: return@launch
                 val app = context.applicationContext as com.github.andreyasadchy.xtra.XtraApp
-                val user = runCatching {
-                    app.xtraModule.graphQLRepository.loadQueryUsersStream(
-                        context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(context),
-                        ids = tile.effectiveChannelId?.let { listOf(it) },
-                        logins = if (tile.effectiveChannelId.isNullOrBlank()) listOf(login) else null,
-                    ).data?.users?.firstOrNull()
+                val channel = runCatching {
+                    app.xtraModule.kickRepository.getChannel(login, prefetchBadgeCatalog = false)
                 }.getOrNull() ?: return@launch
                 if (view == null || tile !in tiles || tile.stream.channelLogin != login) {
                     return@launch
                 }
-                if (tile.effectiveChannelId.isNullOrBlank() && !user.id.isNullOrBlank()) {
-                    tile.resolvedChannelId = user.id
+                val cid = channel.id?.toString()
+                if (tile.effectiveChannelId.isNullOrBlank() && !cid.isNullOrBlank()) {
+                    tile.resolvedChannelId = cid
                 }
-                user.stream?.let { s ->
-                    if (tile.stream.createdAt.isNullOrBlank()) tile.stream.createdAt = s.createdAt?.toString()
-                    if (tile.stream.viewerCount == null) tile.stream.viewerCount = s.viewersCount
-                    if (tile.stream.title.isNullOrBlank()) tile.stream.title = s.broadcaster?.broadcastSettings?.title
-                    if (tile.stream.gameId.isNullOrBlank()) tile.stream.gameId = s.game?.id
-                    if (tile.stream.gameSlug.isNullOrBlank()) tile.stream.gameSlug = s.game?.slug
-                    if (tile.stream.gameName.isNullOrBlank()) tile.stream.gameName = s.game?.displayName
+                channel.livestream?.let { s ->
+                    if (tile.stream.startedAt.isNullOrBlank()) tile.stream.startedAt = s.createdAt
+                    if (tile.stream.viewerCount == null) tile.stream.viewerCount = s.viewerCount
+                    if (tile.stream.title.isNullOrBlank()) tile.stream.title = s.title
+                    if (tile.stream.gameId.isNullOrBlank()) tile.stream.gameId = s.category?.id?.toString()
+                    if (tile.stream.gameSlug.isNullOrBlank()) tile.stream.gameSlug = s.category?.slug
+                    if (tile.stream.gameName.isNullOrBlank()) tile.stream.gameName = s.category?.name
                     updateTileInfo(tile)
                 }
                 prefetchTileChatState(tile)
@@ -2439,7 +2270,7 @@ class MultiStreamFragment : Fragment() {
 
     private fun attachTileOfflineOverlay(
         tile: Tile,
-        info: com.github.andreyasadchy.xtra.repository.GraphQLRepository.ChannelOfflineInfo?,
+        info: TvOfflineOverlay.ChannelOfflineInfo?,
         login: String,
     ) {
         val ctx = context ?: return
@@ -2554,18 +2385,13 @@ class MultiStreamFragment : Fragment() {
             if (attempt >= 1) {
                 val ctx = context ?: return@launch
                 val app = ctx.applicationContext as com.github.andreyasadchy.xtra.XtraApp
-                val user = runCatching {
-                    app.xtraModule.graphQLRepository.loadQueryUsersStream(
-                        ctx.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                        com.github.andreyasadchy.xtra.util.TwitchApiHelper.getGQLHeaders(ctx),
-                        ids = tile.effectiveChannelId?.let { listOf(it) },
-                        logins = if (tile.effectiveChannelId.isNullOrBlank()) listOf(login) else null,
-                    ).data?.users?.firstOrNull()
+                val isLive = runCatching {
+                    app.xtraModule.kickRepository.getChannelLivestream(login, forceRefresh = true) != null
                 }.getOrNull()
                 if (view == null || tile !in tiles || tile.stream.channelLogin != login) {
                     return@launch
                 }
-                if (user != null && user.stream == null) {
+                if (isLive == false) {
                     onStreamEnded(tile, login)
                     return@launch
                 }
@@ -2988,7 +2814,7 @@ class MultiStreamFragment : Fragment() {
         val stream = tile.stream
         val name = stream.channelName ?: stream.channelLogin.orEmpty()
         val truncate = context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true)
-        val viewers = stream.viewerCount?.let { com.github.andreyasadchy.xtra.util.TwitchApiHelper.formatCount(it, truncate) }
+        val viewers = stream.viewerCount?.let { com.github.andreyasadchy.xtra.util.KickApiHelper.formatCount(it, truncate) }
         val format = tile.player.videoFormat
         val quality = format?.height?.takeIf { it > 0 }?.let { h ->
             val fps = format.frameRate.takeIf { it > 0f }?.let { kotlin.math.round(it).toInt() }

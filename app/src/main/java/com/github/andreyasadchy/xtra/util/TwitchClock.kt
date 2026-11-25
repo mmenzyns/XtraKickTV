@@ -155,10 +155,9 @@ object TwitchClock {
         val portIdx = url.indexOf(':', hostStart)
         if (portIdx in hostStart until hostEnd) hostEnd = portIdx
         val host = url.substring(hostStart, hostEnd).lowercase(Locale.US)
-        return host == "twitch.tv" ||
-            host.endsWith(".twitch.tv") ||
-            host.endsWith(".ttvnw.net") ||
-            host.endsWith(".jtvnw.net") ||
+        return host == "kick.com" ||
+            host.endsWith(".kick.com") ||
+            host.endsWith(".live-video.net") ||
             host.endsWith(".cloudfront.net")
     }
 

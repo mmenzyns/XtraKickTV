@@ -45,4 +45,5 @@
     <!-- TV settings: texts of the focused row, black on Kick Green / bright focused background -->
     <color name="tv_settings_title_focused">#FF000000</color>
     <color name="tv_settings_summary_focused">#B3000000</color>
+    <color name="giftTrainAccent">#FF5C87</color>
 </resources>

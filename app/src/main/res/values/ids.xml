@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <item name="chat_image_binding" type="id" />
     <item name="tvNavSearch" type="id" />
     <item name="tvMarqueeStart" type="id" />
     <item name="tvSettingIconTint" type="id" />

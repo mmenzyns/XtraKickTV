@@ -15,7 +15,6 @@ import com.github.andreyasadchy.xtra.ui.following.videos.FollowedVideosFragment
 import com.github.andreyasadchy.xtra.ui.game.clips.GameClipsFragment
 import com.github.andreyasadchy.xtra.ui.game.videos.GameVideosFragment
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 
@@ -121,9 +120,6 @@ class VideosSortDialog : BottomSheetDialogFragment(), SelectLanguagesDialog.OnSe
                     saveSortLayout.visibility = View.GONE
                 }
                 is GameVideosFragment -> {
-                    if (TwitchApiHelper.getHelixHeaders(requireContext())[C.HEADER_TOKEN].isNullOrBlank()) {
-                        period.visibility = View.GONE
-                    }
                     saveSort.text = getString(R.string.save_sort_game)
                     saveSortLayout.isVisible = !isTv && parentFragment?.arguments?.getString(C.GAME_ID).isNullOrBlank() == false
                 }

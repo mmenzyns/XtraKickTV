@@ -7,11 +7,14 @@ class Poll(
     val choices: List<PollChoice>?,
     val totalVotes: Int?,
     val remainingMilliseconds: Int?,
+    val resultDisplayMilliseconds: Int? = null,
+    val hasVoted: Boolean? = null,
+    val votedChoiceId: Int? = null,
     val pointsVotingEnabled: Boolean = false,
     val pointsPerVote: Int = 0,
 ) {
     class PollChoice(
-        val id: String? = null,
+        val id: Int? = null,
         val title: String?,
         val totalVotes: Int?,
     )

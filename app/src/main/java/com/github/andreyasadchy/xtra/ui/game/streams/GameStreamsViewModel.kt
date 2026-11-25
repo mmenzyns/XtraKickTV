@@ -12,19 +12,17 @@ import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.cachedIn
 import com.github.andreyasadchy.xtra.XtraApp
-import com.github.andreyasadchy.xtra.graphql.type.Language
-import com.github.andreyasadchy.xtra.graphql.type.StreamSort
+import com.github.andreyasadchy.xtra.model.kick.Language
 import com.github.andreyasadchy.xtra.model.ui.GameSort
 import com.github.andreyasadchy.xtra.model.ui.SavedFilter
 import com.github.andreyasadchy.xtra.repository.GameSortRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.SavedFiltersRepository
 import com.github.andreyasadchy.xtra.repository.datasource.GameStreamsDataSource
 import com.github.andreyasadchy.xtra.ui.common.StreamsSortDialog
 import com.github.andreyasadchy.xtra.ui.game.GamePagerFragmentArgs
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,8 +32,7 @@ class GameStreamsViewModel(
     private val applicationContext: Context,
     private val gameSortRepository: GameSortRepository,
     private val savedFiltersRepository: SavedFiltersRepository,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
@@ -66,24 +63,15 @@ class GameStreamsViewModel(
         }.flow
     }.cachedIn(viewModelScope)
 
-    /** "Recommended for you" is chosen and the user is logged in (the viewers otherwise). */
     private val relevance: Boolean
-        get() = sort == StreamsSortDialog.SORT_RELEVANCE && TwitchApiHelper.isLoggedIn(applicationContext)
+        get() = sort == StreamsSortDialog.SORT_RELEVANCE && KickApiHelper.isLoggedIn(applicationContext)
 
-    /** Source of the list with the current sort and filters, also used by the player to load the list again (the other streams, left / right). */
     fun createSource() = GameStreamsDataSource(
         gameId = args.gameId,
         gameSlug = args.gameSlug,
         gameName = args.gameName,
         gqlQueryLanguages = languages.ifEmpty { null }?.mapNotNull { language ->
             Language.entries.find { it.rawValue == language }
-        },
-        gqlQuerySort = when (sort) {
-            StreamsSortDialog.SORT_RELEVANCE -> if (relevance) StreamSort.RELEVANCE else StreamSort.VIEWER_COUNT
-            StreamsSortDialog.SORT_VIEWERS -> StreamSort.VIEWER_COUNT
-            StreamsSortDialog.SORT_VIEWERS_ASC -> StreamSort.VIEWER_COUNT_ASC
-            StreamsSortDialog.RECENT -> StreamSort.RECENT
-            else -> StreamSort.VIEWER_COUNT
         },
         gqlLanguages = languages.ifEmpty { null }?.toList(),
         gqlSort = when (sort) {
@@ -94,13 +82,8 @@ class GameStreamsViewModel(
             else -> "VIEWER_COUNT"
         },
         tags = tags.ifEmpty { null }?.toList(),
-        // "Recommended for you": the token of the account and a device id, Twitch gives the order chosen for that user
-        gqlHeaders = if (relevance) TwitchApiHelper.getGQLRecommendationHeaders(applicationContext) else TwitchApiHelper.getGQLHeaders(applicationContext),
-        graphQLRepository = graphQLRepository,
-        helixHeaders = TwitchApiHelper.getHelixHeaders(applicationContext),
-        helixRepository = helixRepository,
-        enableIntegrity = applicationContext.prefs().getBoolean(C.ENABLE_INTEGRITY, false),
-        networkLibrary = applicationContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
+        kickRepository = kickRepository,
+        apiPref = listOf(C.KICK),
     )
 
     suspend fun getGameSort(id: String): GameSort? {
@@ -135,7 +118,7 @@ class GameStreamsViewModel(
                 val savedStateHandle = createSavedStateHandle()
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                GameStreamsViewModel(application.applicationContext, xtraModule.gameSortRepository, xtraModule.savedFiltersRepository, xtraModule.graphQLRepository, xtraModule.helixRepository, savedStateHandle)
+                GameStreamsViewModel(application.applicationContext, xtraModule.gameSortRepository, xtraModule.savedFiltersRepository, xtraModule.kickRepository, savedStateHandle)
             }
         }
     }

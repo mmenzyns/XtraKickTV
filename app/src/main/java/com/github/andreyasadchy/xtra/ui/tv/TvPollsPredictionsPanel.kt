@@ -59,10 +59,9 @@ import com.github.andreyasadchy.xtra.R
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.chat.Poll
 import com.github.andreyasadchy.xtra.model.chat.Prediction
+import com.github.andreyasadchy.xtra.util.AuthStateHelper
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
-import com.github.andreyasadchy.xtra.util.tokenPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -97,8 +96,7 @@ object TvPollsPredictionsPanel {
         onOptimisticPredictionUpdate: (Prediction) -> Unit,
     ) {
         val app = context.applicationContext as XtraApp
-        val repo = app.xtraModule.graphQLRepository
-        val networkLibrary = context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
+        val kickRepo = app.xtraModule.kickRepository
         val nf = NumberFormat.getInstance()
 
         TvDialogs.show(context) { dismiss ->
@@ -134,21 +132,14 @@ object TvPollsPredictionsPanel {
             val closeRequester = remember { FocusRequester() }
             var initialFocusDone by remember { mutableStateOf(false) }
 
-            val userId = remember { context.tokenPrefs().getString(C.USER_ID, null)?.takeIf { it.isNotBlank() } }
-            val isLoggedIn = remember {
-                !userId.isNullOrBlank() && (
-                    !TwitchApiHelper.getGQLHeaders(context, true)[C.HEADER_TOKEN].isNullOrBlank() ||
-                        !TwitchApiHelper.getHelixHeaders(context)[C.HEADER_TOKEN].isNullOrBlank()
-                    )
-            }
+            val isLoggedIn = remember { AuthStateHelper.isKickLoggedIn(context) }
 
             LaunchedEffect(channelLogin, hasPrediction) {
                 if (isLoggedIn && !channelLogin.isNullOrBlank()) {
-                    val headers = TwitchApiHelper.getGQLHeaders(context, true)
-                    val store = repo.loadChannelPointsStore(networkLibrary, headers, channelLogin)
+                    val store = runCatching { kickRepo.getChannelPointRewards(channelLogin) }.getOrNull()
                     if (store != null) {
                         balance = store.balance
-                        pointsName = store.pointsName
+                        pointsName = null
                     }
                 }
             }
@@ -288,9 +279,9 @@ object TvPollsPredictionsPanel {
                             val votes = choice.totalVotes ?: 0
                             val fraction = if (totalVotes > 0) (votes.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f) else 0f
                             val pct = (fraction * 100f).roundToInt()
-                            val isMyVote = !myChoiceId.isNullOrBlank() && myChoiceId == choice.id
+                            val isMyVote = !myChoiceId.isNullOrBlank() && myChoiceId == choice.id?.toString()
                             val canExtraVote = myChoiceId != null && currentPoll.pointsVotingEnabled && currentPoll.pointsPerVote > 0
-                            val clickable = currentPoll.status == "ACTIVE" && !choice.id.isNullOrBlank() && (myChoiceId == null || canExtraVote)
+                            val clickable = currentPoll.status == "ACTIVE" && choice.id != null && (myChoiceId == null || canExtraVote)
 
                             PollChoiceRow(
                                 title = choice.title.orEmpty(),
@@ -301,7 +292,7 @@ object TvPollsPredictionsPanel {
                                 modifier = firstFocusMod(),
                                 onClick = {
                                     if (busy) return@PollChoiceRow
-                                    if (!isLoggedIn || userId == null) {
+                                    if (!isLoggedIn) {
                                         TvToast.makeText(context, R.string.tv_polls_login_hint, Toast.LENGTH_SHORT).show()
                                         return@PollChoiceRow
                                     }
@@ -309,55 +300,51 @@ object TvPollsPredictionsPanel {
                                         TvToast.makeText(context, R.string.tv_poll_already_voted, Toast.LENGTH_SHORT).show()
                                         return@PollChoiceRow
                                     }
-                                    val extraCost = if (myChoiceId != null && canExtraVote) currentPoll.pointsPerVote else null
-                                    if (extraCost != null && (balance ?: 0) < extraCost) {
-                                        TvToast.makeText(context, R.string.tv_prediction_not_enough_points, Toast.LENGTH_SHORT).show()
-                                        return@PollChoiceRow
-                                    }
-                                    val cId = choice.id ?: return@PollChoiceRow
+                                    val choiceIntId = choice.id ?: return@PollChoiceRow
+                                    val cId = choiceIntId.toString()
+                                    if (channelLogin.isNullOrBlank()) return@PollChoiceRow
                                     busy = true
                                     scope.launch {
-                                        val headers = TwitchApiHelper.getGQLHeaders(context, true)
-                                        val res = repo.voteInPoll(
-                                            networkLibrary = networkLibrary,
-                                            headers = headers,
-                                            pollId = pollId,
-                                            choiceId = cId,
-                                            userId = userId,
-                                            channelPointsCost = extraCost,
-                                        )
+                                        val voteResult = runCatching {
+                                            kickRepo.voteKickWebPoll(channelLogin, choiceIntId)
+                                        }
                                         busy = false
-                                        if (res.success) {
+                                        if (voteResult.isSuccess) {
+                                            val returnedPoll = voteResult.getOrNull()
                                             selfVotedPollChoicesFlow.value = selfVotedPollChoicesFlow.value + (pollId to cId)
-                                            if (extraCost != null && balance != null) {
-                                                balance = (balance!! - extraCost).coerceAtLeast(0)
-                                            }
-                                            val updatedChoices = currentPoll.choices.orEmpty().map { c ->
-                                                if (c.id == cId) {
-                                                    Poll.PollChoice(
-                                                        id = c.id,
-                                                        title = c.title,
-                                                        totalVotes = (c.totalVotes ?: 0) + 1,
+                                            if (returnedPoll != null) {
+                                                onOptimisticPollUpdate(returnedPoll)
+                                            } else {
+                                                val updatedChoices = currentPoll.choices.orEmpty().map { c ->
+                                                    if (c.id == choiceIntId) {
+                                                        Poll.PollChoice(
+                                                            id = c.id,
+                                                            title = c.title,
+                                                            totalVotes = (c.totalVotes ?: 0) + 1,
+                                                        )
+                                                    } else c
+                                                }
+                                                onOptimisticPollUpdate(
+                                                    Poll(
+                                                        id = currentPoll.id,
+                                                        title = currentPoll.title,
+                                                        status = currentPoll.status,
+                                                        choices = updatedChoices,
+                                                        totalVotes = totalVotes + 1,
+                                                        remainingMilliseconds = currentPoll.remainingMilliseconds,
+                                                        pointsVotingEnabled = currentPoll.pointsVotingEnabled,
+                                                        pointsPerVote = currentPoll.pointsPerVote,
                                                     )
-                                                } else c
-                                            }
-                                            onOptimisticPollUpdate(
-                                                Poll(
-                                                    id = currentPoll.id,
-                                                    title = currentPoll.title,
-                                                    status = currentPoll.status,
-                                                    choices = updatedChoices,
-                                                    totalVotes = totalVotes + 1,
-                                                    remainingMilliseconds = currentPoll.remainingMilliseconds,
-                                                    pointsVotingEnabled = currentPoll.pointsVotingEnabled,
-                                                    pointsPerVote = currentPoll.pointsPerVote,
                                                 )
-                                            )
+                                            }
                                             TvToast.makeText(context, R.string.tv_poll_vote_sent, Toast.LENGTH_SHORT).show()
                                         } else {
                                             TvToast.makeText(
                                                 context,
-                                                context.getString(R.string.tv_poll_vote_failed, res.errorCode ?: "ERROR"),
+                                                context.getString(
+                                                    R.string.tv_poll_vote_failed,
+                                                    voteResult.exceptionOrNull()?.message ?: "ERROR",
+                                                ),
                                                 Toast.LENGTH_SHORT,
                                             ).show()
                                         }
@@ -495,46 +482,51 @@ object TvPollsPredictionsPanel {
                                         return@PredictionOutcomeRow
                                     }
                                     val oId = outcome.id ?: return@PredictionOutcomeRow
+                                    if (channelLogin.isNullOrBlank()) return@PredictionOutcomeRow
                                     busy = true
                                     scope.launch {
-                                        val headers = TwitchApiHelper.getGQLHeaders(context, true)
-                                        val res = repo.makePrediction(
-                                            networkLibrary = networkLibrary,
-                                            headers = headers,
-                                            eventId = predId,
-                                            outcomeId = oId,
-                                            points = betAmount,
-                                        )
+                                        val voteResult = runCatching {
+                                            kickRepo.voteKickWebPrediction(
+                                                channelSlug = channelLogin,
+                                                outcomeId = oId,
+                                                amount = betAmount,
+                                            )
+                                        }
                                         busy = false
-                                        if (res.success) {
+                                        if (voteResult.isSuccess) {
+                                            val returnedPrediction = voteResult.getOrNull()
                                             val newMyPoints = (if (selfBetOutcomeId == oId) selfBetPoints else 0) + betAmount
                                             selfBetOutcomeIdFlow.value = oId
                                             selfBetPointsFlow.value = newMyPoints
                                             if (balance != null) {
                                                 balance = (balance!! - betAmount).coerceAtLeast(0)
                                             }
-                                            val updatedOutcomes = outcomes.map { o ->
-                                                if (o.id == oId) {
-                                                    Prediction.PredictionOutcome(
-                                                        id = o.id,
-                                                        title = o.title,
-                                                        totalPoints = (o.totalPoints ?: 0) + betAmount,
-                                                        totalUsers = (o.totalUsers ?: 0) + if (isMyOutcome) 0 else 1,
-                                                        color = o.color,
+                                            if (returnedPrediction != null) {
+                                                onOptimisticPredictionUpdate(returnedPrediction)
+                                            } else {
+                                                val updatedOutcomes = outcomes.map { o ->
+                                                    if (o.id == oId) {
+                                                        Prediction.PredictionOutcome(
+                                                            id = o.id,
+                                                            title = o.title,
+                                                            totalPoints = (o.totalPoints ?: 0) + betAmount,
+                                                            totalUsers = (o.totalUsers ?: 0) + if (isMyOutcome) 0 else 1,
+                                                            color = o.color,
+                                                        )
+                                                    } else o
+                                                }
+                                                onOptimisticPredictionUpdate(
+                                                    Prediction(
+                                                        id = currentPred.id,
+                                                        createdAt = currentPred.createdAt,
+                                                        outcomes = updatedOutcomes,
+                                                        predictionWindowSeconds = currentPred.predictionWindowSeconds,
+                                                        status = currentPred.status,
+                                                        title = currentPred.title,
+                                                        winningOutcomeId = currentPred.winningOutcomeId,
                                                     )
-                                                } else o
-                                            }
-                                            onOptimisticPredictionUpdate(
-                                                Prediction(
-                                                    id = currentPred.id,
-                                                    createdAt = currentPred.createdAt,
-                                                    outcomes = updatedOutcomes,
-                                                    predictionWindowSeconds = currentPred.predictionWindowSeconds,
-                                                    status = currentPred.status,
-                                                    title = currentPred.title,
-                                                    winningOutcomeId = currentPred.winningOutcomeId,
                                                 )
-                                            )
+                                            }
                                             TvToast.makeText(
                                                 context,
                                                 context.getString(R.string.tv_prediction_bet_sent, nf.format(betAmount), outcome.title.orEmpty()),
@@ -543,7 +535,10 @@ object TvPollsPredictionsPanel {
                                         } else {
                                             TvToast.makeText(
                                                 context,
-                                                context.getString(R.string.tv_prediction_bet_failed, res.errorCode ?: "ERROR"),
+                                                context.getString(
+                                                    R.string.tv_prediction_bet_failed,
+                                                    voteResult.exceptionOrNull()?.message ?: "ERROR",
+                                                ),
                                                 Toast.LENGTH_SHORT,
                                             ).show()
                                         }

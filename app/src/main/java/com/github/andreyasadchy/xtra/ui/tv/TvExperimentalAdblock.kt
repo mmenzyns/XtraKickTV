@@ -24,7 +24,6 @@ import com.github.andreyasadchy.xtra.ui.view.TvUi
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.NetworkUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -647,48 +646,12 @@ object TvExperimentalAdblock {
         networkLibrary: String?,
         login: String,
     ): Triple<String, String, Long>? {
-        try {
-            val gqlHeaders = TwitchApiHelper.getGQLHeaders(context)
-            val response = xtraModule.graphQLRepository.loadQueryUsersStream(
-                networkLibrary = networkLibrary,
-                headers = gqlHeaders,
-                logins = listOf(login),
-            )
-            val stream = response.data?.users?.firstOrNull()?.stream
-            val id = stream?.id?.takeIf { it.isNotBlank() }
-            val createdAt = stream?.createdAt?.toString()?.takeIf { it.isNotBlank() }
-            val ms = createdAt?.let { parseEpochMs(it) }
-            if (id != null && createdAt != null && ms != null) {
-                return Triple(id, createdAt, ms)
-            }
-            if (response.data?.users != null && stream == null) {
-                // Channel exists and is currently offline
-                return null
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
-        try {
-            val helixHeaders = TwitchApiHelper.getHelixHeaders(context)
-            if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                val item = xtraModule.helixRepository.getStreams(
-                    networkLibrary = networkLibrary,
-                    headers = helixHeaders,
-                    logins = listOf(login),
-                ).data.firstOrNull()
-                val id = item?.id?.takeIf { it.isNotBlank() }
-                val startedAt = item?.startedAt?.takeIf { it.isNotBlank() }
-                val ms = startedAt?.let { parseEpochMs(it) }
-                if (id != null && startedAt != null && ms != null) {
-                    return Triple(id, startedAt, ms)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-        }
-        return null
+        val channel = runCatching { xtraModule.kickRepository.getChannel(login, prefetchBadgeCatalog = false) }.getOrNull() ?: return null
+        val live = channel.livestream ?: return null
+        val id = live.id?.toString()?.takeIf { it.isNotBlank() } ?: return null
+        val createdAt = live.createdAt?.takeIf { it.isNotBlank() } ?: return null
+        val ms = parseEpochMs(createdAt) ?: return null
+        return Triple(id, createdAt, ms)
     }
 
     private suspend fun probeDomainsForOffsets(
@@ -702,7 +665,7 @@ object TvExperimentalAdblock {
         val semaphore = Semaphore(12)
         val found = MutableStateFlow<Pair<String, String>?>(null)
         val jobs = mutableListOf<Job>()
-        val domains = TwitchApiHelper.vodDomains.reversed()
+        val domains = emptyList<String>()
 
         for (offset in offsets) {
             if (found.value != null) break

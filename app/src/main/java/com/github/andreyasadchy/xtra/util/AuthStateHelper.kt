@@ -1,0 +1,241 @@
+package com.github.andreyasadchy.xtra.util
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import androidx.core.content.edit
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import java.net.URLDecoder
+
+object AuthStateHelper {
+
+    private val _authStateChanged = MutableSharedFlow<Boolean>(replay = 1, extraBufferCapacity = 1)
+    val authStateChanged: SharedFlow<Boolean> = _authStateChanged.asSharedFlow()
+
+    fun notifyAuthStateChanged(isLoggedIn: Boolean) {
+        _authStateChanged.tryEmit(isLoggedIn)
+    }
+
+    private const val ACCESS_TOKEN_EXPIRY_BUFFER_SECONDS = 30L
+
+    /**
+     * True when the session was established through Google's mobile login. That token
+     * is Kick's mobile-gateway credential — it works on kick.com endpoints but is
+     * rejected by api.kick.com's OAuth-armed public API, so callers should skip those
+     * arms and use scrape/bearer paths instead.
+     *
+     * Heals a stale flag: Google sessions never carry an OAuth refresh token and never
+     * set an expiry, so a stored refresh token (or a real expiry) proves the flag is
+     * left over from an earlier Google login and the current tokens are OAuth.
+     */
+    fun isKickGoogleSession(context: Context): Boolean {
+        val prefs = context.tokenPrefs()
+        if (prefs.getString(C.KICK_LOGIN_METHOD, null) !=
+            C.KICK_LOGIN_METHOD_GOOGLE
+        ) {
+            return false
+        }
+        return !isStaleGoogleLoginMethod(
+            refreshToken = prefs.getString(C.KICK_REFRESH_TOKEN, null),
+            expiresAt = prefs.getLong(C.KICK_ACCESS_TOKEN_EXPIRES_AT, 0L),
+        )
+    }
+
+    internal fun isStaleGoogleLoginMethod(refreshToken: String?, expiresAt: Long): Boolean {
+        return !refreshToken.isNullOrBlank() || expiresAt > 0L
+    }
+
+    fun isKickLoggedIn(context: Context, nowEpochSeconds: Long = System.currentTimeMillis() / 1000L): Boolean {
+        val prefs = context.tokenPrefs()
+        return isKickSessionAvailable(
+            accessToken = prefs.getString(C.KICK_ACCESS_TOKEN, null),
+            refreshToken = prefs.getString(C.KICK_REFRESH_TOKEN, null),
+            user = prefs.getString(C.KICK_USER_LOGIN, null),
+            userId = prefs.getString(C.KICK_USER_ID, null),
+            expiresAt = prefs.getLong(C.KICK_ACCESS_TOKEN_EXPIRES_AT, 0L),
+            nowEpochSeconds = nowEpochSeconds,
+        )
+    }
+
+    fun hasUnreadableKickSession(context: Context): Boolean = hasUnreadableKickSession(context.tokenPrefs())
+
+    internal fun hasUnreadableKickSession(prefs: SharedPreferences): Boolean {
+        return listOf(C.KICK_ACCESS_TOKEN, C.KICK_REFRESH_TOKEN).any { key ->
+            prefs.contains(key) && prefs.getString(key, null) == null
+        }
+    }
+
+    internal fun isKickSessionAvailable(
+        accessToken: String?,
+        refreshToken: String?,
+        user: String?,
+        userId: String?,
+        expiresAt: Long,
+        nowEpochSeconds: Long,
+    ): Boolean {
+        val hasIdentity = !user.isNullOrBlank() || !userId.isNullOrBlank()
+        val hasAccessToken = !accessToken.isNullOrBlank()
+        val hasRefreshToken = !refreshToken.isNullOrBlank()
+        val accessTokenUsable = isKickAccessTokenUsable(expiresAt, nowEpochSeconds)
+        return hasIdentity && ((hasAccessToken && accessTokenUsable) || hasRefreshToken)
+    }
+
+    internal fun isKickAccessTokenUsable(expiresAt: Long, nowEpochSeconds: Long): Boolean {
+        return expiresAt <= 0L || expiresAt > nowEpochSeconds + ACCESS_TOKEN_EXPIRY_BUFFER_SECONDS
+    }
+
+    internal fun getKickBearerToken(
+        accessToken: String?,
+        expiresAt: Long,
+        nowEpochSeconds: Long,
+    ): String? {
+        if (accessToken.isNullOrBlank()) {
+            return null
+        }
+        if (!isKickAccessTokenUsable(expiresAt, nowEpochSeconds)) {
+            return null
+        }
+        return "Bearer $accessToken"
+    }
+
+    fun getKickUserId(context: Context): String? =
+        context.tokenPrefs().getString(C.KICK_USER_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun getKickAccessToken(context: Context): String? =
+        context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun getKickBearerToken(context: Context): String? {
+        val nowEpochSeconds = System.currentTimeMillis() / 1000L
+        return getKickBearerToken(
+            accessToken = context.tokenPrefs().getString(C.KICK_ACCESS_TOKEN, null),
+            expiresAt = context.tokenPrefs().getLong(C.KICK_ACCESS_TOKEN_EXPIRES_AT, 0L),
+            nowEpochSeconds = nowEpochSeconds,
+        )
+    }
+
+    /** Flushes the WebView jar after login and reports whether Kick issued a session bearer. */
+    fun captureKickWebsiteSession(): Boolean {
+        val cookieManager = CookieManager.getInstance()
+        runCatching { cookieManager.flush() }
+        val cookieHeader = sequenceOf("https://kick.com", "https://web.kick.com")
+            .mapNotNull { url -> runCatching { cookieManager.getCookie(url) }.getOrNull() }
+            .firstOrNull { header -> extractKickSessionToken(header) != null }
+        return cookieHeader?.let(::extractKickSessionToken) != null
+    }
+
+    internal fun extractKickSessionToken(cookieHeader: String?): String? {
+        val rawValue = cookieHeader
+            ?.split(';')
+            ?: return null
+        val encodedToken = rawValue
+            .asSequence()
+            .map { it.trim() }
+            .firstOrNull { cookie ->
+                cookie.substringBefore('=').trim().equals("session_token", ignoreCase = true)
+            }
+            ?.substringAfter('=')
+            ?.takeIf { it.isNotBlank() }
+            ?: return null
+        // Accept any non-blank session_token: the legacy format is `user_id|opaque-token`
+        // (URL-encoded), the current format is an opaque `kat_…` value. Either is the
+        // website bearer credential once decoded.
+        return runCatching { URLDecoder.decode(encodedToken, Charsets.UTF_8.name()) }
+            .getOrDefault(encodedToken)
+            .takeIf { it.isNotBlank() }
+    }
+
+    internal fun selectKickWebsiteCookieHeader(vararg cookieHeaders: String?): String? {
+        val availableHeaders = cookieHeaders.mapNotNull { it?.takeIf(String::isNotBlank) }
+        return availableHeaders.firstOrNull { extractKickSessionToken(it) != null }
+            ?: availableHeaders.firstOrNull()
+    }
+
+    fun hasPendingUnexpectedLogoutNotice(context: Context): Boolean {
+        return context.tokenPrefs().getBoolean(C.KICK_UNEXPECTED_LOGOUT_PENDING, false)
+    }
+
+    fun markUnexpectedLogout(context: Context) {
+        com.github.andreyasadchy.xtra.XtraApp.showUnexpectedLogoutNoticeThisProcess = true
+        context.tokenPrefs().edit {
+            putBoolean(C.KICK_UNEXPECTED_LOGOUT_PENDING, true)
+        }
+    }
+
+    fun clearUnexpectedLogoutNotice(context: Context) {
+        context.tokenPrefs().edit {
+            remove(C.KICK_UNEXPECTED_LOGOUT_PENDING)
+        }
+    }
+
+    fun clearKickAuth(context: Context) {
+        context.tokenPrefs().edit {
+            remove(C.KICK_ACCESS_TOKEN)
+            remove(C.KICK_REFRESH_TOKEN)
+            remove(C.KICK_ACCESS_TOKEN_EXPIRES_AT)
+            remove(C.KICK_TOKEN_TYPE)
+            remove(C.KICK_LOGIN_METHOD)
+            remove(C.KICK_USER_ID)
+            remove(C.KICK_USER_LOGIN)
+            remove(C.KICK_AUTH_STATE)
+            remove(C.KICK_PKCE_VERIFIER)
+        }
+        context.prefs().edit().putBoolean(C.KEY_CHAT_BAR_VISIBLE, true).apply()
+        clearWebViewSession()
+        notifyAuthStateChanged(false)
+    }
+
+    /**
+     * Clearing SharedPreferences alone left the kick.com session cookies on disk, so the next
+     * person to open the follow-import dialog was silently signed in as the previous user —
+     * and switching accounts was impossible without clearing app data.
+     *
+     * Only the follow-import flow
+     * use the WebView cookie jar, so clearing all of it is safe here.
+     */
+    fun clearWebViewSession() {
+        runCatching {
+            CookieManager.getInstance().apply {
+                removeAllCookies(null)
+                flush()
+            }
+        }
+        runCatching {
+            WebStorage.getInstance().deleteAllData()
+        }
+    }
+
+    fun clearLegacyWebAuth(context: Context) {
+        context.tokenPrefs().edit {
+            remove(C.TOKEN)
+            remove(C.GQL_HEADERS)
+            remove(C.GQL_TOKEN2)
+            remove(C.GQL_TOKEN_WEB)
+            remove(C.GQL_TOKEN)
+            remove(C.USER_ID)
+            remove(C.USERNAME)
+            remove(C.INTEGRITY_EXPIRATION)
+        }
+        context.prefs().edit {
+            remove(C.API_LOGIN)
+            remove("helix_client_id")
+            remove("helix_redirect")
+            remove(C.GQL_CLIENT_ID)
+            remove(C.GQL_REDIRECT)
+            remove(C.GQL_CLIENT_ID2)
+            remove(C.GQL_REDIRECT2)
+            remove(C.GQL_CLIENT_ID_WEB)
+            remove("chat_pubsub_enabled")
+            remove(C.CHAT_POINTS_COLLECT)
+            remove(C.CHAT_POINTS_NOTIFY)
+            remove(C.CHAT_RAIDS_SHOW)
+            remove(C.CHAT_RAIDS_AUTO_SWITCH)
+            remove(C.CHAT_POLLS_SHOW)
+            remove(C.CHAT_PREDICTIONS_SHOW)
+            remove("debug_eventsub_chat")
+            remove(C.GET_ALL_GQL_HEADERS)
+        }
+    }
+}

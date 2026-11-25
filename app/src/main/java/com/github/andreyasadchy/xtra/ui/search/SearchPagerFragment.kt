@@ -31,7 +31,6 @@ import com.github.andreyasadchy.xtra.ui.common.Sortable
 import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.search.SearchPagerViewModel.Companion.SearchPagerViewModelFactory
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.getAlertDialogBuilder
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.reduceDragSensitivity
@@ -188,9 +187,6 @@ class SearchPagerFragment : BaseNetworkFragment(), FragmentHost {
                                     viewModel.loadUserResult(
                                         checkedId = checkedId,
                                         result = result,
-                                        networkLibrary = requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                                        gqlHeaders = TwitchApiHelper.getGQLHeaders(requireContext()),
-                                        enableIntegrity = requireContext().prefs().getBoolean(C.ENABLE_INTEGRITY, false),
                                     )
                                     viewLifecycleOwner.lifecycleScope.launch {
                                         repeatOnLifecycle(Lifecycle.State.STARTED) {

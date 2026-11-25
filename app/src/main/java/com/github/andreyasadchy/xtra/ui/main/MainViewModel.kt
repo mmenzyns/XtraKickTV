@@ -30,16 +30,15 @@ import com.github.andreyasadchy.xtra.model.ui.User
 import com.github.andreyasadchy.xtra.model.ui.Video
 import com.github.andreyasadchy.xtra.model.ui.VideoSwap
 import com.github.andreyasadchy.xtra.repository.AuthRepository
-import com.github.andreyasadchy.xtra.repository.GraphQLRepository
-import com.github.andreyasadchy.xtra.repository.HelixRepository
+import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.LocalChannelFollowsRepository
 import com.github.andreyasadchy.xtra.repository.OfflineVideosRepository
 import com.github.andreyasadchy.xtra.repository.PlayerRepository
 import com.github.andreyasadchy.xtra.ui.login.LoginActivity
 import com.github.andreyasadchy.xtra.util.C
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.NetworkUtils
 import com.github.andreyasadchy.xtra.util.NetworkUtils.executeAsync
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
 import com.github.andreyasadchy.xtra.util.UpdateInstallHelper
 import com.github.andreyasadchy.xtra.util.tokenPrefs
 import kotlinx.coroutines.CancellationException
@@ -71,8 +70,7 @@ import kotlin.time.Instant
 
 class MainViewModel(
     private val applicationContext: Context,
-    private val graphQLRepository: GraphQLRepository,
-    private val helixRepository: HelixRepository,
+    private val kickRepository: KickRepository,
     private val playerRepository: PlayerRepository,
     private val offlineVideosRepository: OfflineVideosRepository,
     private val localChannelFollowsRepository: LocalChannelFollowsRepository,
@@ -144,62 +142,17 @@ class MainViewModel(
         return offlineVideosRepository.getWaitingDownloads()
     }
 
-    fun loadVideo(videoId: String?, offset: Long?, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, enableIntegrity: Boolean) {
-        if (video.value == null) {
+    fun loadVideo(
+        videoId: String?,
+        offset: Long?,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
+        if (video.value == null && !videoId.isNullOrBlank()) {
             viewModelScope.launch {
-                val item = try {
-                    val response = graphQLRepository.loadQueryVideo(networkLibrary, gqlHeaders, videoId)
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            return@launch
-                        }
-                    }
-                    response.data!!.let { item ->
-                        item.video?.let {
-                            Video(
-                                id = videoId,
-                                channelId = it.owner?.id,
-                                channelLogin = it.owner?.login,
-                                channelName = it.owner?.displayName,
-                                channelImageURL = it.owner?.profileImageURL,
-                                gameId = it.game?.id,
-                                gameSlug = it.game?.slug,
-                                gameName = it.game?.displayName,
-                                title = it.title,
-                                thumbnailURL = it.previewThumbnailURL,
-                                createdAt = it.createdAt?.toString(),
-                                durationSeconds = it.lengthSeconds,
-                                type = it.broadcastType?.toString(),
-                                animatedPreviewURL = it.animatedPreviewURL,
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        try {
-                            helixRepository.getVideos(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                ids = videoId?.let { listOf(it) }
-                            ).data.firstOrNull()?.let {
-                                Video(
-                                    id = it.id,
-                                    channelId = it.channelId,
-                                    channelLogin = it.channelLogin,
-                                    channelName = it.channelName,
-                                    title = it.title,
-                                    thumbnailURL = it.thumbnailURL,
-                                    createdAt = it.createdAt,
-                                    viewCount = it.viewCount,
-                                    durationSeconds = it.duration?.let { duration -> TwitchApiHelper.getDuration(duration) },
-                                )
-                            }
-                        } catch (e: Exception) {
-                            null
-                        }
-                    } else null
-                }
+                val item = runCatching { kickRepository.getVideoById(videoId) }.getOrNull()
                 video.value = item to offset
             }
         }
@@ -221,238 +174,71 @@ class MainViewModel(
         }
     }
 
-    fun loadClip(clipId: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, enableIntegrity: Boolean) {
-        if (clip.value == null) {
+    fun loadClip(
+        clipId: String?,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
+        if (clip.value == null && !clipId.isNullOrBlank()) {
             viewModelScope.launch {
-                clip.value = try {
-                    val response = graphQLRepository.loadQueryClip(networkLibrary, gqlHeaders, clipId!!)
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            return@launch
-                        }
-                    }
-                    response.data!!.clip?.let {
-                        Clip(
-                            id = clipId,
-                            channelId = it.broadcaster?.id,
-                            channelLogin = it.broadcaster?.login,
-                            channelName = it.broadcaster?.displayName,
-                            channelImageURL = it.broadcaster?.profileImageURL,
-                            gameId = it.game?.id,
-                            gameSlug = it.game?.slug,
-                            gameName = it.game?.displayName,
-                            title = it.title,
-                            thumbnailURL = it.thumbnailURL,
-                            createdAt = it.createdAt?.toString(),
-                            durationSeconds = it.durationSeconds,
-                            videoId = it.video?.id,
-                            videoOffsetSeconds = if (it.videoOffsetSeconds != null && it.durationSeconds != null) {
-                                max(it.videoOffsetSeconds - it.durationSeconds, 0)
-                            } else {
-                                it.videoOffsetSeconds
-                            },
-                            videoCreatedAt = it.video?.createdAt?.toString(),
-                            videoAnimatedPreviewURL = it.video?.animatedPreviewURL,
-                        )
-                    }
-                } catch (e: Exception) {
-                    try {
-                        val user = try {
-                            graphQLRepository.loadClipData(networkLibrary, gqlHeaders, clipId).data?.clip
-                        } catch (e: Exception) {
-                            null
-                        }
-                        val clip = graphQLRepository.loadClipVideo(networkLibrary, gqlHeaders, clipId).also { response ->
-                            if (enableIntegrity) {
-                                response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                    integrity.emit("refresh")
-                                    return@launch
-                                }
-                            }
-                        }.data?.clip
-                        Clip(
-                            id = clipId,
-                            channelId = user?.broadcaster?.id,
-                            channelLogin = user?.broadcaster?.login,
-                            channelName = user?.broadcaster?.displayName,
-                            channelImageURL = user?.broadcaster?.profileImageURL,
-                            durationSeconds = clip?.durationSeconds,
-                            videoId = clip?.video?.id,
-                            videoOffsetSeconds = (clip?.videoOffsetSeconds ?: user?.videoOffsetSeconds).let {
-                                if (it != null && clip?.durationSeconds != null) {
-                                    max(it - clip.durationSeconds, 0)
-                                } else {
-                                    it
-                                }
-                            },
-                        )
-                    } catch (e: Exception) {
-                        if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                            try {
-                                helixRepository.getClips(
-                                    networkLibrary = networkLibrary,
-                                    headers = helixHeaders,
-                                    ids = clipId?.let { listOf(it) }
-                                ).data.firstOrNull()?.let {
-                                    Clip(
-                                        id = it.id,
-                                        channelId = it.channelId,
-                                        channelName = it.channelName,
-                                        gameId = it.gameId,
-                                        title = it.title,
-                                        thumbnailURL = it.thumbnailURL,
-                                        createdAt = it.createdAt,
-                                        viewCount = it.viewCount,
-                                        durationSeconds = it.duration?.toInt(),
-                                        videoId = it.videoId,
-                                        videoOffsetSeconds = if (it.vodOffset != null && it.duration != null) {
-                                            max(it.vodOffset - it.duration.toInt(), 0)
-                                        } else {
-                                            it.vodOffset
-                                        },
-                                    )
-                                }
-                            } catch (e: Exception) {
-                                null
-                            }
-                        } else null
-                    }
-                }
+                clip.value = runCatching { kickRepository.getClip(clipId) }.getOrNull()
             }
         }
     }
 
-    fun loadUser(login: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, enableIntegrity: Boolean) {
-        if (user.value == null) {
+    fun loadUser(
+        login: String?,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
+        if (user.value == null && !login.isNullOrBlank()) {
             viewModelScope.launch {
-                user.value = try {
-                    val response = graphQLRepository.loadQueryUser(networkLibrary, gqlHeaders, login = login)
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            return@launch
-                        }
-                    }
-                    response.data!!.user?.let {
-                        User(
-                            id = it.id,
-                            login = it.login,
-                            name = it.displayName,
-                            profileImageURL = it.profileImageURL,
-                        )
-                    }
-                } catch (e: Exception) {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank()) {
-                        try {
-                            helixRepository.getUsers(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                logins = login?.let { listOf(it) }
-                            ).data.firstOrNull()?.let {
-                                User(
-                                    id = it.id,
-                                    login = it.login,
-                                    name = it.displayName,
-                                    profileImageURL = it.profileImageURL,
-                                    type = it.type,
-                                    broadcasterType = it.broadcasterType,
-                                    createdAt = it.createdAt,
-                                )
-                            }
-                        } catch (e: Exception) {
-                            null
-                        }
-                    } else null
-                }
+                user.value = runCatching {
+                    val ch = kickRepository.getChannel(login, prefetchBadgeCatalog = false)
+                    User(
+                        channelId = ch.id?.toString(),
+                        channelLogin = ch.slug ?: login,
+                        channelName = ch.user?.username ?: ch.slug ?: login,
+                        profileImageUrl = ch.user?.profileImage,
+                    )
+                }.getOrNull()
             }
         }
     }
 
-    fun loadGame(gameSlug: String? = null, gameName: String? = null, tag: String?, networkLibrary: String?, gqlHeaders: Map<String, String>, helixHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun loadGame(
+        gameSlug: String? = null,
+        gameName: String? = null,
+        tag: String?,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        helixHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
         if (game.value == null) {
             viewModelScope.launch {
-                game.value = try {
-                    val response = graphQLRepository.loadQueryGame(
-                        networkLibrary = networkLibrary,
-                        headers = gqlHeaders,
-                        slug = gameSlug,
-                        name = gameName.takeIf { gameSlug.isNullOrBlank() },
-                    )
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            return@launch
-                        }
+                val slug = KickApiHelper.resolveEffectiveCategorySlug(gameSlug, gameName)
+                val sub = slug?.let { runCatching { kickRepository.getSubcategory(it) }.getOrNull() }
+                    ?: gameName?.let { name ->
+                        runCatching { kickRepository.searchWebsite(name).categories.firstOrNull() }.getOrNull()
                     }
-                    response.data!!.game?.let {
-                        Game(
-                            id = it.id,
-                            slug = it.slug,
-                            name = it.displayName,
-                            boxArtURL = it.boxArtURL,
-                        )
-                    }
-                } catch (e: Exception) {
-                    if (!helixHeaders[C.HEADER_TOKEN].isNullOrBlank() && !gameName.isNullOrBlank()) {
-                        try {
-                            helixRepository.getGames(
-                                networkLibrary = networkLibrary,
-                                headers = helixHeaders,
-                                names = listOf(gameName)
-                            ).data.firstOrNull()?.let {
-                                Game(
-                                    id = it.id,
-                                    name = it.name,
-                                    boxArtURL = it.boxArtURL,
-                                )
-                            }
-                        } catch (e: Exception) {
-                            null
-                        }
-                    } else null
-                } to tag
+                game.value = (sub?.let { kickRepository.toGame(it) }) to tag
             }
         }
     }
 
-    fun loadTag(tagId: String, networkLibrary: String?, gqlHeaders: Map<String, String>, enableIntegrity: Boolean) {
+    fun loadTag(
+        tagId: String,
+        networkLibrary: String? = null,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        enableIntegrity: Boolean = false,
+    ) {
         if (tag.value == null) {
-            viewModelScope.launch {
-                tag.value = try {
-                    val response = graphQLRepository.loadQueryTag(networkLibrary, gqlHeaders, tagId)
-                    if (enableIntegrity) {
-                        response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                            integrity.emit("refresh")
-                            return@launch
-                        }
-                    }
-                    response.data!!.contentTag?.let {
-                        Tag(
-                            id = tagId,
-                            name = it.localizedName,
-                        )
-                    }
-                } catch (e: Exception) {
-                    try {
-                        val response = graphQLRepository.loadTag(networkLibrary, gqlHeaders, tagId)
-                        if (enableIntegrity) {
-                            response.errors?.find { it.message == C.FAILED_INTEGRITY_CHECK }?.let {
-                                integrity.emit("refresh")
-                                return@launch
-                            }
-                        }
-                        response.data!!.contentTag.let {
-                            Tag(
-                                id = tagId,
-                                name = it.localizedName,
-                            )
-                        }
-                    } catch (e: Exception) {
-                        null
-                    }
-                }
-            }
+            tag.value = Tag(id = tagId, name = tagId)
         }
     }
 
@@ -990,58 +776,22 @@ class MainViewModel(
         }
     }
 
-    fun validate(networkLibrary: String?, gqlHeaders: Map<String, String>, gqlWebClientId: String?, gqlWebToken: String?, helixHeaders: Map<String, String>, accountId: String?, accountLogin: String?, activity: Activity) {
+    fun validate(
+        networkLibrary: String?,
+        gqlHeaders: Map<String, String> = emptyMap(),
+        gqlWebClientId: String? = null,
+        gqlWebToken: String? = null,
+        helixHeaders: Map<String, String> = emptyMap(),
+        accountId: String? = null,
+        accountLogin: String? = null,
+        activity: Activity,
+    ) {
         viewModelScope.launch {
-            try {
-                val helixToken = helixHeaders[C.HEADER_TOKEN]
-                if (!helixToken.isNullOrBlank()) {
-                    val response = authRepository.validate(networkLibrary, helixToken)
-                    if (response.clientId.isNotBlank() && response.clientId == helixHeaders[C.HEADER_CLIENT_ID]) {
-                        if ((!response.userId.isNullOrBlank() && response.userId != accountId) || (!response.login.isNullOrBlank() && response.login != accountLogin)) {
-                            activity.tokenPrefs().edit {
-                                putString(C.USER_ID, response.userId?.takeIf { it.isNotBlank() } ?: accountId)
-                                putString(C.USERNAME, response.login?.takeIf { it.isNotBlank() } ?: accountLogin)
-                            }
-                        }
-                    } else {
-                        throw IllegalStateException("401")
-                    }
-                }
-                val gqlToken = gqlHeaders[C.HEADER_TOKEN]
-                if (!gqlToken.isNullOrBlank()) {
-                    val response = authRepository.validate(networkLibrary, gqlToken)
-                    if (response.clientId.isNotBlank() && (response.clientId == gqlHeaders[C.HEADER_CLIENT_ID] || response.clientId == gqlWebClientId)) {
-                        if ((!response.userId.isNullOrBlank() && response.userId != accountId) || (!response.login.isNullOrBlank() && response.login != accountLogin)) {
-                            activity.tokenPrefs().edit {
-                                putString(C.USER_ID, response.userId?.takeIf { it.isNotBlank() } ?: accountId)
-                                putString(C.USERNAME, response.login?.takeIf { it.isNotBlank() } ?: accountLogin)
-                            }
-                        }
-                    } else {
-                        throw IllegalStateException("401")
-                    }
-                }
-                if (!gqlWebToken.isNullOrBlank() && gqlWebToken != gqlToken) {
-                    val response = authRepository.validate(networkLibrary, gqlWebToken)
-                    if (response.clientId.isNotBlank() && response.clientId == gqlWebClientId) {
-                        if ((!response.userId.isNullOrBlank() && response.userId != accountId) || (!response.login.isNullOrBlank() && response.login != accountLogin)) {
-                            activity.tokenPrefs().edit {
-                                putString(C.USER_ID, response.userId?.takeIf { it.isNotBlank() } ?: accountId)
-                                putString(C.USERNAME, response.login?.takeIf { it.isNotBlank() } ?: accountLogin)
-                            }
-                        }
-                    } else {
-                        throw IllegalStateException("401")
-                    }
-                }
-            } catch (e: Exception) {
-                if (e is IllegalStateException && e.message == "401") {
-                    com.github.andreyasadchy.xtra.ui.tv.TvToast.makeText(activity, R.string.token_expired, Toast.LENGTH_LONG).show()
-                    (activity as? MainActivity)?.logoutResultLauncher?.launch(Intent(activity, LoginActivity::class.java).putExtra(LoginActivity.EXTRA_EXPIRED, true))
-                }
+            runCatching {
+                kickRepository.ensureKickCurrentUserIdentity()
             }
         }
-        TwitchApiHelper.checkedValidation = true
+        KickApiHelper.checkedValidation = true
     }
 
     fun checkUpdates(networkLibrary: String?, url: String, lastChecked: Long) {
@@ -1101,7 +851,7 @@ class MainViewModel(
                 }
             )
         }
-        TwitchApiHelper.checkedUpdates = true
+        KickApiHelper.checkedUpdates = true
     }
 
     fun downloadUpdate(networkLibrary: String?, url: String) {
@@ -1392,7 +1142,7 @@ class MainViewModel(
             initializer {
                 val application = (this[APPLICATION_KEY] as XtraApp)
                 val xtraModule = application.xtraModule
-                MainViewModel(application.applicationContext, xtraModule.graphQLRepository, xtraModule.helixRepository, xtraModule.playerRepository, xtraModule.offlineVideosRepository, xtraModule.localChannelFollowsRepository, xtraModule.authRepository, xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient, xtraModule.json)
+                MainViewModel(application.applicationContext, xtraModule.kickRepository, xtraModule.playerRepository, xtraModule.offlineVideosRepository, xtraModule.localChannelFollowsRepository, xtraModule.authRepository, xtraModule.httpEngine, xtraModule.cronetEngine, xtraModule.cronetExecutor, xtraModule.okHttpClient, xtraModule.json)
             }
         }
     }

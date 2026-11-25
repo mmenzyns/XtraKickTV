@@ -19,6 +19,10 @@
         <item name="bottomSheetButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>
         <item name="elevatedButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>
         <item name="dialogButtonStyle">@style/Widget.Material3.Button.TextButton.Dialog</item>
+        <item name="tonalButtonStyle">@style/Widget.Material3.Button.TonalButton</item>
+        <item name="primaryButtonColor">@color/kickGreen</item>
+        <item name="primaryButtonTextColor">@color/kickOnPrimary</item>
+        <item name="primaryButtonStyle">@style/MaterialPrimaryButton</item>
         <item name="tabStyle">@style/Widget.Material3.TabLayout.OnSurface</item>
         <item name="radioButtonStyle">@style/RadioButton</item>
         <item name="checkboxStyle">@style/CheckBox</item>
@@ -43,6 +47,10 @@
         <item name="bottomSheetButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>
         <item name="elevatedButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>
         <item name="dialogButtonStyle">@style/Widget.Material3.Button.TextButton.Dialog</item>
+        <item name="tonalButtonStyle">@style/Widget.Material3.Button.TonalButton</item>
+        <item name="primaryButtonColor">@color/kickGreen</item>
+        <item name="primaryButtonTextColor">@color/kickOnPrimary</item>
+        <item name="primaryButtonStyle">@style/MaterialPrimaryButton</item>
         <item name="tabStyle">@style/Widget.Material3.TabLayout.OnSurface</item>
         <item name="radioButtonStyle">@style/RadioButton</item>
         <item name="checkboxStyle">@style/CheckBox</item>
@@ -73,6 +81,10 @@
         <item name="bottomSheetButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>
         <item name="elevatedButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>
         <item name="dialogButtonStyle">@style/Widget.Material3.Button.TextButton.Dialog</item>
+        <item name="tonalButtonStyle">@style/Widget.Material3.Button.TonalButton</item>
+        <item name="primaryButtonColor">@color/kickGreen</item>
+        <item name="primaryButtonTextColor">@color/kickOnPrimary</item>
+        <item name="primaryButtonStyle">@style/MaterialPrimaryButton</item>
         <item name="tabStyle">@style/Widget.Material3.TabLayout.OnSurface</item>
         <item name="radioButtonStyle">@style/RadioButton</item>
         <item name="checkboxStyle">@style/CheckBox</item>
@@ -107,6 +119,10 @@
         <item name="bottomSheetButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>
         <item name="elevatedButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>
         <item name="dialogButtonStyle">@style/Widget.Material3.Button.TextButton.Dialog</item>
+        <item name="tonalButtonStyle">@style/Widget.Material3.Button.TonalButton</item>
+        <item name="primaryButtonColor">@color/kickGreen</item>
+        <item name="primaryButtonTextColor">@color/kickOnPrimary</item>
+        <item name="primaryButtonStyle">@style/MaterialPrimaryButton</item>
         <item name="tabStyle">@style/Widget.Material3.TabLayout.OnSurface</item>
         <item name="radioButtonStyle">@style/RadioButton</item>
         <item name="checkboxStyle">@style/CheckBox</item>
@@ -1245,6 +1261,10 @@
         <item name="bottomSheetButtonStyle">@style/MaterialButton</item>
         <item name="elevatedButtonStyle">@style/MaterialElevatedButton</item>
         <item name="dialogButtonStyle">@style/MaterialDialogButton</item>
+        <item name="tonalButtonStyle">@style/MaterialElevatedButton</item>
+        <item name="primaryButtonColor">@color/kickGreen</item>
+        <item name="primaryButtonTextColor">@color/kickOnPrimary</item>
+        <item name="primaryButtonStyle">@style/MaterialPrimaryButton</item>
         <item name="tabStyle">@style/MaterialTabLayoutDark</item>
         <item name="radioButtonStyle">@style/AppCompatRadioButton</item>
         <item name="checkboxStyle">@style/MaterialCheckBox</item>
@@ -1306,6 +1326,10 @@
         <item name="bottomSheetButtonStyle">@style/MaterialButton</item>
         <item name="elevatedButtonStyle">@style/MaterialElevatedButton</item>
         <item name="dialogButtonStyle">@style/MaterialDialogButton</item>
+        <item name="tonalButtonStyle">@style/MaterialElevatedButton</item>
+        <item name="primaryButtonColor">@color/kickGreen</item>
+        <item name="primaryButtonTextColor">@color/kickOnPrimary</item>
+        <item name="primaryButtonStyle">@style/MaterialPrimaryButton</item>
         <item name="tabStyle">@style/MaterialTabLayoutLight</item>
         <item name="radioButtonStyle">@style/AppCompatRadioButton</item>
         <item name="checkboxStyle">@style/MaterialCheckBox</item>
@@ -1369,6 +1393,10 @@
         <item name="bottomSheetButtonStyle">@style/MaterialButton</item>
         <item name="elevatedButtonStyle">@style/MaterialElevatedButton</item>
         <item name="dialogButtonStyle">@style/MaterialDialogButton</item>
+        <item name="tonalButtonStyle">@style/MaterialElevatedButton</item>
+        <item name="primaryButtonColor">@color/kickGreen</item>
+        <item name="primaryButtonTextColor">@color/kickOnPrimary</item>
+        <item name="primaryButtonStyle">@style/MaterialPrimaryButton</item>
         <item name="tabStyle">@style/MaterialTabLayoutDark</item>
         <item name="radioButtonStyle">@style/AppCompatRadioButton</item>
         <item name="checkboxStyle">@style/MaterialCheckBox</item>
@@ -1430,6 +1458,10 @@
         <item name="bottomSheetButtonStyle">@style/MaterialButton</item>
         <item name="elevatedButtonStyle">@style/MaterialElevatedButton</item>
         <item name="dialogButtonStyle">@style/MaterialDialogButton</item>
+        <item name="tonalButtonStyle">@style/MaterialElevatedButton</item>
+        <item name="primaryButtonColor">@color/kickGreen</item>
+        <item name="primaryButtonTextColor">@color/kickOnPrimary</item>
+        <item name="primaryButtonStyle">@style/MaterialPrimaryButton</item>
         <item name="tabStyle">@style/MaterialTabLayoutDark</item>
         <item name="radioButtonStyle">@style/AppCompatRadioButton</item>
         <item name="checkboxStyle">@style/MaterialCheckBox</item>
@@ -1621,6 +1653,14 @@
 
     <style name="MaterialPreferenceTheme" parent="@style/PreferenceThemeOverlay">
         <item name="android:tint">?attr/colorControlNormal</item>
+    </style>
+
+    <style name="MaterialPrimaryButton" parent="Widget.MaterialComponents.Button">
+        <item name="android:textAppearance">@style/TextAppearance.AppCompat.Button</item>
+        <item name="android:textStyle">bold</item>
+        <item name="backgroundTint">?attr/primaryButtonColor</item>
+        <item name="android:textColor">?attr/primaryButtonTextColor</item>
+        <item name="cornerRadius">24dp</item>
     </style>
 
 </resources>

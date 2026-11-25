@@ -18,9 +18,6 @@ import android.view.View
 import androidx.recyclerview.widget.RecyclerView
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.model.ui.Stream
-import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
-import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -177,24 +174,11 @@ object TvCoStreamCache {
 
     private suspend fun resolveBatch(appContext: Context, batch: List<PendingChannel>) {
         val app = appContext as? XtraApp ?: return
-        val repo = app.xtraModule.graphQLRepository
-        val netLib = appContext.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val headers = TwitchApiHelper.getGQLHeaders(appContext)
-
-        val ids = batch.map { it.channelId }
-        val gqlMap = runCatching {
-            repo.loadBatchCoStreamInfo(netLib, headers, ids)
-        }.getOrDefault(emptyMap())
-
-        val allPartnerIds = LinkedHashSet<String>()
+        val repo = app.xtraModule.kickRepository
         val allPartnerLogins = LinkedHashSet<String>()
         val titleMentionsByChannel = HashMap<String, List<String>>()
 
         for (item in batch) {
-            val info = gqlMap[item.channelId]
-            info?.partnerIds?.forEach { pid ->
-                if (pid != item.channelId) allPartnerIds.add(pid)
-            }
             val mentions = extractMentions(item.title, item.channelLogin)
             if (mentions.isNotEmpty()) {
                 titleMentionsByChannel[item.channelId] = mentions
@@ -202,66 +186,12 @@ object TvCoStreamCache {
             }
         }
 
-        val liveById = HashMap<String, Stream>()
         val liveByLogin = HashMap<String, Stream>()
-
-        if (allPartnerIds.isNotEmpty()) {
-            for (idChunk in allPartnerIds.toList().chunked(35)) {
-                runCatching {
-                    val resp = repo.loadQueryUsersStream(netLib, headers, ids = idChunk)
-                    resp.data?.users?.forEach { u ->
-                        val st = u?.stream ?: return@forEach
-                        val uid = u.id?.takeIf { it.isNotBlank() } ?: return@forEach
-                        val ulogin = u.login?.takeIf { it.isNotBlank() } ?: return@forEach
-                        val mapped = Stream(
-                            id = st.id,
-                            channelId = uid,
-                            channelLogin = ulogin,
-                            channelName = u.displayName ?: ulogin,
-                            channelImageURL = u.profileImageURL,
-                            gameId = st.game?.id,
-                            gameSlug = st.game?.slug,
-                            gameName = st.game?.displayName,
-                            title = st.broadcaster?.broadcastSettings?.title,
-                            thumbnailURL = st.previewImageURL,
-                            createdAt = st.createdAt?.toString(),
-                            viewerCount = st.viewersCount,
-                            tags = st.freeformTags?.mapNotNull { it?.name },
-                        )
-                        liveById[uid] = mapped
-                        liveByLogin[ulogin.lowercase()] = mapped
-                    }
-                }
-            }
-        }
-
-        val missingLogins = allPartnerLogins.filter { it !in liveByLogin }
-        if (missingLogins.isNotEmpty()) {
-            for (loginChunk in missingLogins.chunked(35)) {
-                runCatching {
-                    val resp = repo.loadQueryUsersStream(netLib, headers, logins = loginChunk)
-                    resp.data?.users?.forEach { u ->
-                        val st = u?.stream ?: return@forEach
-                        val uid = u.id?.takeIf { it.isNotBlank() } ?: return@forEach
-                        val ulogin = u.login?.takeIf { it.isNotBlank() } ?: return@forEach
-                        val mapped = Stream(
-                            id = st.id,
-                            channelId = uid,
-                            channelLogin = ulogin,
-                            channelName = u.displayName ?: ulogin,
-                            channelImageURL = u.profileImageURL,
-                            gameId = st.game?.id,
-                            gameSlug = st.game?.slug,
-                            gameName = st.game?.displayName,
-                            title = st.broadcaster?.broadcastSettings?.title,
-                            thumbnailURL = st.previewImageURL,
-                            createdAt = st.createdAt?.toString(),
-                            viewerCount = st.viewersCount,
-                            tags = st.freeformTags?.mapNotNull { it?.name },
-                        )
-                        liveById[uid] = mapped
-                        liveByLogin[ulogin.lowercase()] = mapped
-                    }
+        for (login in allPartnerLogins.take(16)) {
+            runCatching {
+                val ch = repo.getChannel(login, prefetchBadgeCatalog = false)
+                if (ch.livestream != null) {
+                    liveByLogin[login.lowercase()] = repo.toStream(ch)
                 }
             }
         }
@@ -269,22 +199,7 @@ object TvCoStreamCache {
         val now = System.currentTimeMillis()
         var anyCountChanged = false
         for (item in batch) {
-            val info = gqlMap[item.channelId]
             val partnersMap = LinkedHashMap<String, Stream>()
-            info?.partnerIds?.forEach { pid ->
-                val s = liveById[pid]
-                val k = s?.channelLogin?.lowercase()
-                if (s != null && k != null && pid != item.channelId && !k.equals(item.channelLogin, ignoreCase = true)) {
-                    partnersMap[k] = s
-                }
-            }
-            info?.partnerLogins?.forEach { plogin ->
-                val s = liveByLogin[plogin.lowercase()]
-                val k = s?.channelLogin?.lowercase()
-                if (s != null && k != null && s.channelId != item.channelId && !k.equals(item.channelLogin, ignoreCase = true)) {
-                    partnersMap[k] = s
-                }
-            }
             titleMentionsByChannel[item.channelId]?.forEach { mlogin ->
                 val s = liveByLogin[mlogin.lowercase()]
                 val k = s?.channelLogin?.lowercase()
@@ -293,7 +208,7 @@ object TvCoStreamCache {
                 }
             }
             val partners = partnersMap.values.toList()
-            val count = maxOf(partners.size, info?.fallbackCount ?: 0)
+            val count = partners.size
             val prev = byId[item.channelId]?.count ?: 0
             val entry = Entry(count = count, partners = partners, fetchedAt = now)
             byId[item.channelId] = entry
@@ -309,7 +224,7 @@ object TvCoStreamCache {
         }
     }
 
-    /** Immediate full resolution for a single channel (used when opening a stream in Player or long-press actions). */
+    /** Immediate resolution for a single channel based on `@mentions` in its Kick stream title. */
     suspend fun loadForChannel(
         context: Context,
         channelId: String?,
@@ -317,83 +232,32 @@ object TvCoStreamCache {
         title: String? = null,
     ): List<Stream> = withContext(Dispatchers.IO) {
         val app = context.applicationContext as? XtraApp ?: return@withContext emptyList()
-        val repo = app.xtraModule.graphQLRepository
-        val netLib = context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP)
-        val headers = TwitchApiHelper.getGQLHeaders(context)
+        val repo = app.xtraModule.kickRepository
 
         var resolvedId = channelId?.trim()?.takeIf { it.isNotBlank() }
         var resolvedTitle = title
         if ((resolvedId == null || resolvedTitle.isNullOrBlank()) && !channelLogin.isNullOrBlank()) {
             runCatching {
-                val selfUser = repo.loadQueryUsersStream(netLib, headers, logins = listOf(channelLogin)).data?.users?.firstOrNull()
+                val ch = repo.getChannel(channelLogin, prefetchBadgeCatalog = false)
                 if (resolvedId == null) {
-                    resolvedId = selfUser?.id?.takeIf { it.isNotBlank() }
+                    resolvedId = ch.id?.toString()?.takeIf { it.isNotBlank() }
                 }
                 if (resolvedTitle.isNullOrBlank()) {
-                    resolvedTitle = selfUser?.stream?.broadcaster?.broadcastSettings?.title
+                    resolvedTitle = ch.livestream?.title
                 }
             }
         }
 
-        val partnerIds = if (resolvedId != null) {
-            repo.loadSharedChatChannelIds(netLib, headers, resolvedId)
-        } else {
-            emptyList()
-        }
         val mentions = extractMentions(resolvedTitle, channelLogin)
-
         val partnersMap = LinkedHashMap<String, Stream>()
-        if (partnerIds.isNotEmpty()) {
+        for (login in mentions) {
             runCatching {
-                val resp = repo.loadQueryUsersStream(netLib, headers, ids = partnerIds.distinct().take(12))
-                resp.data?.users?.forEach { u ->
-                    val st = u?.stream ?: return@forEach
-                    val uid = u.id?.takeIf { it.isNotBlank() } ?: return@forEach
-                    val ulogin = u.login?.takeIf { it.isNotBlank() } ?: return@forEach
+                val ch = repo.getChannel(login, prefetchBadgeCatalog = false)
+                if (ch.livestream != null) {
+                    val uid = ch.id?.toString()
+                    val ulogin = ch.slug ?: login
                     if (uid != resolvedId && !ulogin.equals(channelLogin, ignoreCase = true)) {
-                        partnersMap[ulogin.lowercase()] = Stream(
-                            id = st.id,
-                            channelId = uid,
-                            channelLogin = ulogin,
-                            channelName = u.displayName ?: ulogin,
-                            channelImageURL = u.profileImageURL,
-                            gameId = st.game?.id,
-                            gameSlug = st.game?.slug,
-                            gameName = st.game?.displayName,
-                            title = st.broadcaster?.broadcastSettings?.title,
-                            thumbnailURL = st.previewImageURL,
-                            createdAt = st.createdAt?.toString(),
-                            viewerCount = st.viewersCount,
-                            tags = st.freeformTags?.mapNotNull { it?.name },
-                        )
-                    }
-                }
-            }
-        }
-        val missingMentions = mentions.filter { it !in partnersMap }
-        if (missingMentions.isNotEmpty()) {
-            runCatching {
-                val resp = repo.loadQueryUsersStream(netLib, headers, logins = missingMentions)
-                resp.data?.users?.forEach { u ->
-                    val st = u?.stream ?: return@forEach
-                    val uid = u.id?.takeIf { it.isNotBlank() } ?: return@forEach
-                    val ulogin = u.login?.takeIf { it.isNotBlank() } ?: return@forEach
-                    if (uid != resolvedId && !ulogin.equals(channelLogin, ignoreCase = true)) {
-                        partnersMap[ulogin.lowercase()] = Stream(
-                            id = st.id,
-                            channelId = uid,
-                            channelLogin = ulogin,
-                            channelName = u.displayName ?: ulogin,
-                            channelImageURL = u.profileImageURL,
-                            gameId = st.game?.id,
-                            gameSlug = st.game?.slug,
-                            gameName = st.game?.displayName,
-                            title = st.broadcaster?.broadcastSettings?.title,
-                            thumbnailURL = st.previewImageURL,
-                            createdAt = st.createdAt?.toString(),
-                            viewerCount = st.viewersCount,
-                            tags = st.freeformTags?.mapNotNull { it?.name },
-                        )
+                        partnersMap[ulogin.lowercase()] = repo.toStream(ch)
                     }
                 }
             }

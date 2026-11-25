@@ -26,7 +26,7 @@ import com.github.andreyasadchy.xtra.ui.main.MainActivity
 import com.github.andreyasadchy.xtra.ui.tv.TvTheme
 import com.github.andreyasadchy.xtra.ui.tv.home.TvHomeViewModel.Companion.TvHomeViewModelFactory
 import com.github.andreyasadchy.xtra.util.C
-import com.github.andreyasadchy.xtra.util.TwitchApiHelper
+import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
 import com.google.android.material.color.MaterialColors
@@ -165,8 +165,8 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
                     com.github.andreyasadchy.xtra.ui.tv.TvAmbient.updateFromItem(ctx, stream, viewLifecycleOwner.lifecycleScope)
                 }
             },
-            formatViewers = { count -> resources.getQuantityString(R.plurals.viewers, count, TwitchApiHelper.formatCount(count, truncate)) },
-            formatCount = { count -> TwitchApiHelper.formatCount(count, true) },
+            formatViewers = { count -> resources.getQuantityString(R.plurals.viewers, count, KickApiHelper.formatCount(count, truncate)) },
+            formatCount = { count -> KickApiHelper.formatCount(count, true) },
             refresh = {
                 stopPreview()
                 refreshClickedAt = android.os.SystemClock.elapsedRealtime()
@@ -228,7 +228,7 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
                         channelId = user.id,
                         channelLogin = user.login,
                         channelName = user.name,
-                        channelImageURL = user.profileImageURL,
+                        profileImageUrl = user.profileImageURL,
                     ),
                     null,
                 )
@@ -240,7 +240,7 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
                         channelId = user.id,
                         channelLogin = user.login,
                         channelName = user.name,
-                        channelImageURL = user.profileImageURL,
+                        profileImageUrl = user.profileImageURL,
                     )
                 )
             },
@@ -256,7 +256,7 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
                             channelId = item.channelId,
                             channelLogin = item.login,
                             channelName = item.displayName,
-                            channelImageURL = item.entry.avatarUrl,
+                            profileImageUrl = item.entry.avatarUrl,
                         ),
                         null,
                     )
@@ -536,9 +536,9 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
                                                             stopPreview()
                                                             navigateToGame(
                                                                 com.github.andreyasadchy.xtra.model.ui.Game(
-                                                                    id = spec.gameId,
-                                                                    slug = spec.slug.ifBlank { null },
-                                                                    name = spec.name,
+                                                                    gameId = spec.gameId,
+                                                                    gameSlug = spec.slug.ifBlank { null },
+                                                                    gameName = spec.name,
                                                                 )
                                                             )
                                                         },
@@ -622,12 +622,12 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
                                 channelId = clip.channelId,
                                 channelLogin = clip.channelLogin,
                                 channelName = clip.channelName,
-                                channelImageURL = clip.channelImageURL,
+                                profileImageUrl = clip.channelImageURL,
                                 gameId = clip.gameId,
                                 gameSlug = clip.gameSlug,
                                 gameName = clip.gameName,
                                 title = clip.title,
-                                createdAt = clip.videoCreatedAt ?: clip.createdAt,
+                                uploadDate = clip.videoCreatedAt ?: clip.createdAt,
                                 animatedPreviewURL = clip.videoAnimatedPreviewURL,
                             ),
                             offset = offsetMs,
@@ -647,7 +647,7 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
                                 channelId = clip.channelId,
                                 channelLogin = clip.channelLogin,
                                 channelName = clip.channelName,
-                                channelImageURL = clip.channelImageURL,
+                                profileImageUrl = clip.channelImageURL,
                             ),
                             null,
                         )
@@ -765,7 +765,7 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
             channelId = item.channelId,
             channelLogin = item.login,
             channelName = item.displayName,
-            channelImageURL = item.entry.avatarUrl,
+            profileImageUrl = item.entry.avatarUrl,
         )
         val firstAction = if (live != null) {
             com.github.andreyasadchy.xtra.ui.tv.TvStreamActions.Extra(
@@ -884,13 +884,13 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
         channelId = channelId,
         channelLogin = channelLogin,
         channelName = channelName,
-        channelImageURL = channelImage,
+        profileImageUrl = channelImage,
         gameId = gameId,
         gameName = gameName,
         title = title,
-        thumbnailURL = thumbnail,
-        createdAt = createdAt,
-        durationSeconds = durationSeconds,
+        thumbnailUrl = thumbnail,
+        uploadDate = createdAt,
+        duration = durationSeconds?.toString(),
         type = type,
     )
 
