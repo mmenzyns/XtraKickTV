@@ -45,3 +45,14 @@
 -keep class androidx.work.OverwritingInputMerger {
     <init>();
 }
+
+# Kick: @Serializable models of the API (kotlinx.serialization reads them by name) and the JS bridge of the follow import
+-keepattributes *Annotation*, InnerClasses
+-keepclassmembers class com.github.andreyasadchy.xtra.model.kick.** {
+    *** Companion;
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.github.andreyasadchy.xtra.model.kick.**$$serializer { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
