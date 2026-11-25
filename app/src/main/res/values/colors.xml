@@ -1,28 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="darkScrim">#801B1B1B</color>
+    <color name="kickGreen">#53FC18</color>
+    <color name="kickGreenVariant">#42CA12</color>
+    <color name="kickGreenLight">#75FD46</color>
+    <color name="kickOnPrimary">#000000</color>
+    <color name="kickBackground">#0B0E0F</color>
+    <color name="kickSurface">#191B1F</color>
+    <color name="kickSurfaceFocused">#24272C</color>
+
+    <color name="darkScrim">#800B0E0F</color>
     <color name="lightScrim">#E6FFFFFF</color>
-    <color name="accent">#007DCA</color>
+    <color name="accent">#53FC18</color>
     <color name="surfaceAmoled">#ff000000</color>
-    <color name="surfaceContainerAmoled">#0C0C0C</color>
+    <color name="surfaceContainerAmoled">#0B0E0F</color>
     <color name="switchTrackAmoled">#4F5053</color>
-    <color name="primaryBlue">#b5c4ff</color>
-    <color name="secondaryContainerBlue">#254290</color>
-    <color name="surfaceBlue">#001446</color>
-    <color name="surfaceContainerLowestBlue">#000d35</color>
-    <color name="surfaceContainerLowBlue">#00174c</color>
-    <color name="surfaceContainerBlue">#002063</color>
-    <color name="surfaceContainerHighBlue">#032978</color>
-    <color name="surfaceContainerHighestBlue">#163584</color>
-    <color name="surfaceDark">#272727</color>
+    <color name="primaryBlue">#53FC18</color>
+    <color name="secondaryContainerBlue">#42CA12</color>
+    <color name="surfaceBlue">#0B0E0F</color>
+    <color name="surfaceContainerLowestBlue">#0B0E0F</color>
+    <color name="surfaceContainerLowBlue">#121518</color>
+    <color name="surfaceContainerBlue">#191B1F</color>
+    <color name="surfaceContainerHighBlue">#1F2227</color>
+    <color name="surfaceContainerHighestBlue">#24272C</color>
+    <color name="surfaceDark">#191B1F</color>
     <color name="secondaryDark">#FF424242</color>
     <color name="secondaryTextColorDark">#FF878787</color>
     <color name="secondaryAmoled">#353535</color>
     <color name="secondaryLight">#CFCFCF</color>
     <color name="secondaryTextColorLight">#464646</color>
-    <color name="secondaryBlue">#000F32</color>
-    <color name="secondaryTextColorBlue">#46649B</color>
-    <color name="chatStatusDark">#FF18181B</color>
+    <color name="secondaryBlue">#0B0E0F</color>
+    <color name="secondaryTextColorBlue">#53FC18</color>
+    <color name="chatStatusDark">#FF0B0E0F</color>
     <color name="chatStatusLight">#FFF7F7FA</color>
     <color name="chatOverlayBorderDark">#3DFFFFFF</color>
     <color name="chatOverlayBorderLight">#29000000</color>
@@ -30,11 +38,11 @@
     <color name="chatMessageReward">#800E4C68</color>
     <color name="chatMessageNotice">#803E0E68</color>
     <color name="chatMessageMention">#80680E0E</color>
-    <color name="chatMessageSelected">#80163584</color>
+    <color name="chatMessageSelected">#801F4D12</color>
     <color name="liveStreamRed">#DD0000</color>
-    <color name="online">#08EB00</color>
+    <color name="online">#53FC18</color>
     <color name="offline">#EB0000</color>
-    <!-- TV settings: texts of the focused row, dark on its white background -->
-    <color name="tv_settings_title_focused">#FF111014</color>
-    <color name="tv_settings_summary_focused">#B3111014</color>
+    <!-- TV settings: texts of the focused row, black on Kick Green / bright focused background -->
+    <color name="tv_settings_title_focused">#FF000000</color>
+    <color name="tv_settings_summary_focused">#B3000000</color>
 </resources>

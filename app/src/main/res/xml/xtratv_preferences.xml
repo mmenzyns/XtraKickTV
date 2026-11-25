@@ -306,7 +306,7 @@
             app:singleLineTitle="false" />
 
         <ListPreference
-            android:defaultValue="violet"
+            android:defaultValue="kick_green"
             android:entries="@array/tvAmbientColorEntries"
             android:entryValues="@array/tvAmbientColorValues"
             android:key="tv_ambient_color"

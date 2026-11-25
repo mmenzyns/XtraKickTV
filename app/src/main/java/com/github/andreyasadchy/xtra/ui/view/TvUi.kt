@@ -202,7 +202,7 @@ object TvUi {
                 val r = 20f * density
                 sheet.background = android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(0xE6161520.toInt(), 0xEE12111A.toInt()),
+                    intArrayOf(0xE6191B1F.toInt(), 0xEE0B0E0F.toInt()),
                 ).apply {
                     cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
                     setStroke(maxOf(1, density.toInt()), 0x26FFFFFF)

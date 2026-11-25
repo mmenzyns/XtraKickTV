@@ -444,7 +444,7 @@ object TvStreamSwitcher {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = 999f * density
-                    setColor(0xEB12111A.toInt())
+                    setColor(0xEB0B0E0F.toInt())
                     setStroke(maxOf(1, (1f * density).roundToInt()), 0x30FFFFFF)
                 }
                 elevation = 6 * density

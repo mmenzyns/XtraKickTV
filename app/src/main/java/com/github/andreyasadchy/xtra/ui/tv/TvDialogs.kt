@@ -213,8 +213,11 @@ fun TvTheme(accent: Int, content: @Composable () -> Unit) {
             // the ambiance color of the Xtra TV settings when one is chosen
             // read here: the theme (and all that uses its primary color) follows the dynamic ambiance
             primary = ComposeColor(if (TvAccent.current != null) TvAccent.onDark else accent),
-            onPrimary = ComposeColor(if (TvAccent.current != null) TvAccent.onAccent else android.graphics.Color.WHITE),
-            surface = ComposeColor(0xFF1C1B22),
+            onPrimary = ComposeColor(
+                if (TvAccent.current != null) TvAccent.onAccent
+                else if (android.graphics.Color.luminance(accent) > 0.45f) 0xFF000000.toInt() else android.graphics.Color.WHITE
+            ),
+            surface = ComposeColor(0xFF191B1F),
             onSurface = ComposeColor.White,
         ),
         content = content
@@ -222,13 +225,13 @@ fun TvTheme(accent: Int, content: @Composable () -> Unit) {
 }
 
 object TvColors {
-    val panel = ComposeColor(0xEE12111A)
-    val panelInner = ComposeColor(0xE6161520)
-    val item = ComposeColor(0xD9272633)
-    val focused = ComposeColor(0xFFF2F2F7)
-    /** Text and icons of a focused (white) item: the ambiance color, dark enough to read. */
-    val onFocused get() = ComposeColor(TvAccent.onLight)
-    /** The ambiance color (violet of Twitch without one). */
+    val panel = ComposeColor(0xEE0B0E0F)
+    val panelInner = ComposeColor(0xE6191B1F)
+    val item = ComposeColor(0xD9191B1F)
+    val focused = ComposeColor(0xFF53FC18)
+    /** Text and icons of a focused item: black (#000000) on Kick Green for crisp contrast. */
+    val onFocused get() = ComposeColor(0xFF000000)
+    /** The ambiance color (Kick Green without one). */
     val accent get() = ComposeColor(TvAccent.onDark)
     val secondaryText = ComposeColor(0xC8FFFFFF)
 }

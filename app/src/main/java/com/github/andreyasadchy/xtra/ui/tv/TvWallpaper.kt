@@ -391,8 +391,8 @@ object TvWallpaper {
     fun cardSurfaceColor(
         context: Context,
         focused: Boolean = false,
-        defaultColor: ComposeColor = ComposeColor(0xE013121C),
-        defaultFocusedColor: ComposeColor = ComposeColor(0xEB1A1927),
+        defaultColor: ComposeColor = ComposeColor(0xE6191B1F),
+        defaultFocusedColor: ComposeColor = ComposeColor(0xF224272C),
         opacityOffset: Int = 0,
     ): ComposeColor {
         surfaceRevision.intValue
@@ -401,7 +401,7 @@ object TvWallpaper {
         }
         val basePct = (cardOpacity(context) + opacityOffset).coerceIn(22, 95)
         val pct = if (focused) (basePct + 14).coerceAtMost(94) else basePct
-        val base = if (focused) ComposeColor(0xFF14161F) else ComposeColor(0xFF0B0C10)
+        val base = if (focused) ComposeColor(0xFF24272C) else ComposeColor(0xFF191B1F)
         return base.copy(alpha = pct / 100f)
     }
 

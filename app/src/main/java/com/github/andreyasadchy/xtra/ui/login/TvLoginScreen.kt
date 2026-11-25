@@ -62,7 +62,7 @@ fun TvLoginScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(ComposeColor(0xFF0E0D12))
+            .background(ComposeColor(0xFF0B0E0F))
             .padding(horizontal = 56.dp, vertical = 24.dp)
     ) {
         Column(Modifier.fillMaxSize()) {

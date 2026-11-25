@@ -7,7 +7,7 @@
         <item name="android:focusable">true</item>
         <item name="cardCornerRadius">12dp</item>
         <item name="cardElevation">0dp</item>
-        <item name="cardBackgroundColor">#E613121C</item>
+        <item name="cardBackgroundColor">#E6191B1F</item>
         <item name="cardForegroundColor">@android:color/transparent</item>
         <item name="rippleColor">@android:color/transparent</item>
         <item name="android:outlineAmbientShadowColor">@android:color/transparent</item>

@@ -417,7 +417,7 @@ class TvSeekPreview(
             val baseAccent = if (com.github.andreyasadchy.xtra.ui.tv.TvAccent.current != null) {
                 com.github.andreyasadchy.xtra.ui.tv.TvAccent.color
             } else {
-                0xFFA970FF.toInt()
+                0xFF75FD46.toInt()
             }
             deltaTextView.setTextColor(ColorUtils.blendARGB(baseAccent, Color.WHITE, 0.42f))
             targetTimeTextView.text = targetLabel ?: DateUtils.formatElapsedTime((position / 1000L).coerceAtLeast(0L))

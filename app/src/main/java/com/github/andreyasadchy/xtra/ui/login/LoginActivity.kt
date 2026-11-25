@@ -89,7 +89,7 @@ class LoginActivity : AppCompatActivity() {
             (function() {
                 if (window.__xtraTv) return;
                 var frame = document.createElement('div');
-                frame.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;display:none;border:4px solid #9147ff;' +
+                frame.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;display:none;border:4px solid #53fc18;' +
                     'border-radius:8px;box-shadow:0 0 0 5px rgba(145,71,255,.35);box-sizing:border-box';
                 document.documentElement.appendChild(frame);
                 var current = null;

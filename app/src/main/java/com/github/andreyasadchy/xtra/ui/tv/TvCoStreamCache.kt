@@ -569,8 +569,8 @@ object TvCoStreamCache {
             if (b.isEmpty) return
 
             val label = "+$count"
-            val accentBg = if (TvAccent.current != null) TvAccent.color else 0xFF9146FF.toInt()
-            val accentFg = if (TvAccent.current != null) TvAccent.onAccent else Color.WHITE
+            val accentBg = TvAccent.color
+            val accentFg = TvAccent.onAccent
             fillPaint.color = accentBg
             textPaint.color = accentFg
 

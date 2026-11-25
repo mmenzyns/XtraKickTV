@@ -25,12 +25,12 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        // own package: installs next to the original Xtra
-        applicationId = "com.github.razenfr.xtratv"
+        // own package: installs next to the original Xtra / XtraATV / Xtra-Kick
+        applicationId = "com.xtrakick.tv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 171
-        versionName = "1.4.7-tv"
+        versionCode = 1
+        versionName = "1.0.0-tv"
         val releaseNotesFile = rootProject.file("docs/release-notes.md")
         val escapedReleaseNotes = (if (releaseNotesFile.isFile) releaseNotesFile.readText(Charsets.UTF_8) else "")
             .replace("\\", "\\\\")

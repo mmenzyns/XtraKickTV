@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">Xtra TV</string>
+    <string name="app_name" translatable="false">XtraKick TV</string>
     <string name="notification_downloads_channel_id" translatable="false">xtra_downloads_channel</string>
     <string name="notification_live_channel_id" translatable="false">xtra_live_channel</string>
     <string name="notification_playback_channel_id" translatable="false">xtra_playback_channel</string>
@@ -271,7 +271,7 @@
     <string name="restart_player">Restart player</string>
     <string name="sub_only_summary">For sub-only content</string>
     <string name="follow_button">Follow button</string>
-    <string name="follow_account">Follow using Twitch account</string>
+    <string name="follow_account">Follow using Kick account</string>
     <string name="follow_local">Follow locally</string>
     <string name="hide">Hide</string>
     <string name="chat_ssl">Connect using SSL</string>
@@ -290,9 +290,9 @@
     <string name="points_earned">Received %d channel points</string>
     <string name="points_notify">Notify when earning channel points</string>
     <string name="points_collect">Collect channel points automatically</string>
-    <string name="drops_collect">Claim Twitch Drops automatically</string>
-    <string name="drop_claimed">Claimed Twitch Drop: %s</string>
-    <string name="drop_claimed_generic">Claimed Twitch Drop</string>
+    <string name="drops_collect">Claim Kick Drops automatically</string>
+    <string name="drop_claimed">Claimed Kick Drop: %s</string>
+    <string name="drop_claimed_generic">Claimed Kick Drop</string>
     <string name="connect_chat">Connect to chat</string>
     <string name="raid_text">Raiding %1$s with %2$d viewers</string>
     <string name="show_raids">Show raids</string>
@@ -606,7 +606,7 @@
     <string name="tv_more_actions">More actions</string>
     <string name="tv_account">Account</string>
     <string name="tv_stream_preview">Live preview on the selected stream (TV)</string>
-    <string name="xtratv_settings">Xtra TV settings</string>
+    <string name="xtratv_settings">XtraKick TV settings</string>
     <string name="xtratv_settings_summary">Ad blocker, frame rate matching, previews, home and remote shortcuts</string>
     <string name="tv_preview_sound">Sound of the previews</string>
     <string name="close_player">Close</string>
@@ -685,10 +685,10 @@
     <string name="tv_back_audio">Audio only</string>
     <string name="tv_dpad_up_down">Up and down shortcuts in streams and VODs</string>
     <string name="tv_dpad_up_down_summary">While the controls are hidden: up shows the other streams, down shows or hides the chat</string>
-    <string name="tv_1440p_warning">⚠ 1440p does not work with public proxies (Luminous and others), they stop at 1080p. For 1440p turn off the custom proxy and use the ad blocker (Xtra TV settings), or use your own proxy that supports 1440p.</string>
-    <string name="tv_login_with_code">With a code on twitch.tv/activate</string>
-    <string name="tv_login_with_page">With the Twitch login page (needed for 1440p)</string>
-    <string name="tv_login_code_help">On your phone or computer, go to twitch.tv/activate and type this code. The login goes on by itself. 1440p needs the login with the Twitch page.</string>
+    <string name="tv_1440p_warning">⚠ 1440p does not work with public proxies (Luminous and others), they stop at 1080p. For 1440p turn off the custom proxy and use the ad blocker (XtraKick TV settings), or use your own proxy that supports 1440p.</string>
+    <string name="tv_login_with_code">With a code on kick.com</string>
+    <string name="tv_login_with_page">With the Kick login page (needed for 1440p)</string>
+    <string name="tv_login_code_help">On your phone or computer, go to kick.com and type this code. The login goes on by itself. 1440p needs the login with the Kick page.</string>
     <string name="tv_close_playback">Close</string>
     <string name="tv_card_zoom">Bigger card during the preview</string>
     <string name="tv_card_zoom_summary">The selected card grows while its preview plays, the other cards move to make room</string>
@@ -703,7 +703,8 @@
     <string name="tv_default_languages_summary">Streams of every category (Just Chatting, a game...) in these languages only, unless a category has its own filter, all languages when none is checked</string>
     <string name="tv_ambient_color">Ambiance color</string>
     <string name="tv_ambient_restart">The ambiance color is applied when the app restarts. Restart now?</string>
-    <string name="tv_color_violet">Twitch purple</string>
+    <string name="tv_color_kick_green">Kick green</string>
+    <string name="tv_color_violet">Purple</string>
     <string name="tv_color_blue">Blue</string>
     <string name="tv_color_cyan">Cyan</string>
     <string name="tv_color_green">Green</string>
@@ -768,17 +769,17 @@
     <string name="tv_pip_hint">Small window: hold OK to swap streams (customizable in Remote settings), Back to close. Its button in controls changes position, size, and sound.</string>
     <string name="tv_multistream_focus">Focus mode: this stream big</string>
     <string name="tv_multistream_grid">Grid mode</string>
-    <string name="tv_followed_videos_need_code">The videos of the followed channels need the login with the code: log in with twitch.tv/activate (Account)</string>
+    <string name="tv_followed_videos_need_code">The videos of the followed channels need the login with the code: log in with kick.com (Account)</string>
     <string name="tv_switch_loading">%1$s…</string>
     <string name="tv_switch_error">The list could not be loaded, try again</string>
-    <string name="tv_login_title">Twitch account</string>
+    <string name="tv_login_title">Kick account</string>
     <string name="tv_login_status_user">Logged in as %s</string>
     <string name="tv_login_status_none">Not logged in</string>
     <string name="tv_login_both_hint">Do both to get everything. Each one can be done or done again at any time, without losing the other.</string>
-    <string name="tv_login_code_title">Code on twitch.tv/activate</string>
+    <string name="tv_login_code_title">Code on kick.com</string>
     <string name="tv_login_code_gives">Videos of the followed channels\nFollow and unfollow channels\nAccount features (blocked users, chat)</string>
     <string name="tv_login_code_misses">1440p</string>
-    <string name="tv_login_page_title">Twitch login page</string>
+    <string name="tv_login_page_title">Kick login page</string>
     <string name="tv_login_page_gives">1440p\nLive followed channels and chat</string>
     <string name="tv_login_page_misses">Videos of the followed channels\nPart of the account features</string>
     <string name="tv_login_gives">You get</string>
@@ -789,7 +790,7 @@
     <string name="tv_login_redo">Log in again</string>
     <string name="tv_login_done_button">Done</string>
     <string name="tv_login_code_ok">Logged in with the code ✓</string>
-    <string name="tv_login_page_ok">Logged in with the Twitch page ✓</string>
+    <string name="tv_login_page_ok">Logged in with the Kick page ✓</string>
     <string name="tv_login_other_account">Another account than the one of the other login: the other login was removed</string>
     <string name="tv_login_logged_out">Logged out</string>
     <string name="channel_button_download">“Download” button</string>
@@ -830,7 +831,7 @@
     <string name="tv_pip_pos_c">Center</string>
     <string name="tv_pip_pos_mr">Middle right</string>
     <string name="tv_pip_pos_bc">Bottom center</string>
-    <string name="tv_enable_unknown_sources">Allow Xtra TV in Install unknown apps, then press Back to start the update</string>
+    <string name="tv_enable_unknown_sources">Allow XtraKick TV in Install unknown apps, then press Back to start the update</string>
     <string name="tv_pip_size">Size</string>
     <string name="tv_pip_size_small">Small</string>
     <string name="tv_pip_size_medium">Medium</string>
@@ -875,7 +876,7 @@
     <string name="tv_proxy_all_settings">All the proxy settings…</string>
     <string name="tv_focus_switch">Change page without OK</string>
     <string name="tv_focus_switch_summary">Tabs and side menu entries show their page as soon as they have the focus</string>
-    <string name="tv_update_title_version">Xtra TV %1$s is available</string>
+    <string name="tv_update_title_version">XtraKick TV %1$s is available</string>
     <string name="tv_update_now">Update</string>
     <string name="tv_update_ignore">Ignore</string>
     <string name="tv_proxy_add">Add a proxy</string>
@@ -1042,7 +1043,7 @@
     <string name="chat_blocked_users_count">%1$d blocked accounts</string>
     <string name="tv_chat_block_users">Block accounts / bots</string>
     <string name="chat_block_add">Block a username…</string>
-    <string name="chat_block_username_hint">Twitch username</string>
+    <string name="chat_block_username_hint">Kick username</string>
     <string name="chat_block_action">Block</string>
     <string name="chat_user_blocked">Blocked %1$s</string>
     <string name="chat_user_unblocked">Unblocked %1$s</string>
@@ -1054,7 +1055,7 @@
     <string name="chat_highlighted_users_one">1 highlighted user</string>
     <string name="chat_highlighted_users_count">%1$d highlighted users</string>
     <string name="chat_highlight_add">Highlight a username…</string>
-    <string name="chat_highlight_username_hint">Twitch username(s), separated by commas</string>
+    <string name="chat_highlight_username_hint">Kick username(s), separated by commas</string>
     <string name="chat_highlight_action">Highlight</string>
     <string name="chat_unhighlight_action">Remove highlight</string>
     <string name="chat_unblock_action">Unblock</string>
@@ -1207,7 +1208,7 @@
     <string name="tv_remote_action_pip_close">Small window: close</string>
     <string name="tv_adblock_and_proxies_title">Ad blocker &amp; proxies</string>
     <string name="tv_adblock_and_proxies_subtitle">Experimental ad blocker or custom HLS proxies for live streams</string>
-    <string name="tv_update_install_blocked">Android blocked the installation. Allow \"Install unknown apps\" for Xtra TV in system settings, or download the update in your browser.</string>
+    <string name="tv_update_install_blocked">Android blocked the installation. Allow \"Install unknown apps\" for XtraKick TV in system settings, or download the update in your browser.</string>
     <string name="tv_update_try_again">Try again</string>
     <string name="tv_remote_action_pip_swap_default">Small window: swap streams (default)</string>
     <string name="tv_remote_action_show_controls">Show controls</string>
@@ -1244,7 +1245,7 @@
     <string name="tv_costream_tab">Stream Together</string>
     <string name="tv_chat_shared_badges">Shared chat badges</string>
     <string name="tv_points_and_drops">Points &amp; Drops</string>
-    <string name="tv_points_button_summary">Redeem channel points rewards and check active Twitch Drops progress</string>
+    <string name="tv_points_button_summary">Redeem channel points rewards and check active Kick Drops progress</string>
     <string name="tv_points_balance">%1$s: %2$s</string>
     <string name="tv_points_default_name">Channel Points</string>
     <string name="tv_points_claim_bonus">Claim bonus chest</string>
@@ -1258,7 +1259,7 @@
     <string name="tv_points_paused">Paused</string>
     <string name="tv_points_out_of_stock">Out of stock</string>
     <string name="tv_points_insufficient">Not enough points</string>
-    <string name="tv_drops_section">Twitch Drops in progress</string>
+    <string name="tv_drops_section">Kick Drops in progress</string>
     <string name="tv_drops_none">No active Drops campaigns in progress</string>
     <string name="tv_drops_remaining">%1$d%% · %2$d min left</string>
     <string name="tv_drops_ready_claim">Ready to claim! (Press OK)</string>
@@ -1272,23 +1273,23 @@
     <string name="tv_stream_end_stay">Stay on player</string>
     <string name="tv_stream_end_switching">Stream ended · Switching to %1$s in %2$d s (OK: now · Back: stay)</string>
     <string name="tv_create_clip">Create clip (30s)</string>
-    <string name="tv_clip_button_summary">Create a 30-second Twitch clip and scan its QR code to edit or share on your phone</string>
+    <string name="tv_clip_button_summary">Create a 30-second Kick clip and scan its QR code to edit or share on your phone</string>
     <string name="tv_clip_creating">Creating 30s clip…</string>
     <string name="tv_clip_ready_title">Clip created!</string>
     <string name="tv_clip_ready_subtitle">Scan with your phone to edit title, trim, or share</string>
     <string name="tv_clip_failed">Could not create clip (%1$s)</string>
-    <string name="tv_clip_login_required">Sign in to Twitch to create clips</string>
+    <string name="tv_clip_login_required">Sign in to Kick to create clips</string>
     <string name="tv_share_qr">Open on phone (QR code)</string>
     <string name="tv_share_qr_subtitle">Scan with your phone camera to open at this exact moment</string>
     <string name="tv_remote_action_clip">Create clip (30s)</string>
     <string name="tv_remote_action_share_qr">Open on phone (QR code)</string>
-    <string name="tv_accounts_title">Twitch accounts</string>
+    <string name="tv_accounts_title">Kick accounts</string>
     <string name="tv_accounts_active">Active</string>
     <string name="tv_accounts_guest">Guest mode (no account)</string>
     <string name="tv_accounts_guest_short">Guest</string>
     <string name="tv_accounts_switched_to">Switched to %1$s</string>
     <string name="tv_accounts_switched_guest">Switched to Guest mode</string>
-    <string name="tv_accounts_add">+ Add another Twitch account</string>
+    <string name="tv_accounts_add">+ Add another Kick account</string>
     <string name="tv_accounts_remove">Remove %1$s from this TV</string>
     <string name="tv_accounts_removed">Removed %1$s</string>
     <string name="tv_accounts_manage_hint">OK: switch · Long press OK: options</string>
@@ -1332,7 +1333,7 @@
     <string name="tv_poll_tab">Poll</string>
     <string name="tv_prediction_tab">Prediction</string>
     <string name="tv_poll_total_votes">%1$s votes</string>
-    <string name="tv_polls_login_hint">Sign in to Twitch to vote or bet Channel Points</string>
+    <string name="tv_polls_login_hint">Sign in to Kick to vote or bet Channel Points</string>
     <string name="tv_poll_extra_vote_hint">Press OK again to cast an extra vote (%1$s pts)</string>
     <string name="tv_poll_already_voted">You have already voted in this poll</string>
     <string name="tv_poll_vote_sent">Vote submitted!</string>
@@ -1354,7 +1355,7 @@
     <string name="tv_player_restarted">Player restarted</string>
     <string name="tv_restart_chat">Restart chat</string>
     <string name="tv_chat_restarted">Chat restarted</string>
-    <string name="tv_follow_rejected_verification">Twitch refused this follow (this channel may require a verified phone number or email on Twitch)</string>
+    <string name="tv_follow_rejected_verification">Kick refused this follow (this channel may require a verified phone number or email on Kick)</string>
     <string name="tv_chat_predictions_30s">On (30s)</string>
     <string name="tv_chat_predictions_full">On (full voting)</string>
     <string name="tv_dpad_back_long">Back (long press)</string>
@@ -1423,7 +1424,7 @@
     <string name="tv_recent_channels_clear">Clear recent channels</string>
     <string name="tv_recent_channels_clear_summary">Remove all channels from the Recently watched channels row</string>
     <string name="tv_recent_channels_cleared">Recent channels cleared</string>
-    <string name="tv_sync_vod_history">Sync VOD history with Twitch</string>
+    <string name="tv_sync_vod_history">Sync VOD history with Kick</string>
     <string name="tv_sync_vod_history_summary">Keep VOD resume positions and Continue watching synced across PC, mobile and TVs</string>
     <string name="tv_about_changelog">What\'s new / Changelog</string>
     <string name="tv_about_changelog_summary">Read patch notes from the latest and previous updates</string>

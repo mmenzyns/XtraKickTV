@@ -192,7 +192,7 @@ object TvSwitchOverlay {
 
         val outerBg = GradientDrawable(
             if (left) GradientDrawable.Orientation.LEFT_RIGHT else GradientDrawable.Orientation.RIGHT_LEFT,
-            intArrayOf(0xEC12111A.toInt(), 0xDC181624.toInt()),
+            intArrayOf(0xEC0B0E0F.toInt(), 0xDC191B1F.toInt()),
         ).apply {
             cornerRadii = if (left) {
                 floatArrayOf(0f, 0f, radius, radius, radius, radius, 0f, 0f)

@@ -124,7 +124,7 @@ object TvSheetCompose {
             return
         }
         val context = sheet.context
-        val accent = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0xFF9147FF.toInt())
+        val accent = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0xFF53FC18.toInt())
         val version = mutableIntStateOf(0)
         val composeView = ComposeView(context).apply {
             id = R.id.tvSheetCompose

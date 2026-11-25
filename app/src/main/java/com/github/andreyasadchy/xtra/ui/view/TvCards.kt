@@ -76,7 +76,7 @@ object TvCards {
                     addState(
                         intArrayOf(android.R.attr.state_focused),
                         android.graphics.drawable.GradientDrawable().apply {
-                            setColor(0xFFF2F2F7.toInt())
+                            setColor(0xFF53FC18.toInt())
                             cornerRadius = 24f * density
                         },
                     )

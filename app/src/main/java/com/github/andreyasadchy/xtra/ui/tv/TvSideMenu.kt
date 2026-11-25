@@ -420,8 +420,8 @@ fun TvSideMenu(state: TvMenuState, onClick: (Int) -> Unit) {
     val ambient = if (hasAmbient) Color(TvAccent.color) else accent
     // 100% transparent as an icon rail (open == 0f) so the ambiance glow passes directly under the icons;
     // tinted with the ambiance color when unfolded so labels stay readable over the content
-    val top = androidx.compose.ui.graphics.lerp(Color(0xFF15141B), ambient, if (hasAmbient) 0.32f else 0.15f)
-    val bottom = androidx.compose.ui.graphics.lerp(Color(0xFF100F15), ambient, if (hasAmbient) 0.14f else 0.05f)
+    val top = androidx.compose.ui.graphics.lerp(Color(0xFF0B0E0F), ambient, if (hasAmbient) 0.24f else 0.12f)
+    val bottom = androidx.compose.ui.graphics.lerp(Color(0xFF0B0E0F), ambient, if (hasAmbient) 0.10f else 0.04f)
     val clipPath = remember { Path() }
     val boxWidth = if (settledCollapsed) RAIL_WIDTH else fullWidth
     Box(
@@ -826,7 +826,7 @@ private fun NowPlayingBar(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clip(androidx.compose.foundation.shape.CircleShape)
-                                .background(Color(0xFF26252C)),
+                                .background(Color(0xFF24272C)),
                         )
                     } else {
                         Box(
@@ -852,7 +852,7 @@ private fun NowPlayingBar(
                             .align(Alignment.BottomEnd)
                             .size(9.dp)
                             .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(if (openFocused) TvColors.focused else Color(0xFF15141B))
+                            .background(if (openFocused) TvColors.focused else Color(0xFF0B0E0F))
                             .padding(1.5.dp)
                             .clip(androidx.compose.foundation.shape.CircleShape)
                             .background(Color(0xFFE91916))

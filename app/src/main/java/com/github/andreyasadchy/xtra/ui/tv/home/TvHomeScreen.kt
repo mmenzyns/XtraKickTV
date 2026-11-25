@@ -2613,12 +2613,12 @@ private fun HomeCardCapsule(
     val surfaceColor = com.github.andreyasadchy.xtra.ui.tv.TvWallpaper.cardSurfaceColor(
         context = context,
         focused = focused,
-        defaultColor = Color(0xE013121C),
-        defaultFocusedColor = Color(0xEB1A1927),
+        defaultColor = Color(0xE6191B1F),
+        defaultFocusedColor = Color(0xF224272C),
     )
     val shape = RoundedCornerShape(cornerRadius)
     val borderMod = when {
-        focused -> Modifier.border(width = 2.6.dp, color = Color.White, shape = shape)
+        focused -> Modifier.border(width = 2.6.dp, color = Color(0xFF53FC18), shape = shape)
         hasWallpaper -> Modifier.border(
             width = 1.dp,
             brush = com.github.andreyasadchy.xtra.ui.tv.TvWallpaper.cardGlassRimBrush,
@@ -3257,8 +3257,8 @@ private fun StatsCard(
         val baseSurface = com.github.andreyasadchy.xtra.ui.tv.TvWallpaper.cardSurfaceColor(
             context = context,
             focused = focused,
-            defaultColor = Color(0xE313121C),
-            defaultFocusedColor = Color(0xE613121C),
+            defaultColor = Color(0xE6191B1F),
+            defaultFocusedColor = Color(0xF224272C),
         )
         androidx.compose.ui.graphics.Brush.linearGradient(
             listOf(
@@ -3269,8 +3269,8 @@ private fun StatsCard(
     } else {
         androidx.compose.ui.graphics.Brush.linearGradient(
             listOf(
-                androidx.compose.ui.graphics.lerp(Color(0xE613121C), accent, if (focused) 0.30f else 0.18f),
-                Color(0xE313121C),
+                androidx.compose.ui.graphics.lerp(if (focused) Color(0xF224272C) else Color(0xE6191B1F), accent, if (focused) 0.22f else 0.14f),
+                if (focused) Color(0xF224272C) else Color(0xE6191B1F),
             )
         )
     }
@@ -3298,7 +3298,7 @@ private fun StatsCard(
                 .background(statsBgBrush)
                 .then(
                     when {
-                        focused -> Modifier.border(2.4.dp, Color.White, cardShape)
+                        focused -> Modifier.border(2.4.dp, Color(0xFF53FC18), cardShape)
                         hasWallpaper -> Modifier.border(1.dp, com.github.andreyasadchy.xtra.ui.tv.TvWallpaper.cardGlassRimBrush, cardShape)
                         else -> Modifier.border(1.dp, Color(0x26FFFFFF), cardShape)
                     }

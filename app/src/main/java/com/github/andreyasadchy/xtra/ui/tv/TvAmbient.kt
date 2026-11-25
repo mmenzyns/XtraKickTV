@@ -30,12 +30,13 @@ import kotlinx.coroutines.withContext
  */
 object TvAmbient {
 
-    private const val DEFAULT_DYNAMIC = 0xFF9147FF.toInt()
+    private const val DEFAULT_DYNAMIC = 0xFF53FC18.toInt()
     /** In the cache: a picture that was looked at and has no color to give. */
     private const val NO_COLOR = 0
 
     /** Colors of the setting, "none" keeps the plain background. */
     private val COLORS = mapOf(
+        "kick_green" to 0xFF53FC18.toInt(),
         "violet" to 0xFF9147FF.toInt(),
         "blue" to 0xFF3B82F6.toInt(),
         "cyan" to 0xFF06B6D4.toInt(),
@@ -88,10 +89,10 @@ object TvAmbient {
     }
 
     fun isDynamic(context: Context): Boolean =
-        context.prefs().getString(C.TV_AMBIENT_COLOR, "violet") == "dynamic"
+        context.prefs().getString(C.TV_AMBIENT_COLOR, "kick_green") == "dynamic"
 
     fun color(context: Context): Int? {
-        val key = context.prefs().getString(C.TV_AMBIENT_COLOR, "violet") ?: "violet"
+        val key = context.prefs().getString(C.TV_AMBIENT_COLOR, "kick_green") ?: "kick_green"
         return if (key == "dynamic") {
             loadDynamic(context)
             dynamicColor
@@ -99,7 +100,7 @@ object TvAmbient {
     }
 
     /** Color of a value of the setting (the dot in front of it in the list), null for "none". */
-    fun colorOf(key: String?): Int? = if (key == "dynamic") 0xFFA855F7.toInt() else COLORS[key]
+    fun colorOf(key: String?): Int? = if (key == "dynamic") 0xFF53FC18.toInt() else COLORS[key]
 
     fun setDynamicListener(listener: ((Int) -> Unit)?) {
         dynamicListener = listener

@@ -1,0 +1,73 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Dark TV background -->
+    <path
+        android:fillColor="#0B0E0F"
+        android:pathData="M0,0 H320 V180 H0 Z" />
+
+    <!-- Subtle inner card surface -->
+    <path
+        android:fillColor="#191B1F"
+        android:strokeColor="#24272C"
+        android:strokeWidth="1.5"
+        android:pathData="M24,18 H296 A14,14 0 0 1 310,32 V148 A14,14 0 0 1 296,162 H24 A14,14 0 0 1 10,148 V32 A14,14 0 0 1 24,18 Z" />
+
+    <!-- Kick green top/bottom accent bar -->
+    <path
+        android:fillColor="#53FC18"
+        android:pathData="M10,174 H310 V180 H10 Z" />
+
+    <!-- Kick K + ring emblem on the left -->
+    <group
+        android:scaleX="0.17"
+        android:scaleY="0.17"
+        android:translateX="32.65"
+        android:translateY="46.65">
+        <path
+            android:fillColor="#53FC18"
+            android:pathData="m162 18l118 103l193 0l19 37l-162 7l173 154l-61 112l-213 -262l-216 9l25 -56l151 0l-66 -83l39 -21z" />
+        <path
+            android:pathData="m10,255a245,245 0,1 1,490 0a245,245 0,1 1,-490 0"
+            android:strokeWidth="28"
+            android:strokeColor="#53FC18" />
+    </group>
+
+    <!-- XTRA (white) -->
+    <path
+        android:pathData="M138,48 L156,74 M156,48 L138,74 M166,48 L184,48 M175,48 L175,74 M194,74 L194,48 L205,48 C211,48 211,61 205,61 L194,61 M203,61 L211,74 M221,74 L231,48 L241,74 M224.5,65 L237.5,65"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="5.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- KICK (Kick Green) -->
+    <path
+        android:pathData="M138,88 L138,114 M155,88 L139,101 L155,114 M166,88 L166,114 M194,91 C191,88 184,88 180,92 C177,95 177,107 180,110 C184,114 191,114 194,111 M205,88 L205,114 M222,88 L206,101 L222,114"
+        android:strokeColor="#53FC18"
+        android:strokeWidth="5.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- TV badge (#53FC18 pill with #000000 TV letters) -->
+    <path
+        android:fillColor="#53FC18"
+        android:pathData="M242,86 H272 A6,6 0 0 1 278,92 V110 A6,6 0 0 1 272,116 H242 A6,6 0 0 1 236,110 V92 A6,6 0 0 1 242,86 Z" />
+    <path
+        android:pathData="M243,94 L255,94 M249,94 L249,108 M259,94 L265,108 L271,94"
+        android:strokeColor="#000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Subtle decorative progress bar -->
+    <path
+        android:fillColor="#24272C"
+        android:pathData="M138,128 H278 A2,2 0 0 1 280,130 V130 A2,2 0 0 1 278,132 H138 A2,2 0 0 1 136,130 V130 A2,2 0 0 1 138,128 Z" />
+    <path
+        android:fillColor="#53FC18"
+        android:pathData="M138,128 H196 A2,2 0 0 1 198,130 V130 A2,2 0 0 1 196,132 H138 A2,2 0 0 1 136,130 V130 A2,2 0 0 1 138,128 Z" />
+</vector>

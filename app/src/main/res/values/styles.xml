@@ -1,7 +1,13 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
 
     <style name="BaseDarkTheme" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/primaryBlue</item>
+        <item name="colorPrimary">@color/kickGreen</item>
+        <item name="colorOnPrimary">@color/kickOnPrimary</item>
+        <item name="colorSecondaryContainer">@color/kickGreenVariant</item>
+        <item name="colorOnSecondaryContainer">@color/kickOnPrimary</item>
+        <item name="android:colorBackground">@color/kickBackground</item>
+        <item name="colorSurface">@color/kickSurface</item>
+        <item name="colorSurfaceContainer">@color/kickSurface</item>
         <item name="chatStatus">@color/chatStatusDark</item>
         <item name="chatOverlayCard">@drawable/chat_overlay_card_dark</item>
         <item name="sortBarTextColor">?android:textColorSecondary</item>
@@ -1159,9 +1165,9 @@
     </style>
 
     <style name="SwitchOverlayBlue">
-        <item name="colorPrimary">@color/accent</item>
-        <item name="colorOnPrimary">@android:color/white</item>
-        <item name="colorPrimaryContainer">@android:color/white</item>
+        <item name="colorPrimary">@color/kickGreen</item>
+        <item name="colorOnPrimary">@color/kickOnPrimary</item>
+        <item name="colorPrimaryContainer">@color/kickGreen</item>
     </style>
 
     <style name="Slider" parent="Widget.Material3.Slider">

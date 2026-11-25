@@ -1273,7 +1273,7 @@ object TvBackup {
                     <meta name="viewport" content="width=device-width,initial-scale=1">
                     <title>Xtra TV</title>
                     <style>body{background:#121216;color:#fff;font-family:sans-serif;text-align:center;padding:40px 20px}
-                    a.btn{display:inline-block;margin-top:24px;padding:14px 28px;background:#9147ff;color:#fff;text-decoration:none;border-radius:10px;font-weight:bold;font-size:17px}</style>
+                    a.btn{display:inline-block;margin-top:24px;padding:14px 28px;background:#53fc18;color:#000;text-decoration:none;border-radius:10px;font-weight:bold;font-size:17px}</style>
                     </head><body><h2>Xtra TV</h2><p>$title</p>
                     <a class="btn" href="/backup">$FILE_NAME</a>
                     <script>setTimeout(function(){location.href='/backup'},300);</script>
@@ -1327,7 +1327,7 @@ object TvBackup {
                     <title>Xtra TV</title>
                     <style>body{background:#121216;color:#fff;font-family:sans-serif;text-align:center;padding:40px 20px}
                     input[type=file]{display:block;margin:24px auto;color:#fff;font-size:16px}
-                    button{padding:14px 28px;background:#9147ff;color:#fff;border:0;border-radius:10px;font-weight:bold;font-size:17px}</style>
+                    button{padding:14px 28px;background:#53fc18;color:#000;border:0;border-radius:10px;font-weight:bold;font-size:17px}</style>
                     </head><body><h2>Xtra TV</h2><p>$title</p>
                     <input type="file" id="f" accept=".zip,.xml,*/*">
                     <button onclick="send()">OK</button><p id="s"></p>
