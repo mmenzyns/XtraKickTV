@@ -2395,5 +2395,19 @@ These are downloads you removed while keeping the files. Android hides this fold
     <string name="cd_scroll_to_top">Scroll to top</string>
     <string name="login_required_message">Please log in to continue</string>
     <string name="search_failed">Search failed</string>
+    <string name="kick_login_cancel">Cancel</string>
+    <string name="kick_login_qr_title">Log in with your phone or computer</string>
+    <string name="kick_login_qr_description">Scan a QR code and paste your Kick token on a page that the TV serves on your home network.\nNo typing on the TV.\nThe phone or computer must be on the same Wi-Fi or network.</string>
+    <string name="kick_login_qr_button">Show QR code</string>
+    <string name="kick_login_web_title">Log in on the TV</string>
+    <string name="kick_login_web_description">Opens kick.com in the app. Move the cursor with the arrow keys and press OK to tap (fields, buttons, the Cloudflare check). At the top or bottom edge the arrows scroll the page.\nThe keyboard of the TV opens on a text field.</string>
+    <string name="kick_login_web_button">Open kick.com</string>
+    <string name="kick_login_qr_steps_title">Log in from another device</string>
+    <string name="kick_login_qr_steps">1. Scan the QR code, or open the address below in a browser on the same network.\n2. Paste your Kick session_token (or bearer token) in the form and press Log in.\n3. The TV logs in by itself.</string>
+    <string name="kick_login_qr_waiting">Waiting for the login… Press Back to cancel.</string>
+    <string name="kick_login_expired">The session expired. Log in again.</string>
+    <string name="kick_login_no_network">No local network found. Connect the TV to Wi-Fi or Ethernet.</string>
+    <string name="kick_login_web_crashed">The browser stopped. Try again.</string>
+    <string name="kick_login_web_hint">Log in on kick.com: OK taps where the cursor is, Back returns</string>
 </resources>
 
