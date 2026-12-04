@@ -7,6 +7,7 @@ import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.prefs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 
@@ -31,9 +32,10 @@ object TvPreviewSource {
         val adFree: Boolean,
     )
 
-    /** A list that plays previews: they are all stopped when a player opens. */
-    fun interface Previewer {
+    /** A list that plays previews: they are all released when a player opens or another screen previews. */
+    interface Previewer {
         fun stopPreview()
+        fun releasePreview() = stopPreview()
     }
 
     private val previewers = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Previewer, Boolean>())
@@ -42,12 +44,31 @@ object TvPreviewSource {
         previewers.add(previewer)
     }
 
+    /** Releases preview ExoPlayers held by other browsing screens so at most one preview player stays in RAM. */
+    fun releaseOthers(active: Previewer) {
+        previewers.toList().forEach {
+            if (it !== active) {
+                it.releasePreview()
+            }
+        }
+    }
+
+    /** Stops active preview playback across browsing screens without releasing warm players. */
+    fun stopAll() {
+        previewers.toList().forEach { it.stopPreview() }
+    }
+
+    /** Releases all preview ExoPlayers immediately (e.g. when entering a real player or backgrounding the app). */
+    fun releaseAll() {
+        previewers.toList().forEach { it.releasePreview() }
+    }
+
     /** True while a player or the multi-stream is on screen: the lists behind it play no preview. */
     var suspended = false
         set(value) {
             field = value
             if (value) {
-                previewers.toList().forEach { it.stopPreview() }
+                releaseAll()
             }
         }
 
@@ -113,6 +134,35 @@ object TvPreviewSource {
             )
         } catch (_: Exception) {
             null
+        }
+    }
+
+    private enum class ProbeResult {
+        AD_FREE,
+        HAS_ADS,
+        UNREACHABLE,
+    }
+
+    private suspend fun probePlaylist(client: okhttp3.OkHttpClient, multivariantUrl: String): ProbeResult = withContext(Dispatchers.IO) {
+        try {
+            val multivariant = client.newCall(Request.Builder().url(multivariantUrl).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext ProbeResult.UNREACHABLE
+                resp.body.string()
+            }
+            val mediaUrl = multivariant.lineSequence().lastOrNull { it.startsWith("http") }
+                ?: return@withContext ProbeResult.UNREACHABLE
+            val media = client.newCall(Request.Builder().url(mediaUrl).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext ProbeResult.UNREACHABLE
+                resp.body.string()
+            }
+            val hasAd = media.contains("stitched-ad", true) ||
+                media.contains("X-TV-TWITCH-AD", true) ||
+                media.contains("twitch-stitched-ad", true) ||
+                media.contains("COMMERCIAL-BREAK", true) ||
+                media.contains("/stitched/", true)
+            if (hasAd) ProbeResult.HAS_ADS else ProbeResult.AD_FREE
+        } catch (_: Exception) {
+            ProbeResult.UNREACHABLE
         }
     }
 

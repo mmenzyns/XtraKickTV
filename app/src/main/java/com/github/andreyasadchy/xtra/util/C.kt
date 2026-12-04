@@ -87,6 +87,8 @@ object C {
     const val UI_FOLLOW_BUTTON = "ui_follow_button"
     const val UI_ACTIVATE_NOTIFICATIONS_WHEN_FOLLOWING = "ui_activate_notifications_when_following"
     const val UI_UPTIME = "ui_uptime"
+    const val UI_STREAM_LANGUAGE = "ui_stream_language"
+    const val TV_SHOW_STREAM_LANGUAGE = "tv_show_stream_language"
     const val UI_TV_PREVIEW = "ui_tv_preview"
     const val UI_TV_PREVIEW_SOUND = "ui_tv_preview_sound"
     const val TV_HOME_CARDS = "tv_home_cards"
@@ -188,6 +190,8 @@ object C {
     const val UI_THEME_APPBAR_LIFT = "ui_theme_appbar_lift"
     const val UI_THEME_BOTTOM_NAV_COLOR = "ui_theme_bottom_nav_color"
     const val UI_THEME_MATERIAL3 = "ui_theme_material3"
+    const val UI_INTERFACE_MODE = "ui_interface_mode"
+    const val MOBILE_ACCENT_COLOR = "mobile_accent_color"
     const val PLAYER_DOUBLE_TAP = "player_doubletap"
     const val PLAYER_PAUSE = "player_pause"
     const val PLAYER_MINIMIZE = "player_minimize"
@@ -244,6 +248,9 @@ object C {
     const val PLAYER_LIVE_MIN_SPEED = "player_live_min_speed"
     const val PLAYER_LIVE_MAX_SPEED = "player_live_max_speed"
     const val PLAYER_LIVE_TARGET_OFFSET = "player_live_target_offset"
+    const val PLAYER_BUFFER_PRESET = "player_buffer_preset"
+    const val PLAYER_BUFFER_WARNING = "player_buffer_warning"
+    const val PLAYER_BUFFER_RESET = "player_buffer_reset"
     const val PLAYER_BUFFER_MIN = "player_buffer_min"
     const val PLAYER_BUFFER_MAX = "player_buffer_max"
     const val PLAYER_BUFFER_PLAYBACK = "player_buffer_playback"
@@ -381,6 +388,7 @@ object C {
     const val TV_WALLPAPER_ROTATION_INTERVAL = "tv_wallpaper_rotation_interval"
     const val TV_WALLPAPER_ROTATION_SHUFFLE = "tv_wallpaper_rotation_shuffle"
     const val TV_WALLPAPER_ROTATION_POOL = "tv_wallpaper_rotation_pool"
+    const val TV_EMOTE_USAGE_COUNTS = "tv_emote_usage_counts"
     const val TV_PREVIEW_DELAY = "tv_preview_delay"
     const val TV_HIDE_MENU_STATS = "tv_hide_menu_stats"
     const val TV_BACK_CLOSES_MENU = "tv_back_closes_menu"
@@ -397,6 +405,12 @@ object C {
     const val FOLLOW_REJECTED_PREFIX = "FOLLOW_REJECTED:"
     /** TV: pinned chat message banner mode: 0 = hidden, 1 = temporary (20 s, default), 2 = always visible. */
     const val TV_CHAT_PINNED_MODE = "tv_chat_pinned_mode"
+    /** TV: keep the QR phone chat companion synchronized when switching live channels on TV (default true). */
+    const val TV_CHAT_QR_FOLLOW_CHANNEL = "tv_chat_qr_follow_channel"
+    /** TV: persistent secret token for the local Wi-Fi QR phone chat URL (user can regenerate anytime). */
+    const val TV_CHAT_QR_TOKEN = "tv_chat_qr_token"
+    /** TV: automatically start the local Wi-Fi QR phone chat server when opening a live stream (default false). */
+    const val TV_CHAT_QR_AUTO_START = "tv_chat_qr_auto_start"
 
     fun getTvPredictionsPopupMode(prefs: android.content.SharedPreferences): Int {
         if (prefs.contains(TV_CHAT_PREDICTIONS_MODE)) {
@@ -415,8 +429,26 @@ object C {
     const val TV_BUTTON_CLIP = "tv_button_clip"
     /** TV: dim static HUD/chat overlays and shift pixels slightly after 3 min of remote inactivity. */
     const val TV_OLED_PROTECTION = "tv_oled_protection"
+    /** TV: OLED screen dimmer / pure black screensaver delay in seconds on Home/menus or paused player ("0" = off). */
+    const val TV_OLED_SCREENSAVER_TIMEOUT = "tv_oled_screensaver_timeout"
+    /** TV: OLED screen dimmer darkness percent ("100" = pure #000000 black, pixels off). */
+    const val TV_OLED_SCREENSAVER_DIM = "tv_oled_screensaver_dim"
+    /** TV: recover DMCA-muted audio segments in VODs, live DVR rewind, and Adblock VOD when still cached on CDN. */
+    const val TV_VOD_AUDIO_RECOVERY = "tv_vod_audio_recovery"
+    /** TV: experimental continuous Shadow HLS adblocker (replaces ad segments in-place, preserving 1440p). */
+    const val TV_ADBLOCK_SWAP_PLUS = "tv_adblock_swap_plus"
     /** TV: what happens when a live stream ends without a raid: "home" (default), "next", or "stay". */
     const val TV_STREAM_END_ACTION = "tv_stream_end_action"
+    /** Mobile: live DVR rewind timeline & back-to-live pill in the player (default true). */
+    const val MOBILE_LIVE_DVR = "mobile_live_dvr"
+    /** Mobile: show real-time quality badge (e.g. 1080p60) in the player HUD (default true). */
+    const val MOBILE_HUD_SHOW_QUALITY = "mobile_hud_show_quality"
+    /** Mobile: show live viewer count in the player HUD (default true). */
+    const val MOBILE_HUD_SHOW_VIEWERS = "mobile_hud_show_viewers"
+    /** Mobile: show floating adblock badge during ad breaks in the player (default false). */
+    const val MOBILE_SHOW_ADBLOCK_BADGE = "mobile_show_adblock_badge"
+    /** TV: show floating adblock badge during ad breaks in the player & multi-stream (default true). */
+    const val TV_SHOW_ADBLOCK_BADGE = "tv_show_adblock_badge"
     const val TV_EXPERIMENTAL_ADBLOCK = "tv_experimental_adblock"
     /** Custom proxies: "0" for the whole stream, "1" only while an ad plays. */
     const val PLAYER_CUSTOM_PROXY_MODE = "custom_proxy_mode"
@@ -427,6 +459,7 @@ object C {
     const val CHAT_RECENT = "chat_recent"
     const val CHAT_RECENT_LIMIT = "chat_recent_limit"
     const val CHAT_RECENT_MESSAGES_URL = "chat_recent_messages_url"
+    const val CHAT_USE_GQL_RECENT_MESSAGES = "chat_use_gql_recent_messages"
     const val CHAT_TRANSLATE = "chat_translate"
     const val CHAT_TRANSLATE_TARGET = "chat_translate_target"
     const val CHAT_SHOW_USER_NOTICE = "chat_show_usernotice"

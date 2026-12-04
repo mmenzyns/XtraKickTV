@@ -30,7 +30,7 @@ class FollowedChannelsViewModel(
     val sortText = MutableStateFlow<CharSequence?>(null)
 
     val sort: String
-        get() = filter.value?.sort ?: FollowedChannelsSortDialog.SORT_LAST_BROADCAST
+        get() = filter.value?.sort ?: FollowedChannelsSortDialog.SORT_LIVE_FIRST
     val order: String
         get() = filter.value?.order ?: FollowedChannelsSortDialog.ORDER_DESC
 

@@ -90,6 +90,8 @@ abstract class MaterialPreferenceFragment : PreferenceFragmentCompat() {
                     }
                 }
             }, 150L)
+        } else {
+            com.github.andreyasadchy.xtra.ui.mobile.MobileAccent.applyPreferenceListAccent(listView)
         }
     }
 
@@ -229,6 +231,10 @@ abstract class MaterialPreferenceFragment : PreferenceFragmentCompat() {
             // TV: its own panel opens from its click listener, not the list of Android as well
             return
         }
+        if (preference.key == C.MOBILE_ACCENT_COLOR && !com.github.andreyasadchy.xtra.ui.view.TvUi.isTv(requireContext())) {
+            // Mobile: custom color-dot picker opens from its click listener
+            return
+        }
         if (requireContext().prefs().getBoolean(C.UI_THEME_MATERIAL3, true)) {
             when (preference) {
                 is ListPreference -> showPreferenceDialog(preference, MaterialListPreference())
@@ -265,8 +271,12 @@ abstract class MaterialPreferenceFragment : PreferenceFragmentCompat() {
             // the theme is the one of Xtra TV; the start page has its own setting in the Xtra TV settings
             "theme_settings", "ui_startonfollowed",
             // a clock face for the sleep timer is made for a touch screen; the live notifications of Android are replaced
-            // by the live banner of Xtra TV; seek-to-live uses Xtra TV's Direct button and remote shortcut
-            "sleep_timer_use_time_picker", "live_notifications_enabled", "player_use_video_swap", "player_seeklive",
+            // by the live banner of Xtra TV
+            "sleep_timer_use_time_picker", "live_notifications_enabled", "player_use_video_swap",
+            // mobile-only UI display toggles (kept clean on TV; TV has its own customization screen)
+            "compactStreamsV2", "ui_rounduserimage", "ui_truncateviewcount", "ui_uptime", "ui_stream_language",
+            "ui_tags", "ui_broadcasterscount", "ui_followpager", "ui_savedpager", "ui_gamepager",
+            "ui_bookmark_time_left", "ui_store_recent_searches",
         )
     }
 }

@@ -80,6 +80,9 @@ android {
     lint {
         disable += "ContentDescription"
     }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
     packaging.jniLibs.excludes.addAll(listOf(
         "lib/x86/libtranslate_jni.so",
         "lib/x86/liblanguage_id_l2c_jni.so",
@@ -152,6 +155,7 @@ dependencies {
     implementation(libs.glide.webpdecoder)
 
     implementation(libs.coroutines)
+    testImplementation("junit:junit:4.13.2")
 }
 
 // Delete large build log files from ~/.gradle/daemon/X.X/daemon-XXX.out.log

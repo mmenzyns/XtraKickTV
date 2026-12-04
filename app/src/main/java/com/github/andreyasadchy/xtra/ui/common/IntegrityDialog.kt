@@ -36,6 +36,8 @@ class IntegrityDialog : DialogFragment() {
         listener = parentFragment as? Listener
     }
 
+    private var captured = false
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         _binding = DialogIntegrityBinding.inflate(layoutInflater)
@@ -58,24 +60,38 @@ class IntegrityDialog : DialogFragment() {
             webViewClient = object : WebViewClientCompat() {
 
                 override fun shouldInterceptRequest(view: WebView, webViewRequest: WebResourceRequest): WebResourceResponse? {
-                    if (!webViewRequest.requestHeaders.entries.find { it.key.equals("Client-Integrity", true) }?.value.isNullOrBlank()) {
-                        context.tokenPrefs().edit {
-                            putLong(C.INTEGRITY_EXPIRATION, System.currentTimeMillis() + 57600000)
-                            putString(C.GQL_HEADERS, JSONObject(
-                                if (context.prefs().getBoolean(C.GET_ALL_GQL_HEADERS, false)) {
-                                    webViewRequest.requestHeaders
-                                } else {
-                                    webViewRequest.requestHeaders.filterKeys {
-                                        it.equals(C.HEADER_TOKEN, true) ||
-                                                it.equals(C.HEADER_CLIENT_ID, true) ||
-                                                it.equals("Client-Integrity", true) ||
-                                                it.equals("X-Device-Id", true)
+                    if (!captured && webViewRequest.url.host == "gql.twitch.tv") {
+                        val integrityVal = webViewRequest.requestHeaders.entries.find {
+                            it.key.equals("Client-Integrity", true) && !it.value.equals("undefined", true)
+                        }?.value
+                        val authVal = webViewRequest.requestHeaders.entries.find {
+                            it.key.equals(C.HEADER_TOKEN, true) && !it.value.equals("undefined", true)
+                        }?.value
+                        if (!integrityVal.isNullOrBlank() && (token.isNullOrBlank() || !authVal.isNullOrBlank())) {
+                            captured = true
+                            context.tokenPrefs().edit {
+                                putLong(C.INTEGRITY_EXPIRATION, System.currentTimeMillis() + 57600000)
+                                putString(C.GQL_HEADERS, JSONObject(
+                                    if (context.prefs().getBoolean(C.GET_ALL_GQL_HEADERS, false)) {
+                                        webViewRequest.requestHeaders
+                                    } else {
+                                        webViewRequest.requestHeaders.filterKeys {
+                                            it.equals(C.HEADER_TOKEN, true) ||
+                                                    it.equals(C.HEADER_CLIENT_ID, true) ||
+                                                    it.equals("Client-Integrity", true) ||
+                                                    it.equals("X-Device-Id", true)
+                                        }
                                     }
+                                ).toString())
+                            }
+                            com.github.andreyasadchy.xtra.ui.tv.TvAccounts.syncCurrentFromPrefs(context)
+                            view.post {
+                                if (isAdded) {
+                                    listener?.onIntegrityTokenLoaded(arguments?.getString(KEY_CALLBACK))
+                                    dismissAllowingStateLoss()
                                 }
-                            ).toString())
+                            }
                         }
-                        listener?.onIntegrityTokenLoaded(requireArguments().getString(KEY_CALLBACK))
-                        dismiss()
                     }
                     return super.shouldInterceptRequest(view, webViewRequest)
                 }

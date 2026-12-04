@@ -22,6 +22,7 @@
                 style="@style/Thumbnail"
                 android:scaleType="centerCrop"
                 android:visibility="gone"
+                app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent"
                 tools:src="@tools:sample/backgrounds/scenic"
@@ -58,6 +59,15 @@
                 app:layout_constraintBottom_toBottomOf="@+id/thumbnail"
                 app:layout_constraintEnd_toEndOf="parent"
                 tools:text="8:21:33"
+                tools:visibility="visible" />
+
+            <com.github.andreyasadchy.xtra.ui.view.TextWithShadow
+                android:id="@+id/languageBadge"
+                style="@style/TvThumbnailBadge"
+                android:visibility="gone"
+                app:layout_constraintEnd_toEndOf="@+id/thumbnail"
+                app:layout_constraintTop_toTopOf="@+id/thumbnail"
+                tools:text="EN"
                 tools:visibility="visible" />
 
             <ImageView

@@ -24,4 +24,5 @@ class Stream(
     @SerialName("thumbnail_url")
     val thumbnailUrl: String? = null,
     val tags: List<String>? = null,
+    val language: String? = null,
 )

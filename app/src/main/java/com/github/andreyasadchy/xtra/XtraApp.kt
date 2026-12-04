@@ -98,6 +98,10 @@ class XtraApp : Application(), SingletonImageLoader.Factory {
 
     lateinit var xtraModule: XtraModule
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(com.github.andreyasadchy.xtra.ui.view.TvUi.wrapTvContext(base))
+    }
+
     override fun onCreate() {
         super.onCreate()
         // TV: the color of accent of the app, the ambiance color of the Xtra TV settings
@@ -106,8 +110,8 @@ class XtraApp : Application(), SingletonImageLoader.Factory {
         com.github.andreyasadchy.xtra.util.DiagnosticLogger.init(this)
         xtraModule = XtraModule(this)
         com.github.andreyasadchy.xtra.ui.tv.TvToast.init(this)
+        com.github.andreyasadchy.xtra.ui.tv.TvBlacklist.load(this)
         if (com.github.andreyasadchy.xtra.ui.view.TvUi.isTv(this)) {
-            com.github.andreyasadchy.xtra.ui.tv.TvBlacklist.load(this)
             com.github.andreyasadchy.xtra.ui.tv.TvLauncherSyncWorker.schedule(this)
         }
         if (BuildConfig.DEBUG) {
@@ -215,6 +219,13 @@ class XtraApp : Application(), SingletonImageLoader.Factory {
             }
             if (BuildConfig.DEBUG) {
                 logger(DebugLogger())
+            }
+            if (com.github.andreyasadchy.xtra.ui.view.TvUi.isTv(this@XtraApp)) {
+                memoryCache {
+                    coil3.memory.MemoryCache.Builder()
+                        .maxSizePercent(context, 0.22)
+                        .build()
+                }
             }
             components {
                 add(SvgDecoder.Factory())
@@ -374,5 +385,25 @@ class XtraApp : Application(), SingletonImageLoader.Factory {
                 }
             }
         }.build()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+            val aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+            com.github.andreyasadchy.xtra.ui.tv.TvWallpaper.trimMemory(aggressive = aggressive)
+            runCatching { com.bumptech.glide.Glide.get(this).trimMemory(level) }
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        @Suppress("DEPRECATION")
+        super.onLowMemory()
+        com.github.andreyasadchy.xtra.ui.tv.TvWallpaper.trimMemory(aggressive = true)
+        runCatching { com.bumptech.glide.Glide.get(this).clearMemory() }
     }
 }

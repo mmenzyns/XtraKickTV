@@ -87,7 +87,6 @@
         <item>@string/dark</item>
         <item>@string/amoled</item>
         <item>@string/light</item>
-        <item>@string/blue</item>
     </string-array>
 
     <string-array name="themeValues">
@@ -97,21 +96,64 @@
         <item>0</item>
         <item>1</item>
         <item>2</item>
-        <item>3</item>
     </string-array>
 
     <string-array name="themeNoDynamicEntries">
         <item>@string/dark</item>
         <item>@string/amoled</item>
         <item>@string/light</item>
-        <item>@string/blue</item>
     </string-array>
 
     <string-array name="themeNoDynamicValues">
         <item>0</item>
         <item>1</item>
         <item>2</item>
-        <item>3</item>
+    </string-array>
+
+    <string-array name="interfaceModeEntries">
+        <item>@string/interface_mode_auto</item>
+        <item>@string/interface_mode_tv</item>
+        <item>@string/interface_mode_mobile</item>
+    </string-array>
+
+    <string-array name="interfaceModeValues">
+        <item>auto</item>
+        <item>tv</item>
+        <item>mobile</item>
+    </string-array>
+
+    <string-array name="mobileAccentColorEntries">
+        <item>@string/tv_color_violet</item>
+        <item>@string/tv_color_blue</item>
+        <item>@string/tv_color_cyan</item>
+        <item>@string/tv_color_green</item>
+        <item>@string/tv_color_orange</item>
+        <item>@string/tv_color_red</item>
+        <item>@string/tv_color_pink</item>
+        <item>@string/tv_color_sky</item>
+        <item>@string/tv_color_turquoise</item>
+        <item>@string/tv_color_mint</item>
+        <item>@string/tv_color_amber</item>
+        <item>@string/tv_color_coral</item>
+        <item>@string/tv_color_lavender</item>
+        <item>@string/tv_color_none</item>
+    </string-array>
+
+    <string-array name="mobileAccentColorValues">
+        <item>violet</item>
+        <item>blue</item>
+        <item>cyan</item>
+        <item>green</item>
+        <item>orange</item>
+        <item>red</item>
+        <item>pink</item>
+        <item>sky</item>
+        <item>turquoise</item>
+        <item>mint</item>
+        <item>amber</item>
+        <item>coral</item>
+        <item>lavender</item>
+        <item>none</item>
     </string-array>
 
     <string-array name="roundedCornerEntries">
@@ -232,6 +274,10 @@
         <item>@string/saved_value</item>
         <item>@string/auto</item>
         <item>@string/source</item>
+        <item>2160p60 (4K)</item>
+        <item>2160p (4K)</item>
+        <item>1440p60</item>
+        <item>1440p</item>
         <item>1080p60</item>
         <item>1080p</item>
         <item>720p60</item>
@@ -247,6 +293,10 @@
         <item>saved</item>
         <item>auto</item>
         <item>Source</item>
+        <item>2160p60</item>
+        <item>2160</item>
+        <item>1440p60</item>
+        <item>1440</item>
         <item>1080p60</item>
         <item>1080</item>
         <item>720p60</item>
@@ -258,6 +308,38 @@
         <item>chat_only</item>
     </string-array>
 
+    <string-array name="tvOledScreensaverTimeoutEntries">
+        <item>@string/tv_chat_delay_off</item>
+        <item>@string/tv_oled_screensaver_1m</item>
+        <item>@string/tv_oled_screensaver_2m</item>
+        <item>@string/tv_oled_screensaver_3m</item>
+        <item>@string/tv_oled_screensaver_5m</item>
+        <item>@string/tv_oled_screensaver_10m</item>
+    </string-array>
+
+    <string-array name="tvOledScreensaverTimeoutValues">
+        <item>0</item>
+        <item>60</item>
+        <item>120</item>
+        <item>180</item>
+        <item>300</item>
+        <item>600</item>
+    </string-array>
+
+    <string-array name="tvOledScreensaverDimEntries">
+        <item>@string/tv_oled_screensaver_dim_100</item>
+        <item>85 %</item>
+        <item>70 %</item>
+        <item>50 %</item>
+    </string-array>
+
+    <string-array name="tvOledScreensaverDimValues">
+        <item>100</item>
+        <item>85</item>
+        <item>70</item>
+        <item>50</item>
+    </string-array>
+
     <string-array name="languageEntries">
         <item>@string/lang_auto</item>
         <item>@string/lang_de</item>
@@ -267,6 +349,7 @@
         <item>@string/lang_gl</item>
         <item>@string/lang_in</item>
         <item>@string/lang_it</item>
+        <item>@string/lang_pl</item>
         <item>@string/lang_pt_br</item>
         <item>@string/lang_tr</item>
         <item>@string/lang_ru</item>
@@ -285,6 +368,7 @@
         <item>gl</item>
         <item>in</item>
         <item>it</item>
+        <item>pl</item>
         <item>pt-BR</item>
         <item>tr</item>
         <item>ru</item>
@@ -529,5 +613,15 @@
         <item>2000</item>
         <item>3000</item>
         <item>5000</item>
+    </string-array>
+    <string-array name="bufferPresetEntries">
+        <item>@string/tv_buffer_preset_default</item>
+        <item>@string/tv_buffer_preset_stability</item>
+        <item>@string/tv_buffer_preset_custom</item>
+    </string-array>
+    <string-array name="bufferPresetValues" translatable="false">
+        <item>default</item>
+        <item>stability</item>
+        <item>custom</item>
     </string-array>
 </resources>
