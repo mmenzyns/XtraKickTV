@@ -81,7 +81,6 @@ import com.github.andreyasadchy.xtra.model.kick.KickTypesenseQuery
 import com.github.andreyasadchy.xtra.model.kick.KickTypesenseResult
 import com.github.andreyasadchy.xtra.model.kick.auth.KickChatSendResponse
 import com.github.andreyasadchy.xtra.model.kick.auth.KickChatSendData
-import com.github.andreyasadchy.xtra.model.kick.auth.KickBackendRefreshRequest
 import com.github.andreyasadchy.xtra.model.ui.ChannelViewerList
 import com.github.andreyasadchy.xtra.model.ui.Clip
 import com.github.andreyasadchy.xtra.model.ui.Game
@@ -524,11 +523,10 @@ class KickRepository constructor(
                 return headers
             }
 
-            val backendBaseUrl = KickOAuthConfig.getBackendBaseUrl(context)
-            if (backendBaseUrl.isNullOrBlank()) {
-                if (isKickAuthDebugEnabled()) {
-                    DiagnosticLogger.w(tag, "Kick public API headers missing token and backend base URL is unavailable")
-                }
+            val clientId = KickOAuthConfig.getClientId(context)
+            val tokenEndpoint = KickOAuthConfig.getTokenEndpoint()
+            if (clientId == null || tokenEndpoint.isBlank()) {
+                DiagnosticLogger.w(tag, "Kick token cannot be refreshed: OAuth is not configured")
                 return headers
             }
 
@@ -539,11 +537,9 @@ class KickRepository constructor(
                 }
                 val now = System.currentTimeMillis() / 1000L
                 val refresh = authRepository.refreshKickToken(
-                    networkLibrary = networkLibrary,
-                    backendBaseUrl = backendBaseUrl,
-                    request = KickBackendRefreshRequest(
-                        refreshToken = refreshToken,
-                    ),
+                    tokenEndpoint = tokenEndpoint,
+                    clientId = clientId,
+                    refreshToken = refreshToken,
                 )
                 val newAccessToken = refresh.accessToken?.takeIf { it.isNotBlank() }
                 if (tokenPrefs.getString(C.KICK_REFRESH_TOKEN, null) != refreshToken ||

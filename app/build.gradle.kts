@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -34,10 +36,16 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0.0-tv"
-        buildConfigField("String", "KICK_CLIENT_ID", "\"${(project.findProperty("KICK_CLIENT_ID") as String?).orEmpty()}\"")
+        // Kick OAuth: only public values, from local.properties (empty without it). A client secret never goes in the app.
+        val localProperties = Properties().apply {
+            val file = rootProject.file("local.properties")
+            if (file.isFile) file.inputStream().use { load(it) }
+        }
+        listOf("KICK_CLIENT_ID", "KICK_TOKEN_ENDPOINT").forEach { name ->
+            val value = localProperties.getProperty(name).orEmpty().trim().replace("\\", "\\\\").replace("\"", "\\\"")
+            buildConfigField("String", name, "\"$value\"")
+        }
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${(project.findProperty("GOOGLE_WEB_CLIENT_ID") as String?).orEmpty()}\"")
-        buildConfigField("String", "KICK_OAUTH_BACKEND_BASE_URL", "\"${(project.findProperty("KICK_OAUTH_BACKEND_BASE_URL") as String?) ?: "https://kickauth.example.invalid"}\"")
-        buildConfigField("String", "KICK_OAUTH_BACKEND_HMAC_SECRET", "\"${(project.findProperty("KICK_OAUTH_BACKEND_HMAC_SECRET") as String?).orEmpty()}\"")
         buildConfigField("String", "KICK_VIEWER_CLIENT_TOKEN", "\"${(project.findProperty("KICK_VIEWER_CLIENT_TOKEN") as String?).orEmpty()}\"")
         val releaseNotesFile = rootProject.file("docs/release-notes.md")
         val escapedReleaseNotes = (if (releaseNotesFile.isFile) releaseNotesFile.readText(Charsets.UTF_8) else "")

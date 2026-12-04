@@ -33,9 +33,8 @@ import com.github.andreyasadchy.xtra.R
  */
 object TvAbout {
 
-    const val CREDIT_TEXT = "XtraTV forked from https://github.com/crackededed/Xtra by razeN with AI"
-    const val GITHUB_URL = "https://github.com/razeNFR/XtraATV"
-    const val DISCORD_URL = "https://discord.gg/SgKqrW73P4"
+    const val CREDIT_TEXT = "Fork of XtraATV with Kick.com support from Xtra-Kick (originally based on Xtra)."
+    const val GITHUB_URL = "https://github.com/mmenzyns/XtraKickTV"
 
     fun deviceSummary(): String {
         val manufacturer = Build.MANUFACTURER.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
@@ -44,12 +43,12 @@ object TvAbout {
             if (abi.isNotEmpty()) " · $abi" else ""
     }
 
-    fun show(context: Context, discord: Boolean = false) {
-        val targetUrl = if (discord) DISCORD_URL else GITHUB_URL
+    fun show(context: Context) {
+        val targetUrl = GITHUB_URL
         val qrBitmap = QrCode.encode(targetUrl, 520)
-        val versionTitle = "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+        val versionTitle = "${context.getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}"
         val deviceInfo = deviceSummary()
-        val panelTitle = context.getString(if (discord) R.string.tv_about_discord else R.string.tv_settings_section_about)
+        val panelTitle = context.getString(R.string.tv_settings_section_about)
         TvDialogs.show(context) { dismiss ->
             SidePanel(title = panelTitle, scrollable = true) {
                 val closeRequester = remember { FocusRequester() }
@@ -90,18 +89,16 @@ object TvAbout {
                     Spacer(Modifier.height(8.dp))
                     Text(targetUrl, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ComposeColor.White)
                     Spacer(Modifier.height(12.dp))
-                    if (!discord) {
-                        ButtonRow(
-                            label = context.getString(R.string.tv_about_changelog),
-                            icon = R.drawable.tv_ic_list,
-                            alignStart = false,
-                            onClick = {
-                                dismiss()
-                                TvChangelog.show(context)
-                            },
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
+                    ButtonRow(
+                        label = context.getString(R.string.tv_about_changelog),
+                        icon = R.drawable.tv_ic_list,
+                        alignStart = false,
+                        onClick = {
+                            dismiss()
+                            TvChangelog.show(context)
+                        },
+                    )
+                    Spacer(Modifier.height(8.dp))
                     ButtonRow(
                         label = context.getString(R.string.close_player),
                         modifier = Modifier.focusRequester(closeRequester),

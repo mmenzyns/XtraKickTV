@@ -1003,7 +1003,6 @@
     <string name="tv_multistream_group_saved">多路同看组合已保存</string>
     <string name="tv_multistream_group_removed">已保存的组合已删除</string>
     <string name="tv_multistream_group_offline">该组合中的主播当前均未开播</string>
-    <string name="tv_about_discord">Discord 服务器（二维码）</string>
     <string name="tv_chat_restricted_followers">关注此频道后才能发送消息</string>
     <string name="tv_chat_restricted_followers_duration">需关注此频道满 %1$s 才能发送消息</string>
     <string name="tv_chat_restricted_followers_wait">仅限粉丝聊天：请再等待 %1$s 后发送消息</string>

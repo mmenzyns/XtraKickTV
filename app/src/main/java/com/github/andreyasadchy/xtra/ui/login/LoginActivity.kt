@@ -1,6 +1,7 @@
 package com.github.andreyasadchy.xtra.ui.login
 
 import android.annotation.SuppressLint
+import android.util.Log
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -23,15 +24,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 /**
- * Login to Kick for the TV, with the remote only. Two ways:
- *  - a QR code with the address of a page on the local network: the token is pasted on the phone or the computer
- *    ([CompanionLoginServer]);
- *  - the Kick login page in a WebView with a cursor moved by the D-pad ([DpadCursorWebViewLayout]); when Kick
- *    creates the `session_token` cookie the account is saved.
- * RESULT_OK when the account changed (logged in or out), the app reloads then.
+ * Login to Kick for the TV, with the remote only: kick.com in a WebView with a cursor moved by the D-pad
+ * ([DpadCursorWebViewLayout]), its login window opened by itself. When Kick creates the `session_token` cookie the
+ * account is saved. RESULT_OK when the account changed (logged in or out), the app reloads then.
  */
 class LoginActivity : AppCompatActivity() {
 
@@ -39,14 +38,34 @@ class LoginActivity : AppCompatActivity() {
     private var screen: androidx.compose.ui.platform.ComposeView? = null
     private val uiState = mutableStateOf(TvKickLoginState(username = null))
 
-    private var server: CompanionLoginServer? = null
     private var webLayout: DpadCursorWebViewLayout? = null
     private var webJob: Job? = null
+    private var formJob: Job? = null
     private var changed = false
 
     companion object {
         const val EXTRA_EXPIRED = "tv_login_expired"
-        private const val KICK_URL = "https://kick.com/"
+        // the addresses and the selectors of the login are the ones of Xtra-Kick (KickFollowImportDialog / Resolver)
+        private const val KICK_HOME_URL = "https://kick.com/"
+        private const val KICK_LOGIN_URL = "https://id.kick.com/en/login"
+        private const val FORM_TRIES = 10
+
+        /** "form" when the login form is shown, "clicked" after a click on "Log In", else "none". */
+        private val OPEN_LOGIN_JS = """
+            (function() {
+              try {
+                if (document.querySelector('input[type="password"],input[type="email"],input[name="email"],input[autocomplete="username"]')) return 'form';
+                var button = document.querySelector('button[data-testid="login"]') ||
+                  Array.from(document.querySelectorAll('button,a,[role="button"]')).find(function(node) {
+                    var text = (node.textContent || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+                    return text === 'log in' || text === 'login' || text === 'sign in';
+                  });
+                if (!button) return 'none';
+                button.click();
+                return 'clicked';
+              } catch (e) { return 'none'; }
+            })();
+        """.trimIndent()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,11 +78,9 @@ class LoginActivity : AppCompatActivity() {
         val view = com.github.andreyasadchy.xtra.ui.tv.TvDialogs.composeView(this) {
             TvKickLoginScreen(
                 state = uiState.value,
-                onCompanion = ::startCompanion,
                 onWebView = ::startWebLogin,
                 onLogout = ::logout,
                 onDone = ::finishWithResult,
-                onCancelCompanion = ::stopCompanion,
             )
         }
         view.isFocusable = false
@@ -74,7 +91,6 @@ class LoginActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 when {
                     webLayout != null -> stopWebLogin()
-                    server != null -> stopCompanion()
                     else -> finishWithResult()
                 }
             }
@@ -109,37 +125,6 @@ class LoginActivity : AppCompatActivity() {
         finish()
     }
 
-    // ---- QR code + companion page ----
-
-    private fun startCompanion() {
-        stopCompanion(refresh = false)
-        val companion = CompanionLoginServer { token ->
-            val error = KickTvAuth.login(this@LoginActivity, token)
-            if (error == null) {
-                withContext(kotlinx.coroutines.Dispatchers.Main) { loggedIn() }
-            }
-            error
-        }
-        val url = companion.start()
-        if (url == null) {
-            companion.stop()
-            refreshStatus(getString(R.string.kick_login_no_network))
-            return
-        }
-        server = companion
-        uiState.value = uiState.value.copy(
-            companionUrl = url,
-            qr = com.github.andreyasadchy.xtra.ui.tv.QrCode.encode(url, 520),
-            message = null,
-        )
-    }
-
-    private fun stopCompanion(refresh: Boolean = true) {
-        server?.stop()
-        server = null
-        if (refresh) refreshStatus(null)
-    }
-
     // ---- WebView with a D-pad cursor ----
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -169,6 +154,10 @@ class LoginActivity : AppCompatActivity() {
         }
         webView.webChromeClient = WebChromeClient()
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                if (url == KICK_HOME_URL && formJob == null) openLoginForm(view)
+            }
+
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                 stopWebLogin(getString(R.string.kick_login_web_crashed))
                 return true
@@ -179,7 +168,7 @@ class LoginActivity : AppCompatActivity() {
         screen?.visibility = View.GONE
         root.addView(layout, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         layout.requestFocus()
-        webView.loadUrl(KICK_URL)
+        webView.loadUrl(KICK_HOME_URL)
         Toast.makeText(this, R.string.kick_login_web_hint, Toast.LENGTH_LONG).show()
 
         // the session_token cookie appears when the login is done: save the account then
@@ -195,7 +184,7 @@ class LoginActivity : AppCompatActivity() {
                 if (token != null && token != tried) {
                     tried = token
                     // a visitor can have the cookie too: only a token that Kick accepts as a user is the login
-                    if (KickTvAuth.login(this@LoginActivity, token, fromWebView = true) == null) {
+                    if (KickTvAuth.login(this@LoginActivity, token) == null) {
                         loggedIn()
                         return@launch
                     }
@@ -204,7 +193,38 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Kick shows its login in a window over the home page, it is opened here: finding the button with the cursor is
+     * hard. The page draws its buttons after it is loaded, so it is tried for a while; without a form in the end the
+     * login page of Kick is opened.
+     */
+    private fun openLoginForm(webView: WebView) {
+        formJob = lifecycleScope.launch {
+            var clicks = 0
+            repeat(FORM_TRIES) {
+                delay(1500)
+                if (webLayout?.webView !== webView || webView.url != KICK_HOME_URL) return@launch
+                val result = suspendCoroutine { continuation ->
+                    webView.evaluateJavascript(OPEN_LOGIN_JS) { continuation.resume(it?.trim('"')) }
+                }
+                Log.i("KickWebLogin", "login form: $result")
+                if (result == "form") return@launch
+                // a second click could close the window opened by the first one: wait a few tries before it
+                if (result == "clicked") {
+                    if (++clicks >= 2) return@launch
+                    delay(4500)
+                }
+            }
+            if (webLayout?.webView === webView && clicks == 0) {
+                Log.i("KickWebLogin", "no login button, opening the login page")
+                webView.loadUrl(KICK_LOGIN_URL)
+            }
+        }
+    }
+
     private fun stopWebLogin(message: String? = null) {
+        formJob?.cancel()
+        formJob = null
         webJob?.cancel()
         webJob = null
         webLayout?.let { layout ->
@@ -236,9 +256,8 @@ class LoginActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        server?.stop()
-        server = null
         webJob?.cancel()
+        formJob?.cancel()
         webLayout?.let { runCatching { it.webView.destroy() } }
         webLayout = null
         super.onDestroy()

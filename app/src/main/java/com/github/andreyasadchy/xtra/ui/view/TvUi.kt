@@ -82,6 +82,8 @@ object TvUi {
             is ViewPager2 -> adaptPager(view)
         }
         if (view.id == R.id.sortBar) {
+            // the focus of the sort pill in the ambiance color
+            view.background = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.pill(view.context)
             view.post { addRefreshButton(view) }
         }
         if (view is ViewGroup) {
@@ -135,7 +137,7 @@ object TvUi {
         val strip = tabLayout.getChildAt(0) as? ViewGroup ?: return
         fun adaptTab(tab: View) {
             if (tab.foreground == null) {
-                tab.foreground = tab.context.getDrawable(R.drawable.tv_row_focus)
+                tab.foreground = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.row(tab.context)
             }
             // option of the Xtra TV settings: a tab shows its page after a short stop on it, without OK
             if (tab.context.prefs().getBoolean(com.github.andreyasadchy.xtra.util.C.TV_FOCUS_SWITCH, false)) {
@@ -164,7 +166,7 @@ object TvUi {
             view.showSoftInputOnFocus = false
         }
         if (view.isClickable && view.isFocusable && view.foreground == null && view !is RecyclerView) {
-            view.foreground = view.context.getDrawable(R.drawable.tv_row_focus)
+            view.foreground = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.row(view.context)
         }
         if (view is RecyclerView) {
             highlightRows(view)
@@ -319,7 +321,7 @@ object TvUi {
             text = context.getString(R.string.refresh)
             textSize = 15f
             setTextColor(context.getColorStateList(R.color.tv_pill_text))
-            setBackgroundResource(R.drawable.tv_pill_background)
+            background = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.pill(context)
             val icon = context.getDrawable(R.drawable.tv_ic_refresh)?.mutate()?.apply {
                 setTintList(context.getColorStateList(R.color.tv_pill_text))
                 setBounds(0, 0, (20 * density).toInt(), (20 * density).toInt())
@@ -443,7 +445,7 @@ object TvUi {
         recyclerView.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
             override fun onChildViewAttachedToWindow(view: View) {
                 if (view.foreground == null && view.findViewById<View>(R.id.delete) == null) {
-                    view.foreground = view.context.getDrawable(R.drawable.tv_row_focus)
+                    view.foreground = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.row(view.context)
                 }
             }
 

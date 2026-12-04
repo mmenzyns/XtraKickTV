@@ -2014,7 +2014,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
             }
             btn.setColorFilter(Color.WHITE)
         } else {
-            btn.setBackgroundResource(R.drawable.tv_player_button_background)
+            btn.background = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.playerButton(btn.context)
             btn.refreshDrawableState()
             btn.jumpDrawablesToCurrentState()
             btn.setColorFilter(
@@ -5951,7 +5951,8 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
                     duration.viewTreeObserver.addOnGlobalLayoutListener { updateSeparator() }
                 }
             }
-            // Nuvio style: the focused button is a white disc, its icon takes the color of accent (ambiance color)
+            // the focused button is a disc in the ambiance color with a dark icon, its name the same
+            applyTvHudFocusColors(binding.playerControls.root)
             val focusedIcon = com.github.andreyasadchy.xtra.ui.tv.TvAccent.onLight
             buttons.forEach { button ->
                 val previous = button.onFocusChangeListener
@@ -5980,6 +5981,36 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
             updateTvAvatars()
             updateTvChatLockUi()
         }
+    }
+
+    /** Swaps the fixed focus backgrounds of the layout of the player for the ones in the ambiance color. */
+    private fun applyTvHudFocusColors(root: View) {
+        val context = root.context
+        val discState = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.tv_player_button_background)?.constantState
+        val pillState = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.tv_pill_background)?.constantState
+        fun apply(view: View) {
+            val state = view.background?.constantState
+            if (state != null && (state == discState || state == pillState)) {
+                // setting a background can move the padding of the view
+                val left = view.paddingLeft
+                val top = view.paddingTop
+                val right = view.paddingRight
+                val bottom = view.paddingBottom
+                view.background = if (state == discState) {
+                    com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.playerButton(context)
+                } else {
+                    com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.pill(context)
+                }
+                view.setPadding(left, top, right, bottom)
+            }
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    apply(view.getChildAt(i))
+                }
+            }
+        }
+        apply(root)
+        root.findViewById<View>(R.id.tvTooltip)?.background = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.tooltip(context)
     }
 
     private class TvChatLock(val message: String, val unlockAtMs: Long? = null)
@@ -6486,7 +6517,7 @@ abstract class PlayerFragment : BaseNetworkFragment(), RadioButtonDialogFragment
         }
         val root = binding.playerControls.root
         tooltip.text = anchor.contentDescription
-        // the name of the button in the color of accent, like its icon
+        // dark on the ambiance color, like the icon on its disc
         tooltip.setTextColor(com.github.andreyasadchy.xtra.ui.tv.TvAccent.onLight)
         tooltip.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val rootLocation = IntArray(2)

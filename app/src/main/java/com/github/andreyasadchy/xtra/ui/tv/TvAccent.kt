@@ -56,24 +56,20 @@ object TvAccent {
     val color: Int
         get() = current ?: 0xFF53FC18.toInt()
 
-    /** The accent for icons and texts on white (a focused button or row): a darker shade, always readable. */
+    /** The plate of the focused button, row or card: the accent, light enough for the dark content on it. */
+    val focus: Int
+        get() = onDark
+
+    /**
+     * Icons and texts of a focused item, on [focus] or on white: always the dark of the background (a shade of the
+     * accent is hard to read on a TV).
+     */
     val onLight: Int
-        get() = current?.let { readableOnLight(it) } ?: 0xFF000000.toInt()
+        get() = 0xFF0B0E0F.toInt()
 
     /** Text over the accent (a badge filled with it): black over a light shade (like Kick Green), else white. */
     val onAccent: Int
         get() = if (Color.luminance(color) > 0.45f) 0xFF000000.toInt() else Color.WHITE
-
-    /** The accent darkened until it reads well on the white of a focused item (light shades too: yellow, mint...). */
-    private fun readableOnLight(color: Int): Int {
-        var amount = 0.35f
-        var result = darken(color, amount)
-        while (contrast(result, 0xFFF2F2F7.toInt()) < 4.5f && amount < 0.9f) {
-            amount += 0.05f
-            result = darken(color, amount)
-        }
-        return result
-    }
 
     private fun contrast(a: Int, b: Int): Float {
         val la = Color.luminance(a) + 0.05f

@@ -1008,7 +1008,6 @@
     <string name="tv_multistream_group_saved">Grupo multi-stream guardado</string>
     <string name="tv_multistream_group_removed">Grupo guardado eliminado</string>
     <string name="tv_multistream_group_offline">Ninguno de los streamers de este grupo está en directo ahora</string>
-    <string name="tv_about_discord">Servidor de Discord (código QR)</string>
     <string name="tv_chat_restricted_followers">Debes seguir este canal para enviar un mensaje</string>
     <string name="tv_chat_restricted_followers_duration">Debes seguir este canal durante %1$s para enviar un mensaje</string>
     <string name="tv_chat_restricted_followers_wait">Chat solo para seguidores: espera %1$s para enviar un mensaje</string>

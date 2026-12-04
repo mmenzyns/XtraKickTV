@@ -1,5 +1,7 @@
 package com.github.andreyasadchy.xtra.repository
 
+import kotlinx.coroutines.CancellationException
+import android.util.Log
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.http.HttpEngine
@@ -138,7 +140,25 @@ class PlayerRepository(
         channelId: String? = null,
     ): Pair<String, List<String>> = withContext(Dispatchers.IO) {
         val id = videoId?.trim()?.takeIf { it.isNotBlank() } ?: throw IOException("Missing Kick videoId")
-        val listed = kickRepository.getVideoById(id, channelSlugOrId = channelSlugOrId, channelId = channelId)
+        // The list of the videos of a channel gives numeric ids, that no "video by id" address of Kick knows
+        // (404 / 400): those videos are only found, with their address, in that list again. Same fallback as Xtra-Kick.
+        suspend fun fromChannelList(): Video? {
+            val login = channelSlugOrId?.trim()?.takeIf { it.isNotBlank() && !it.all(Char::isDigit) } ?: return null
+            return try {
+                kickRepository.getChannelVideos(channelSlug = login, channelId = channelId, limit = 100)
+                    .firstOrNull { it.id == id || it.uuid == id || it.slug == id || it.vodId == id }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("KickVodPlayer", "videos of $login could not be read: ${e.message}")
+                null
+            }
+        }
+
+        suspend fun byId(): Video? = kickRepository.getVideoById(id, channelSlugOrId = channelSlugOrId, channelId = channelId)
+
+        val numericId = id.all(Char::isDigit)
+        val listed = if (numericId) fromChannelList() ?: byId() else byId() ?: fromChannelList()
         val directUrl = listed?.url?.takeIf { it.isNotBlank() }
             ?: kickRepository.resolveSubOnlyVodPlaybackUrl(
                 videoId = id,
@@ -146,7 +166,8 @@ class PlayerRepository(
                 channelLogin = channelSlugOrId ?: listed?.channelLogin,
                 listedVideo = listed,
             )
-            ?: throw IOException("Kick video playback URL unavailable for $id")
+            ?: throw IOException("Kick video playback URL unavailable for $id (channel $channelSlugOrId, found in lists: ${listed != null})")
+        Log.i("KickVodPlayer", "videoId=$id channel=$channelSlugOrId resolved url=$directUrl")
         directUrl to listOf("source", "1080p60", "720p60", "480p30", "360p30", "160p30")
     }
 

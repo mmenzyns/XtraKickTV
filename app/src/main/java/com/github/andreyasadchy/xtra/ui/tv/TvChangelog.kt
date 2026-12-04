@@ -86,8 +86,8 @@ import kotlin.time.Instant
  */
 object TvChangelog {
 
-    private const val PREF_CHANGELOG_CACHE = "tv_changelog_releases_cache"
-    private const val DEFAULT_RELEASES_URL = "https://api.github.com/repos/razeNFR/XtraATV/releases?per_page=25"
+    private const val PREF_CHANGELOG_CACHE = "tv_changelog_releases_cache_xtrakick"
+    private const val DEFAULT_RELEASES_URL = "https://api.github.com/repos/mmenzyns/XtraKickTV/releases?per_page=25"
     private val VERSION_REGEX = Regex("""\d+(?:\.\d+)+""")
     private val INSTALL_FOOTER_REGEX = Regex("""\n+#{1,4}\s*Install\b[\s\S]*$""", RegexOption.IGNORE_CASE)
 
@@ -158,7 +158,7 @@ object TvChangelog {
             ?.trim()
         val installedNum = extractVersionNumber(installedVersion)
         val notesNum = extractVersionNumber(firstHeading) ?: installedNum
-        val title = firstHeading?.takeIf { it.isNotBlank() } ?: "Xtra TV ${installedNum ?: installedVersion}"
+        val title = firstHeading?.takeIf { it.isNotBlank() } ?: "XtraKick TV ${installedNum ?: installedVersion}"
         val cleaned = cleanNotesBody(raw)
         if (cleaned.isBlank()) return null
         return Entry(
@@ -243,8 +243,8 @@ object TvChangelog {
     }
 
     private fun resolveReleasesListUrl(context: Context): String {
-        val configured = context.prefs().getString(C.UPDATE_URL, null)?.trim()
-        if (configured.isNullOrBlank()) return DEFAULT_RELEASES_URL
+        val configured = C.updateUrl(context.prefs())
+        if (configured == C.DEFAULT_UPDATE_URL) return DEFAULT_RELEASES_URL
         return configured.replace(Regex("""/releases(?:/latest)?(?:\?.*)?$"""), "/releases?per_page=25")
     }
 

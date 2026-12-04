@@ -29,7 +29,6 @@ import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.KickApiHelper
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
-import com.google.android.material.color.MaterialColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -82,7 +81,7 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
         if (!isHidden && homeFocus.lastRow != null && act?.isTvMenuOpen() != true && act?.isTvPlayerOverContent() != true) {
             homeFocus.focusLast()
         }
-        val accent = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0xFF53FC18.toInt())
+        val accent = com.github.andreyasadchy.xtra.ui.tv.TvAccent.focus
         val truncate = context.prefs().getBoolean(C.UI_TRUNCATE_VIEW_COUNT, true)
         val positionOf: (com.github.andreyasadchy.xtra.model.ui.Video) -> Long? = { video ->
             val id = video.id

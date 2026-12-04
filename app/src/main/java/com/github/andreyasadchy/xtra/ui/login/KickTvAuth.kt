@@ -1,46 +1,24 @@
 package com.github.andreyasadchy.xtra.ui.login
 
 import android.content.Context
-import android.webkit.CookieManager
+import android.util.Log
+import com.github.andreyasadchy.xtra.util.KickOAuthConfig
+import kotlinx.coroutines.CancellationException
 import androidx.core.content.edit
 import com.github.andreyasadchy.xtra.XtraApp
 import com.github.andreyasadchy.xtra.util.AuthStateHelper
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.prefs
 import com.github.andreyasadchy.xtra.util.tokenPrefs
-import java.net.URLDecoder
 
-/** Login and logout of the Kick account on the TV, shared by the QR companion page and the login in the WebView. */
+/** Login and logout of the Kick account on the TV, of the login in the WebView. */
 object KickTvAuth {
 
     /**
-     * The token in what was pasted: the plain token, `Bearer <token>`, `session_token=<value>` or a whole `Cookie`
-     * header / cookie row with the `session_token` in it.
-     */
-    fun normalizeToken(raw: String): String? {
-        var text = raw.trim().trim('"', '\'')
-        if (text.startsWith("Bearer ", ignoreCase = true)) {
-            text = text.substring(7).trim()
-        }
-        if (text.contains("session_token", ignoreCase = true)) {
-            if (text.contains("session_token=", ignoreCase = true)) {
-                AuthStateHelper.extractKickSessionToken(text.replace('\n', ';'))?.let { return it }
-            }
-            // a row of the cookie table of the browser: "session_token  value  kick.com ..."
-            val row = text.split(Regex("\\s+")).dropWhile { !it.equals("session_token", true) }.getOrNull(1)
-            if (!row.isNullOrBlank()) text = row
-        }
-        text = text.substringBefore(';').trim()
-        if (text.isBlank() || text.any { it.isWhitespace() }) return null
-        return runCatching { URLDecoder.decode(text, Charsets.UTF_8.name()) }.getOrDefault(text).takeIf { it.isNotBlank() }
-    }
-
-    /**
-     * Checks the token with Kick and saves the account when it is a valid one.
+     * Checks the `session_token` of the website with Kick and saves the account when it is a valid one.
      * @return null when logged in, else the reason (shown to the user).
      */
-    suspend fun login(context: Context, raw: String, fromWebView: Boolean = false): String? {
-        val token = normalizeToken(raw) ?: return "The text is not a Kick token."
+    suspend fun login(context: Context, token: String): String? {
         val module = (context.applicationContext as XtraApp).xtraModule
         val user = try {
             module.kickRepository.getKickMobileUser(token)
@@ -54,15 +32,6 @@ object KickTvAuth {
         if (userId == null && loginName == null) return "Kick did not return the account."
 
         AuthStateHelper.clearLegacyWebAuth(context)
-        if (!fromWebView) {
-            // the cookie jar of the WebView must belong to this account only
-            AuthStateHelper.clearWebViewSession()
-            CookieManager.getInstance().apply {
-                setAcceptCookie(true)
-                listOf("https://kick.com", "https://web.kick.com").forEach { setCookie(it, "session_token=$token; Secure; Path=/") }
-                flush()
-            }
-        }
         context.tokenPrefs().edit {
             putString(C.KICK_ACCESS_TOKEN, token)
             remove(C.KICK_REFRESH_TOKEN)
@@ -84,6 +53,21 @@ object KickTvAuth {
     /** Removes the account of this TV: its tokens, the cookies and storage of the WebView and the follows kept locally. */
     suspend fun logout(context: Context, clearLocalFollows: Boolean = false) {
         val module = (context.applicationContext as XtraApp).xtraModule
+        // best effort: the tokens are removed from the TV even when Kick cannot be reached
+        if (!AuthStateHelper.isKickGoogleSession(context)) {
+            listOf(C.KICK_REFRESH_TOKEN to "refresh_token", C.KICK_ACCESS_TOKEN to "access_token").forEach { (key, hint) ->
+                val token = context.tokenPrefs().getString(key, null)
+                if (!token.isNullOrBlank()) {
+                    try {
+                        module.authRepository.revokeKickToken(token, hint)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w("KickOAuth", "revoke of the $hint failed: ${e.message}")
+                    }
+                }
+            }
+        }
         runCatching {
             if (clearLocalFollows) module.localChannelFollowsRepository.deleteAllFollows()
             else module.localChannelFollowsRepository.clearKickFollows()

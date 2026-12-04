@@ -43,7 +43,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.github.andreyasadchy.xtra.R
 import com.google.android.material.chip.Chip
-import com.google.android.material.color.MaterialColors
 import com.google.android.material.slider.Slider
 
 /**
@@ -124,7 +123,7 @@ object TvSheetCompose {
             return
         }
         val context = sheet.context
-        val accent = MaterialColors.getColor(context, androidx.appcompat.R.attr.colorPrimary, 0xFF53FC18.toInt())
+        val accent = com.github.andreyasadchy.xtra.ui.tv.TvAccent.focus
         val version = mutableIntStateOf(0)
         val composeView = ComposeView(context).apply {
             id = R.id.tvSheetCompose

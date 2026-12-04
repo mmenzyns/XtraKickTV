@@ -33,12 +33,11 @@ class ChannelSearchViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val flow = _query.flatMapLatest { query ->
         Pager(
-            PagingConfig(pageSize = 15, prefetchDistance = 5, initialLoadSize = 15)
+            PagingConfig(pageSize = 30, prefetchDistance = 5, initialLoadSize = 30)
         ) {
             SearchChannelsDataSource(
                 query = query,
                 kickRepository = kickRepository,
-                useLegacyKickSearch = true,
             )
         }.flow
     }.cachedIn(viewModelScope)

@@ -106,10 +106,23 @@ class TvHomeViewModel(
         }
         accountImageOf = login
         viewModelScope.launch {
-            try {
-                accountImage.value = kickRepository.getChannel(login, prefetchBadgeCatalog = false).user?.profilePic
-            } catch (_: Exception) {
+            // the slug of a channel has "-" where the name of the account has "_"
+            val slugs = listOf(login.lowercase(), login.lowercase().replace('_', '-')).distinct()
+            for (slug in slugs) {
+                try {
+                    // profileImage: Kick names the field profile_pic, profilepic, profile_picture or profilePic
+                    val image = kickRepository.getChannel(slug, prefetchBadgeCatalog = false).user?.profileImage
+                    if (image != null) {
+                        accountImage.value = image
+                        return@launch
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("KickAccount", "channel $slug could not be read for the picture: ${e.message}")
+                }
             }
+            android.util.Log.w("KickAccount", "no picture found for the account")
         }
     }
 
@@ -667,7 +680,7 @@ class TvHomeViewModel(
                 runCatching {
                     val ch = kickRepository.getChannel(login, prefetchBadgeCatalog = false)
                     val lower = login.lowercase()
-                    metaUpdates[lower] = Triple(ch.id?.toString(), ch.user?.username ?: login, ch.user?.profilePic)
+                    metaUpdates[lower] = Triple(ch.id?.toString(), ch.user?.username ?: login, ch.user?.profileImage)
                     if (ch.livestream != null) {
                         liveByLogin[lower] = kickRepository.toStream(ch)
                     }

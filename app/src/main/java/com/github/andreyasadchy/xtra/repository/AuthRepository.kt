@@ -4,20 +4,15 @@ import android.annotation.SuppressLint
 import android.net.http.HttpEngine
 import android.os.Build
 import android.os.ext.SdkExtensions
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresExtension
 import com.github.andreyasadchy.xtra.BuildConfig
 import com.github.andreyasadchy.xtra.model.id.DeviceCodeResponse
 import com.github.andreyasadchy.xtra.model.id.TokenResponse
 import com.github.andreyasadchy.xtra.model.id.ValidationResponse
-import com.github.andreyasadchy.xtra.model.kick.auth.KickBackendExchangeRequest
-import com.github.andreyasadchy.xtra.model.kick.auth.KickBackendIntrospectRequest
-import com.github.andreyasadchy.xtra.model.kick.auth.KickBackendRefreshRequest
-import com.github.andreyasadchy.xtra.model.kick.auth.KickBackendRevokeRequest
 import com.github.andreyasadchy.xtra.model.kick.auth.KickOAuthTokenResponse
-import com.github.andreyasadchy.xtra.model.kick.auth.KickTokenIntrospectResponse
 import com.github.andreyasadchy.xtra.model.kick.auth.KickUsersResponse
-import com.github.andreyasadchy.xtra.util.BackendRequestSigner
 import com.github.andreyasadchy.xtra.util.C
 import com.github.andreyasadchy.xtra.util.HttpEngineAvailability
 import com.github.andreyasadchy.xtra.util.HttpEngineUtils
@@ -34,6 +29,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -65,51 +61,41 @@ class AuthRepository(
             .build()
     }
 
-    suspend fun exchangeKickAuthorizationCode(
-        networkLibrary: String?,
-        backendBaseUrl: String,
-        request: KickBackendExchangeRequest,
-    ): KickOAuthTokenResponse = withContext(Dispatchers.IO) {
-        executeKickRequest(isBackendRequest = true) {
-            val url = buildBackendUrl(backendBaseUrl, "exchange")
-            val body = json.encodeToString(request)
-            json.decodeFromString(postJson(networkLibrary, url, body))
-        }
-    }
-
     suspend fun refreshKickToken(
-        networkLibrary: String?,
-        backendBaseUrl: String,
-        request: KickBackendRefreshRequest,
-    ): KickOAuthTokenResponse = withContext(Dispatchers.IO) {
-        executeKickRequest(isBackendRequest = true) {
-            val url = buildBackendUrl(backendBaseUrl, "refresh")
-            val body = json.encodeToString(request)
-            json.decodeFromString(postJson(networkLibrary, url, body))
+        tokenEndpoint: String,
+        clientId: String,
+        refreshToken: String,
+    ): KickOAuthTokenResponse = requestToken(
+        tokenEndpoint,
+        FormBody.Builder()
+            .add("grant_type", "refresh_token")
+            .add("client_id", clientId)
+            .add("refresh_token", refreshToken)
+            .build(),
+    )
+
+    suspend fun revokeKickToken(token: String, tokenTypeHint: String) = withContext(Dispatchers.IO) {
+        val url = "https://id.kick.com/oauth/revoke".toHttpUrlOrNull()!!.newBuilder()
+            .addQueryParameter("token", token)
+            .addQueryParameter("token_hint_type", tokenTypeHint)
+            .build()
+        executeKickRequest(isBackendRequest = false) {
+            executeOkHttp(Request.Builder().url(url).post(FormBody.Builder().build()).build())
         }
     }
 
-    suspend fun revokeKickToken(
-        networkLibrary: String?,
-        backendBaseUrl: String,
-        request: KickBackendRevokeRequest,
-    ) = withContext(Dispatchers.IO) {
+    private suspend fun requestToken(endpoint: String, form: FormBody): KickOAuthTokenResponse = withContext(Dispatchers.IO) {
         executeKickRequest(isBackendRequest = true) {
-            val url = buildBackendUrl(backendBaseUrl, "revoke")
-            val body = json.encodeToString(request)
-            postJson(networkLibrary, url, body)
-        }
-    }
-
-    suspend fun introspectKickToken(
-        networkLibrary: String?,
-        backendBaseUrl: String,
-        request: KickBackendIntrospectRequest,
-    ): KickTokenIntrospectResponse = withContext(Dispatchers.IO) {
-        executeKickRequest(isBackendRequest = true) {
-            val url = buildBackendUrl(backendBaseUrl, "introspect")
-            val body = json.encodeToString(request)
-            json.decodeFromString(postJson(networkLibrary, url, body))
+            val request = Request.Builder().url(endpoint).header("Accept", "application/json").post(form).build()
+            kickAuthOkHttpClient.newCall(request).useCancellable { response ->
+                val body = response.body.string()
+                if (!response.isSuccessful) {
+                    // the status and the answer of an error hold no token
+                    Log.e("KickOAuth", "token request failed: HTTP ${response.code} ${response.message}, body: $body")
+                    throw KickAuthRequestException.HttpFailure(response.code, body = body)
+                }
+                json.decodeFromString<KickOAuthTokenResponse>(body)
+            }
         }
     }
 
@@ -136,54 +122,6 @@ class AuthRepository(
         }
     }
 
-    private fun buildBackendUrl(baseUrl: String, path: String): String {
-        val sanitized = baseUrl.trim().trimEnd('/')
-        val parsed = sanitized.toHttpUrlOrNull() ?: throw IllegalArgumentException("Kick OAuth backend URL is invalid")
-        if (!parsed.isHttps && !BuildConfig.DEBUG) {
-            throw IllegalArgumentException("Kick OAuth backend URL must use HTTPS")
-        }
-        return parsed.newBuilder()
-            .addPathSegment("v1")
-            .addPathSegment("kick")
-            .addPathSegment("oauth")
-            .addPathSegment(path)
-            .build()
-            .toString()
-    }
-
-    private suspend fun postJson(networkLibrary: String?, url: String, body: String): String = withContext(Dispatchers.IO) {
-        val authHeaders = BackendRequestSigner.sign(
-            secret = BuildConfig.KICK_OAUTH_BACKEND_HMAC_SECRET,
-            method = "POST",
-            url = url,
-            body = body.toByteArray(),
-        )
-        val cronet = NetworkUtils.resolveCronetEngine(networkLibrary, cronetEngine)
-        when {
-            networkLibrary == C.HTTP_ENGINE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 7 && canUseHttpEngine() ->
-                executeHttpEnginePostJson(url, body) {
-                    addHeader("Content-Type", "application/json")
-                    authHeaders.forEach { (name, value) -> addHeader(name, value) }
-                }
-            networkLibrary == C.CRONET && cronet != null -> {
-                val response = awaitTimedCronetResponse(cronet, url) {
-                    addHeader("Content-Type", "application/json")
-                    authHeaders.forEach { (name, value) -> addHeader(name, value) }
-                    setUploadDataProvider(UploadDataProviders.create(body.toByteArray()), cronetExecutor.value)
-                }
-                response.asCronetStringBody()
-            }
-            else -> executeOkHttp(
-                Request.Builder()
-                    .url(url)
-                    .apply { authHeaders.forEach { (name, value) -> header(name, value) } }
-                    .header("Content-Type", "application/json")
-                    .post(body.toRequestBody("application/json".toMediaTypeOrNull()))
-                    .build()
-            )
-        }
-    }
-
     private fun canUseHttpEngine(): Boolean {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             HttpEngineAvailability.isAvailable &&
@@ -195,20 +133,6 @@ class AuthRepository(
     private suspend fun executeHttpEngineGet(url: String, headers: Map<String, String>): String {
         val response = awaitTimedHttpEngineResponse(url) {
             headers.forEach { (k, v) -> addHeader(k, v) }
-        }
-        return response.asHttpEngineStringBody()
-    }
-
-    @RequiresApi(Build.VERSION_CODES.S)
-    @RequiresExtension(extension = Build.VERSION_CODES.S, version = 7)
-    private suspend fun executeHttpEnginePostJson(
-        url: String,
-        body: String,
-        configure: android.net.http.UrlRequest.Builder.() -> Unit,
-    ): String {
-        val response = awaitTimedHttpEngineResponse(url) {
-            configure()
-            setUploadDataProvider(HttpEngineUtils.byteArrayUploadProvider(body.toByteArray()), cronetExecutor.value)
         }
         return response.asHttpEngineStringBody()
     }

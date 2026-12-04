@@ -326,24 +326,6 @@ object TvAccounts {
         val removed = all.removeAt(idx)
         saveAccounts(context, all)
 
-        // Revoke removed Kick account token if configured
-        val app = context.applicationContext as XtraApp
-        val accessTok = removed.gqlToken ?: removed.helixToken
-        if (!accessTok.isNullOrBlank()) {
-            bgScope.launch {
-                runCatching {
-                    val backend = com.github.andreyasadchy.xtra.util.KickOAuthConfig.getBackendBaseUrl(context)
-                    if (!backend.isNullOrBlank()) {
-                        app.xtraModule.authRepository.revokeKickToken(
-                            context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                            backend,
-                            com.github.andreyasadchy.xtra.model.kick.auth.KickBackendRevokeRequest(token = accessTok, tokenTypeHint = "access_token"),
-                        )
-                    }
-                }
-            }
-        }
-
         if (currentActive == key) {
             val next = all.firstOrNull()
             if (next != null) {

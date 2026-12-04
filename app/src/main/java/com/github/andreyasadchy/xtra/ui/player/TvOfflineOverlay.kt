@@ -46,7 +46,7 @@ object TvOfflineOverlay {
             val channel = app.xtraModule.kickRepository.getChannel(login, prefetchBadgeCatalog = false, forceRefresh = true)
             ChannelOfflineInfo(
                 displayName = channel.user?.username ?: channel.slug ?: login,
-                profileImageUrl = channel.user?.profilePic,
+                profileImageUrl = channel.user?.profileImage,
                 offlineImageUrl = channel.offlineBannerImage?.src?.takeIf { it.isNotBlank() },
                 bannerImageUrl = channel.bannerUrl,
                 isLive = channel.livestream != null,

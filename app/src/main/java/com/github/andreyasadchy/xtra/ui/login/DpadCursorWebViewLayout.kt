@@ -21,7 +21,7 @@ class DpadCursorWebViewLayout(context: Context, val webView: WebView) : FrameLay
     private var cursorY = 0f
     private var placed = false
     private val density = resources.displayMetrics.density
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#53FC18"); style = Paint.Style.FILL }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = com.github.andreyasadchy.xtra.ui.tv.TvAccent.focus; style = Paint.Style.FILL }
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; style = Paint.Style.STROKE; strokeWidth = 2f * density }
 
     init {

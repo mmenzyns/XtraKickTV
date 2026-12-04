@@ -403,7 +403,7 @@
     <string name="restore_settings">Restore settings and data</string>
     <string name="share">Share</string>
     <string name="check_updates">Check for updates</string>
-    <string name="no_updates_found">No updates found</string>
+    <string name="no_updates_found">No updates available</string>
     <string name="update_available">Update available</string>
     <string name="update_message">Download latest update?</string>
     <string name="update_url">Update check URL</string>
@@ -668,8 +668,8 @@
     <string name="tv_dpad_switch_stream_summary">When the controls are hidden (in a live stream or live rewind), left and right go to the previous or next streamer of the list</string>
     <string name="tv_home_languages">Languages of Popular</string>
     <string name="tv_home_languages_summary">Streams of Popular (row of the home and Popular page) in these languages only, all languages when none is checked</string>
-    <string name="tv_home_cards">Card size on the home</string>
-    <string name="tv_stream_columns">Card size in the lists</string>
+    <string name="tv_home_cards">Card size on the home (requires app restart)</string>
+    <string name="tv_stream_columns">Card size in the lists (requires app restart)</string>
     <string name="tv_card_size_2">Very big · 2 a row</string>
     <string name="tv_card_size_3">Big · 3 a row</string>
     <string name="tv_card_size_4">Medium · 4 a row</string>
@@ -1023,7 +1023,6 @@
     <string name="tv_multistream_group_saved">Multi-stream group saved</string>
     <string name="tv_multistream_group_removed">Saved group removed</string>
     <string name="tv_multistream_group_offline">None of the streamers in this group are live right now</string>
-    <string name="tv_about_discord">Discord server (QR code)</string>
     <string name="tv_chat_restricted_followers">You must follow this channel to send a message</string>
     <string name="tv_chat_restricted_followers_duration">You must follow this channel for %1$s to send a message</string>
     <string name="tv_chat_restricted_followers_wait">Followers-only chat: wait %1$s before sending a message</string>
@@ -2395,19 +2394,10 @@ These are downloads you removed while keeping the files. Android hides this fold
     <string name="cd_scroll_to_top">Scroll to top</string>
     <string name="login_required_message">Please log in to continue</string>
     <string name="search_failed">Search failed</string>
-    <string name="kick_login_cancel">Cancel</string>
-    <string name="kick_login_qr_title">Log in with your phone or computer</string>
-    <string name="kick_login_qr_description">Scan a QR code and paste your Kick token on a page that the TV serves on your home network.\nNo typing on the TV.\nThe phone or computer must be on the same Wi-Fi or network.</string>
-    <string name="kick_login_qr_button">Show QR code</string>
     <string name="kick_login_web_title">Log in on the TV</string>
-    <string name="kick_login_web_description">Opens kick.com in the app. Move the cursor with the arrow keys and press OK to tap (fields, buttons, the Cloudflare check). At the top or bottom edge the arrows scroll the page.\nThe keyboard of the TV opens on a text field.</string>
-    <string name="kick_login_web_button">Open kick.com</string>
-    <string name="kick_login_qr_steps_title">Log in from another device</string>
-    <string name="kick_login_qr_steps">1. Scan the QR code, or open the address below in a browser on the same network.\n2. Paste your Kick session_token (or bearer token) in the form and press Log in.\n3. The TV logs in by itself.</string>
-    <string name="kick_login_qr_waiting">Waiting for the login… Press Back to cancel.</string>
+    <string name="kick_login_web_description">Opens kick.com in the app. Move the cursor with the arrow keys and press OK to tap. At the top or bottom edge the arrows scroll.\nUses the website session, which can also import the channels you follow.</string>
+    <string name="kick_login_web_button">Log in</string>
     <string name="kick_login_expired">The session expired. Log in again.</string>
-    <string name="kick_login_no_network">No local network found. Connect the TV to Wi-Fi or Ethernet.</string>
     <string name="kick_login_web_crashed">The browser stopped. Try again.</string>
     <string name="kick_login_web_hint">Log in on kick.com: OK taps where the cursor is, Back returns</string>
 </resources>
-

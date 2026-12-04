@@ -218,6 +218,7 @@ class KickSearchChannel(
     val slug: String? = null,
     @SerialName("playback_url")
     val playbackUrl: String? = null,
+    @JsonNames("followersCount")
     @SerialName("followers_count")
     val followersCount: Int? = null,
     @JsonNames("is_live", "isLive")

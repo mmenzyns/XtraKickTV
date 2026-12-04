@@ -12,13 +12,11 @@ Nothing here has been verified on a device yet: the app was only built and stati
 - [ ] The app appears in the Android TV launcher with the Kick green icon and the 320x180 banner, named "XtraKick TV".
 - [ ] It installs next to the original Xtra / XtraATV (different applicationId).
 - [ ] Colors: Kick green `#53FC18` focus ring/accent, black text on green, dark `#0B0E0F` background. No purple (default ambiance color is "Kick green").
+- [ ] Change Ambience color: the focus of cards, rows, pills, settings, player buttons and their names follows it, with dark content.
+- [ ] Following has a Categories tab (empty until a category is followed on this TV). Settings > About shows XtraKick TV and the fork links, no Discord; "Check for updates" says "No updates available".
 
 ## Login without a mouse (Account -> Kick account)
-- [ ] **QR code:** "Show QR code" shows a QR and an address `http://<lan-ip>:<port>/<secret>`.
-      Open it on a phone/PC on the same network, paste the `session_token` cookie of kick.com (or a bearer token) -> the TV logs in by itself and the app reloads.
-- [ ] A wrong token shows an error on the phone page and the TV stays on the QR screen. Another path on the same port gives 404.
-- [ ] Back on the QR screen stops the server and returns to the account page.
-- [ ] **kick.com on the TV:** "Open kick.com" -> arrows move the green cursor, OK taps (Log In, email, password, 2FA, Cloudflare checkbox),
+- [ ] **kick.com on the TV:** "Log in" -> kick.com opens and its login window shows by itself; arrows move the green cursor, OK taps (Log In, email, password, 2FA, Cloudflare checkbox),
       arrows at the top/bottom edge scroll, the TV keyboard opens on a text field. After login the screen closes by itself.
 - [ ] Back inside the WebView returns to the account page, not out of the app.
 - [ ] **Log out** removes the account; the Following list is empty and chat input is gone. Logging in as another account does not show the first one.
@@ -41,5 +39,4 @@ Nothing here has been verified on a device yet: the app was only built and stati
 ## Known gaps (from the build, not from testing)
 - `lintDebug` reports 1055 errors: 900 are `MissingTranslation` (new strings exist only in English), the rest are 5 `NewApi`
   (API 26/28 calls with minSdk 24), 2 `WrongConstant`, 1 `FragmentBackPressedCallback`, 1 `Orientation`, 1 `AppCompatCustomView`.
-- Whether Kick accepts the `session_token` cookie as a bearer on `kick.com/api/v1/user` is untested. If it does not, the QR/WebView login will say "Kick did not accept the token".
-- The companion page is plain HTTP on the local network.
+- Whether Kick accepts the `session_token` cookie as a bearer on `kick.com/api/v1/user` is untested. If it does not, the WebView login will say "Kick did not accept the token".

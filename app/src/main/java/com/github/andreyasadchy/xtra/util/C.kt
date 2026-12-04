@@ -480,6 +480,12 @@ object C {
     const val VALIDATE_TOKENS = "validate_tokens"
     const val UPDATE_LAST_CHECKED = "update_last_checked"
     const val UPDATE_URL = "update_url"
+    const val DEFAULT_UPDATE_URL = "https://api.github.com/repos/mmenzyns/XtraKickTV/releases/latest"
+
+    /** The address of the update check; the one of the app this fork comes from, saved by an older build, is replaced. */
+    fun updateUrl(prefs: android.content.SharedPreferences): String =
+        prefs.getString(UPDATE_URL, null)?.trim()?.takeIf { it.isNotEmpty() && !it.contains("razeNFR", ignoreCase = true) }
+            ?: DEFAULT_UPDATE_URL
     const val UPDATE_CHECK_ENABLED = "update_check_enabled"
     const val UPDATE_CHECK_FREQUENCY = "update_check_frequency"
     const val UPDATE_USE_BROWSER = "update_use_browser"
@@ -499,10 +505,7 @@ object C {
     // Kick platform & OAuth constants
     const val KICK = "3"
     const val KICK_CLIENT_ID = "kick_client_id"
-    const val KICK_CLIENT_SECRET = "kick_client_secret"
-    const val KICK_OAUTH_BACKEND_BASE_URL = "kick_oauth_backend_base_url"
     const val KICK_DEBUG_CLIENT_ID_OVERRIDE = "kick_debug_client_id_override"
-    const val KICK_DEBUG_OAUTH_BACKEND_OVERRIDE = "kick_debug_oauth_backend_override"
     const val KICK_REDIRECT_URI = "kick_redirect_uri"
     const val KICK_SCOPES = "kick_scopes"
     const val KICK_ACCESS_TOKEN = "kick_access_token"

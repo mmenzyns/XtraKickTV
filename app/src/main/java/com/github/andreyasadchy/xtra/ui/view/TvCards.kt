@@ -76,7 +76,7 @@ object TvCards {
                     addState(
                         intArrayOf(android.R.attr.state_focused),
                         android.graphics.drawable.GradientDrawable().apply {
-                            setColor(0xFF53FC18.toInt())
+                            setColor(com.github.andreyasadchy.xtra.ui.tv.TvAccent.focus)
                             cornerRadius = 24f * density
                         },
                     )
@@ -92,13 +92,20 @@ object TvCards {
                 textView?.background = makePillBg()
                 deleteBtn.background = makePillBg()
             } else {
-                textView?.setBackgroundResource(R.drawable.tv_pill_background)
-                deleteBtn.setBackgroundResource(R.drawable.tv_pill_background)
+                textView?.background = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.pill(context)
+                deleteBtn.background = com.github.andreyasadchy.xtra.ui.tv.TvFocusDrawables.pill(context)
             }
             return
         }
 
         val materialCard = card as? com.google.android.material.card.MaterialCardView ?: return
+        // the frame of the focused card, in the ambiance color (the style of the resources has a fixed white one)
+        materialCard.setStrokeColor(
+            android.content.res.ColorStateList(
+                arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                intArrayOf(com.github.andreyasadchy.xtra.ui.tv.TvAccent.focus, android.graphics.Color.TRANSPARENT),
+            )
+        )
         val isChannelCard = card.findViewById<View>(R.id.userRing) != null
         val isOfflineChannel = isChannelCard && card.findViewById<View>(R.id.liveBadge)?.visibility != View.VISIBLE
         val key = "card|$opacity|$isOfflineChannel"

@@ -31,43 +31,6 @@ data class KickUserData(
 )
 
 @Serializable
-data class KickTokenIntrospectResponse(
-    val active: Boolean = false,
-    @SerialName("exp")
-    val expiresAt: Long? = null,
-    @SerialName("client_id")
-    val clientId: String? = null,
-    @SerialName("user_id")
-    val userId: String? = null,
-    @SerialName("username")
-    val userName: String? = null,
-    val scope: String? = null,
-)
-
-@Serializable
-data class KickBackendExchangeRequest(
-    val code: String,
-    val codeVerifier: String,
-    val redirectUri: String,
-)
-
-@Serializable
-data class KickBackendRefreshRequest(
-    val refreshToken: String,
-)
-
-@Serializable
-data class KickBackendRevokeRequest(
-    val token: String,
-    val tokenTypeHint: String? = null,
-)
-
-@Serializable
-data class KickBackendIntrospectRequest(
-    val token: String,
-)
-
-@Serializable
 data class KickChatSendResponse(
     val data: KickChatSendData? = null,
     val status: String? = null,

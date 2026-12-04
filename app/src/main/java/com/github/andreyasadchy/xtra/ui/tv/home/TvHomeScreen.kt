@@ -2618,7 +2618,7 @@ private fun HomeCardCapsule(
     )
     val shape = RoundedCornerShape(cornerRadius)
     val borderMod = when {
-        focused -> Modifier.border(width = 2.6.dp, color = Color(0xFF53FC18), shape = shape)
+        focused -> Modifier.border(width = 2.6.dp, color = com.github.andreyasadchy.xtra.ui.tv.TvColors.focused, shape = shape)
         hasWallpaper -> Modifier.border(
             width = 1.dp,
             brush = com.github.andreyasadchy.xtra.ui.tv.TvWallpaper.cardGlassRimBrush,
@@ -3298,7 +3298,7 @@ private fun StatsCard(
                 .background(statsBgBrush)
                 .then(
                     when {
-                        focused -> Modifier.border(2.4.dp, Color(0xFF53FC18), cardShape)
+                        focused -> Modifier.border(2.4.dp, com.github.andreyasadchy.xtra.ui.tv.TvColors.focused, cardShape)
                         hasWallpaper -> Modifier.border(1.dp, com.github.andreyasadchy.xtra.ui.tv.TvWallpaper.cardGlassRimBrush, cardShape)
                         else -> Modifier.border(1.dp, Color(0x26FFFFFF), cardShape)
                     }

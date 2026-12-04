@@ -151,7 +151,7 @@ class PlayerViewModel(
             viewerCount = live.viewerCount,
             startedAt = live.createdAt,
             thumbnailUrl = live.thumbnail?.url,
-            profileImageUrl = channel.user?.profilePic,
+            profileImageUrl = channel.user?.profileImage,
             tags = live.tags,
         )
     }

@@ -2905,7 +2905,7 @@ class TvSettingsFragment : Fragment() {
             "check_updates" -> {
                 settingsViewModel.checkUpdates(
                     context.prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    context.prefs().getString(C.UPDATE_URL, null) ?: "https://api.github.com/repos/razeNFR/XtraATV/releases/latest",
+                    C.updateUrl(context.prefs()),
                     context.tokenPrefs().getLong(C.UPDATE_LAST_CHECKED, 0),
                 )
             }
@@ -2952,7 +2952,6 @@ class TvSettingsFragment : Fragment() {
             }
             "about_app", "about_github", "about_device" -> TvAbout.show(context)
             "about_changelog" -> com.github.andreyasadchy.xtra.ui.tv.TvChangelog.show(context)
-            "about_discord" -> TvAbout.show(context, discord = true)
         }
     }
 

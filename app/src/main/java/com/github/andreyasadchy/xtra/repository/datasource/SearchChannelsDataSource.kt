@@ -1,150 +1,99 @@
 package com.github.andreyasadchy.xtra.repository.datasource
 
+import android.util.Log
 import androidx.paging.PagingSource
 import androidx.paging.PagingState
 import com.github.andreyasadchy.xtra.model.ui.User
 import com.github.andreyasadchy.xtra.repository.KickRepository
 import com.github.andreyasadchy.xtra.repository.KickWebsiteSearchMapper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
+/**
+ * The channels matching a search, live and offline, the live ones first.
+ *
+ * Two searches of Kick: the one of search.kick.com (all the channels, in pages, without pictures) and the one of the
+ * website (`kick.com/api/search`, a few channels with their picture). The first page merges them.
+ */
 class SearchChannelsDataSource(
     private val query: String,
     private val kickRepository: KickRepository,
-    private val useLegacyKickSearch: Boolean,
 ) : PagingSource<Int, User>() {
-    private var offset: String? = null
-    private val emittedTypesenseSlugs = mutableSetOf<String>()
 
-    companion object {
-        private const val KEY_WEBSITE_SEARCH = 10000
+    private val emitted = mutableSetOf<String>()
+
+    private companion object {
+        const val TAG = "KickSearch"
+        const val PER_PAGE = 30
+        /** The website search refuses shorter words. */
+        const val WEBSITE_MIN_LENGTH = 3
     }
 
     override suspend fun load(params: LoadParams<Int>): LoadResult<Int, User> {
-        val trimmedQuery = query.trim()
-        return if (trimmedQuery.isBlank()) {
-            LoadResult.Page(
-                data = emptyList(),
-                prevKey = null,
-                nextKey = null
-            )
-        } else {
-            try {
-                val key = params.key ?: 1
-                if (key == KEY_WEBSITE_SEARCH) {
-                    loadWebsiteSearchResults()
-                } else if (params.key != null && !offset.isNullOrBlank() && useLegacyKickSearch) {
-                    kickLegacyLoad(params)
-                } else if (useLegacyKickSearch) {
-                    val result = kickLegacyLoad(params)
-                    if (result is LoadResult.Page && KickSearchLoadStrategy.shouldTryNextApi("kick", useLegacyKickSearch, result)) {
-                        kickTypesenseLoad(params)
-                    } else {
-                        result
-                    }
-                } else {
-                    kickTypesenseLoad(params)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LoadResult.Error(e)
-            }
+        val words = query.trim()
+        if (words.isBlank()) {
+            return LoadResult.Page(emptyList(), null, null)
         }
-    }
-
-    private suspend fun kickTypesenseLoad(params: LoadParams<Int>): LoadResult<Int, User> {
         val page = params.key ?: 1
-        val pageSize = params.loadSize.coerceIn(10, 50)
+        if (page == 1) {
+            emitted.clear()
+        }
         return try {
-            val result = kickRepository.searchTypesenseChannels(
-                query = query,
-                page = page,
-                perPage = pageSize
-            )
-            val users = result.hits.map { KickWebsiteSearchMapper.toUser(it.document) }
-            if (params.key == null) emittedTypesenseSlugs.clear()
-            result.hits.mapNotNullTo(emittedTypesenseSlugs) { it.document.slug?.lowercase() }
-            val totalFound = result.found ?: 0
-            val hasMore = (page * pageSize) < totalFound && users.isNotEmpty()
-            val nextKey = if (hasMore) {
-                page + 1
-            } else {
-                KEY_WEBSITE_SEARCH
+            coroutineScope {
+                val website = async {
+                    if (page == 1 && words.length >= WEBSITE_MIN_LENGTH) {
+                        attempt("website search") { kickRepository.searchWebsite(words).channels.orEmpty().map(KickWebsiteSearchMapper::toUser) }
+                    } else {
+                        null
+                    }
+                }
+                val all = attempt("channel search") { kickRepository.searchTypesenseChannels(query = words, page = page, perPage = PER_PAGE) }
+                val pictured = website.await()?.getOrNull().orEmpty()
+                val byLogin = pictured.associateBy { it.channelLogin?.lowercase() }
+                val found = all.getOrNull()?.hits.orEmpty().map { hit ->
+                    val user = KickWebsiteSearchMapper.toUser(hit.document)
+                    val picture = byLogin[user.channelLogin?.lowercase()]?.profileImageUrl
+                    if (user.profileImageUrl.isNullOrBlank() && !picture.isNullOrBlank()) {
+                        User(
+                            channelId = user.channelId,
+                            channelLogin = user.channelLogin,
+                            channelName = user.channelName,
+                            profileImageUrl = picture,
+                            followersCount = user.followersCount,
+                            isLive = user.isLive,
+                        )
+                    } else {
+                        user
+                    }
+                }
+                val failure = all.exceptionOrNull()
+                if (failure != null && pictured.isEmpty()) {
+                    LoadResult.Error(failure)
+                } else {
+                    val users = (found + pictured)
+                        .filter { user -> user.channelLogin?.lowercase()?.let(emitted::add) ?: false }
+                        .sortedByDescending { it.isLive == true }
+                    val total = all.getOrNull()?.found ?: 0
+                    val next = if (found.isNotEmpty() && page * PER_PAGE < total) page + 1 else null
+                    LoadResult.Page(users, null, next)
+                }
             }
-            val prevKey = if (page > 1) page - 1 else null
-            LoadResult.Page(
-                data = users,
-                prevKey = prevKey,
-                nextKey = nextKey
-            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (page == 1) {
-                loadWebsiteSearchResults()
-            } else {
-                LoadResult.Error(e)
-            }
+            LoadResult.Error(e)
         }
     }
 
-    private suspend fun loadWebsiteSearchResults(): LoadResult<Int, User> {
-        offset = null
-        val response = runCatching { kickRepository.searchWebsite(query) }.getOrNull()
-        val websiteChannels = response?.channels.orEmpty()
-            .filter { ch ->
-                val slug = ch.slug?.lowercase() ?: return@filter true
-                !emittedTypesenseSlugs.contains(slug)
-            }
-            .map { KickWebsiteSearchMapper.toUser(it) }
-
-        return LoadResult.Page(
-            data = websiteChannels,
-            prevKey = null,
-            nextKey = null
-        )
+    private suspend fun <T> attempt(name: String, block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "$name failed: ${e.message}")
+        Result.failure(e)
     }
 
-    private suspend fun kickLegacyLoad(params: LoadParams<Int>): LoadResult<Int, User> {
-        var page = params.key ?: 1
-        var nextPage: Int? = page
-        val users = linkedMapOf<String, User>()
-        var scannedPages = 0
-        while (users.size < params.loadSize && nextPage != null && scannedPages < 5) {
-            val response = kickRepository.getLivestreams(page = page, limit = params.loadSize, sort = "desc")
-            response.data
-                .filter { kickRepository.matchesQuery(it, query) }
-                .forEach { stream ->
-                    val channelId = stream.channel?.id?.toString() ?: stream.channelId?.toString() ?: return@forEach
-                    if (!users.containsKey(channelId)) {
-                        users[channelId] = User(
-                            channelId = channelId,
-                            channelLogin = stream.channel?.slug,
-                            channelName = stream.channel?.user?.username,
-                            profileImageUrl = stream.channel?.user?.profileImage,
-                            isLive = true
-                        )
-                    }
-                }
-            scannedPages += 1
-            nextPage = if (!response.nextPageUrl.isNullOrBlank()) {
-                page + 1
-            } else {
-                null
-            }
-            page += 1
-        }
-        return LoadResult.Page(
-            data = users.values.take(params.loadSize),
-            prevKey = null,
-            nextKey = nextPage
-        )
-    }
-
-    override fun getRefreshKey(state: PagingState<Int, User>): Int? {
-        return state.anchorPosition?.let { anchorPosition ->
-            val anchorPage = state.closestPageToPosition(anchorPosition)
-            anchorPage?.prevKey?.plus(1) ?: anchorPage?.nextKey?.minus(1)
-        }
-    }
+    override fun getRefreshKey(state: PagingState<Int, User>): Int? = null
 }

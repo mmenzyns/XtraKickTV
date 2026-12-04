@@ -1003,7 +1003,6 @@
     <string name="tv_multistream_group_saved">マルチストリームのグループを保存しました</string>
     <string name="tv_multistream_group_removed">保存したグループを削除しました</string>
     <string name="tv_multistream_group_offline">このグループで現在ライブ中の配信者はいません</string>
-    <string name="tv_about_discord">Discord サーバー (QR コード)</string>
     <string name="tv_chat_restricted_followers">メッセージを送信するにはこのチャンネルをフォローする必要があります</string>
     <string name="tv_chat_restricted_followers_duration">メッセージを送信するには %1$s 以上フォローしている必要があります</string>
     <string name="tv_chat_restricted_followers_wait">フォロワー限定チャット: 送信まであと %1$s お待ちください</string>

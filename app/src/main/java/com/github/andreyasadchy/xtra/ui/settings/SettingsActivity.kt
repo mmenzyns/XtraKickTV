@@ -963,7 +963,7 @@ class SettingsActivity : AppCompatActivity() {
             findPreference<Preference>("check_updates")?.setOnPreferenceClickListener {
                 viewModel.checkUpdates(
                     requireContext().prefs().getString(C.NETWORK_LIBRARY, C.OKHTTP),
-                    requireContext().prefs().getString(C.UPDATE_URL, null) ?: "https://api.github.com/repos/razeNFR/XtraATV/releases/latest",
+                    C.updateUrl(requireContext().prefs()),
                     requireContext().tokenPrefs().getLong(C.UPDATE_LAST_CHECKED, 0)
                 )
                 true
@@ -1042,7 +1042,7 @@ class SettingsActivity : AppCompatActivity() {
             }
             findPreference<Preference>("about_app")?.apply {
                 if (tvXml != 0) {
-                    title = "${getString(R.string.app_name)} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                    title = "${getString(R.string.app_name)} ${BuildConfig.VERSION_NAME}"
                 }
                 summary = com.github.andreyasadchy.xtra.ui.tv.TvAbout.CREDIT_TEXT
                 setOnPreferenceClickListener {
@@ -1056,10 +1056,6 @@ class SettingsActivity : AppCompatActivity() {
             }
             findPreference<Preference>("about_github")?.setOnPreferenceClickListener {
                 com.github.andreyasadchy.xtra.ui.tv.TvAbout.show(requireContext())
-                true
-            }
-            findPreference<Preference>("about_discord")?.setOnPreferenceClickListener {
-                com.github.andreyasadchy.xtra.ui.tv.TvAbout.show(requireContext(), discord = true)
                 true
             }
             findPreference<Preference>("about_device")?.apply {

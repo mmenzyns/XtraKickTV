@@ -228,9 +228,10 @@ object TvColors {
     val panel = ComposeColor(0xEE0B0E0F)
     val panelInner = ComposeColor(0xE6191B1F)
     val item = ComposeColor(0xD9191B1F)
-    val focused = ComposeColor(0xFF53FC18)
-    /** Text and icons of a focused item: black (#000000) on Kick Green for crisp contrast. */
-    val onFocused get() = ComposeColor(0xFF000000)
+    /** The focus indicator follows the ambiance color (Kick Green by default). */
+    val focused get() = ComposeColor(TvAccent.focus)
+    /** Text and icons of a focused item: dark (#0B0E0F) on the ambiance color. */
+    val onFocused get() = ComposeColor(TvAccent.onLight)
     /** The ambiance color (Kick Green without one). */
     val accent get() = ComposeColor(TvAccent.onDark)
     val secondaryText = ComposeColor(0xC8FFFFFF)

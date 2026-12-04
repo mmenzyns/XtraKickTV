@@ -822,6 +822,10 @@ class ExoPlayerService : BasePlaybackService() {
 
                 override fun onPlayerError(error: PlaybackException) {
                     updatePlaybackState()
+                    if (type == VIDEO) {
+                        val code = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                        android.util.Log.e("KickVodPlayer", "onPlayerError ${error.errorCodeName} http=$code videoId=$videoId", error)
+                    }
                     when (type) {
                         STREAM -> {
                             val generation = streamGeneration
@@ -2124,7 +2128,12 @@ class ExoPlayerService : BasePlaybackService() {
                         channelSlugOrId = channelLogin,
                         channelId = channelId,
                     )
-                } catch (_: Exception) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.e("KickVodPlayer", "no playback url for videoId=$videoId channel=$channelLogin", e)
+                    // said on the screen, rather than a player that stays black
+                    serviceListener?.toast(R.string.player_error, Toast.LENGTH_LONG)
                     null
                 }
                 if (result != null) {

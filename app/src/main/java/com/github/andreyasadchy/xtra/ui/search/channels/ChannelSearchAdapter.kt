@@ -59,11 +59,16 @@ class ChannelSearchAdapter(
                             )
                         )
                     }
-                    if (item.profileImage != null) {
+                    // the channels of the search without a picture get the one of Kick for them
+                    val picture = item.profileImage ?: KickApiHelper.getDefaultProfilePicture(item.id, item.login)
+                    // an offline channel is dimmed (a recycled row may have been one)
+                    val offline = item.isLive != true && item.liveViewers == null
+                    userImage.alpha = if (offline) 0.55f else 1f
+                    if (picture != null) {
                         userImage.visibility = View.VISIBLE
                         fragment.requireContext().imageLoader.enqueue(
                             ImageRequest.Builder(fragment.requireContext()).apply {
-                                data(item.profileImage)
+                                data(picture)
                                 if (context.prefs().getBoolean(C.UI_ROUND_USER_IMAGE, true)) {
                                     transformations(CircleCropTransformation())
                                 }
@@ -114,6 +119,14 @@ class ChannelSearchAdapter(
                         item.name?.let { userName.text = it }
                         root.setOnFocusChangeListener { _, hasFocus -> com.github.andreyasadchy.xtra.ui.view.TvMarquee.update(userName, hasFocus) }
                         com.github.andreyasadchy.xtra.ui.view.TvMarquee.update(userName, root.hasFocus())
+                        if (offline) {
+                            val followers = userFollowers.text.takeIf { item.followerCount != null }
+                            userFollowers.text = listOfNotNull(context.getString(R.string.offline), followers).joinToString(" · ")
+                            userFollowers.visibility = View.VISIBLE
+                        }
+                    } else if (offline) {
+                        typeText.visibility = View.VISIBLE
+                        typeText.text = context.getString(R.string.offline)
                     }
                 }
             }
