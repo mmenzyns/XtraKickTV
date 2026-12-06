@@ -54,8 +54,8 @@ android {
         applicationId = "com.xtrakick.tv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0-tv"
+        versionCode = 2
+        versionName = "1.1.0-tv"
         // Kick OAuth: only public values, from local.properties (empty without it). A client secret never goes in the app.
         val localProperties = Properties().apply {
             val file = rootProject.file("local.properties")

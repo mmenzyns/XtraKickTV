@@ -1,3 +1,10 @@
+# XtraKick TV v1.1.0
+
+### Changes
+- Fixed VOD playback: recordings are now resolved through Kick's own playback backend, so past broadcasts play again.
+- Subscriber-only VODs are now detected and shown with a "★ SUB" badge; opening them is blocked with a hint instead of a player error.
+- The TV login now opens the Kick sign-in form directly.
+
 # XtraKick TV v1.0.0
 
 ### Initial release
