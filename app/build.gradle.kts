@@ -21,6 +21,26 @@ android {
             storeFile = file("debug-keystore.jks")
             storePassword = "123456"
         }
+        // Optional production release key (from CI secrets); falls back to the committed
+        // debug keystore — the same one XtraATV uses — so local builds and CI installs
+        // stay interchangeable without any secrets.
+        create("release") {
+            val releaseStoreFile = (project.findProperty("RELEASE_KEYSTORE_FILE") as String?)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { file(it) }
+                ?.takeIf { it.isFile }
+            if (releaseStoreFile != null) {
+                storeFile = releaseStoreFile
+                storePassword = (project.findProperty("RELEASE_KEYSTORE_PASSWORD") as String?) ?: "123456"
+                keyAlias = (project.findProperty("RELEASE_KEY_ALIAS") as String?) ?: "debug"
+                keyPassword = (project.findProperty("RELEASE_KEY_PASSWORD") as String?) ?: "123456"
+            } else {
+                storeFile = file("debug-keystore.jks")
+                storePassword = "123456"
+                keyAlias = "debug"
+                keyPassword = "123456"
+            }
+        }
     }
     namespace = "com.github.andreyasadchy.xtra"
     compileSdk = 37
@@ -66,7 +86,7 @@ android {
             isShrinkResources = true
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
     buildFeatures {

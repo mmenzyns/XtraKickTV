@@ -1,20 +1,18 @@
 name: Release
 
+# A push to master (or a v* tag, or a manual run) builds the release APK and publishes it.
+# On master it skips publishing when that versionName is already released (same as XtraATV).
 on:
   push:
     branches: [master]
+    tags: ['v*']
   workflow_dispatch:
-
-concurrency:
-  group: release-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Build & release APK
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -26,11 +24,8 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install required SDK platform
-        run: sdkmanager "platforms;android-37"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Write local.properties
         run: |
@@ -38,25 +33,50 @@ jobs:
           echo "KICK_CLIENT_ID=01M8AJBPHNNVPNC07C8GNHT0YE" >> local.properties
           echo "KICK_TOKEN_ENDPOINT=https://id.kick.com/oauth/token" >> local.properties
 
-      - name: Read version
+      - name: Version
         id: version
         run: |
-          VERSION=$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" != refs/tags/* ]] && git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "$tag is already released, skipping"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Build release
-        run: ./gradlew assembleRelease testDebugUnitTest --no-daemon --stacktrace
+      - name: Decode release keystore
+        if: ${{ steps.version.outputs.publish == 'true' && secrets.RELEASE_KEYSTORE_BASE64 != '' }}
+        run: echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > release-keystore.jks
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk "XtraKickTV-${{ steps.version.outputs.version }}.apk"
+      - name: Build release APK
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          ARGS=()
+          if [[ -f release-keystore.jks ]]; then
+            ARGS+=("-PRELEASE_KEYSTORE_FILE=$PWD/release-keystore.jks")
+            ARGS+=("-PRELEASE_KEYSTORE_PASSWORD=${{ secrets.RELEASE_KEYSTORE_PASSWORD }}")
+            ARGS+=("-PRELEASE_KEY_ALIAS=${{ secrets.RELEASE_KEY_ALIAS }}")
+            ARGS+=("-PRELEASE_KEY_PASSWORD=${{ secrets.RELEASE_KEY_PASSWORD }}")
+          fi
+          ./gradlew assembleRelease testDebugUnitTest --no-daemon --stacktrace "${ARGS[@]}"
 
-      - name: Create or update release
-        uses: ncipollo/release-action@v1
+      - name: Name the APK
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          cp app/build/outputs/apk/release/app-release.apk "XtraKickTV-${tag#v}.apk"
+
+      - name: Publish release
+        if: steps.version.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
         with:
-          tag: "v${{ steps.version.outputs.version }}"
-          name: "XtraKick TV ${{ steps.version.outputs.version }}"
-          bodyFile: docs/release-notes.md
-          artifacts: "XtraKickTV-${{ steps.version.outputs.version }}.apk"
-          allowUpdates: true
-          makeLatest: true
-          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: XtraKick TV ${{ steps.version.outputs.tag }}
+          body_path: docs/release-notes.md
+          files: XtraKickTV-*.apk
+          make_latest: true
