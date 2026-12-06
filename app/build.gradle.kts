@@ -1,5 +1,9 @@
 import java.util.Properties
 
+// Base of the version name ("major.minor"); the patch and versionCode are derived
+// automatically from the git commit count. Bump this only for a breaking change.
+val BASE_VERSION = "1.1"
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -54,8 +58,18 @@ android {
         applicationId = "com.xtrakick.tv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1.0-tv"
+        // Automatic versioning: versionCode is the git commit count (monotonic), and
+        // versionName is BASE_VERSION.<commitCount>-tv. Override for a special build with
+        // -PVERSION_CODE / -PVERSION_NAME.
+        val gitCommitCount = runCatching {
+            ProcessBuilder("git", "rev-list", "--count", "HEAD")
+                .directory(rootProject.projectDir)
+                .redirectErrorStream(true)
+                .start()
+                .inputStream.bufferedReader().use { it.readText().trim().toInt() }
+        }.getOrDefault(1)
+        versionCode = (project.findProperty("VERSION_CODE") as String?)?.toIntOrNull() ?: gitCommitCount
+        versionName = (project.findProperty("VERSION_NAME") as String?) ?: "$BASE_VERSION.$gitCommitCount-tv"
         // Kick OAuth: only public values, from local.properties (empty without it). A client secret never goes in the app.
         val localProperties = Properties().apply {
             val file = rootProject.file("local.properties")
