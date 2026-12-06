@@ -27,7 +27,12 @@ class Video(
     val uuid: String? = null,
     val slug: String? = null,
     val vodId: String? = null,
+    val status: String? = null,
 ) : Parcelable {
+
+    /** True when Kick withholds the recording behind a subscription. */
+    val isSubscriberOnly: Boolean
+        get() = status == "subscriber_only"
 
     // Compatibility aliases for XtraATV TV UI
     var channelImageURL: String?

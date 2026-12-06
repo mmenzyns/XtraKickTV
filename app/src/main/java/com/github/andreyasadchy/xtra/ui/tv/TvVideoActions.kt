@@ -30,17 +30,19 @@ object TvVideoActions {
         val name = video.channelName ?: video.channelLogin ?: ""
         val started = positionMs != null && positionMs > 0L
         val actions = buildList {
-            if (started && !finished) {
-                add(TvActionPanel.Action(activity.getString(R.string.tv_resume), R.drawable.tv_ic_play) {
-                    activity.startVideo(video, positionMs)
-                })
-                add(TvActionPanel.Action(activity.getString(R.string.tv_watch_from_start), R.drawable.tv_ic_replay) {
-                    activity.startVideo(video, 0, ignoreSavedPosition = true)
-                })
-            } else {
-                add(TvActionPanel.Action(activity.getString(R.string.tv_multistream_watch), R.drawable.tv_ic_play) {
-                    activity.startVideo(video, if (finished) 0L else null, ignoreSavedPosition = finished)
-                })
+            if (!video.isSubscriberOnly) {
+                if (started && !finished) {
+                    add(TvActionPanel.Action(activity.getString(R.string.tv_resume), R.drawable.tv_ic_play) {
+                        activity.startVideo(video, positionMs)
+                    })
+                    add(TvActionPanel.Action(activity.getString(R.string.tv_watch_from_start), R.drawable.tv_ic_replay) {
+                        activity.startVideo(video, 0, ignoreSavedPosition = true)
+                    })
+                } else {
+                    add(TvActionPanel.Action(activity.getString(R.string.tv_multistream_watch), R.drawable.tv_ic_play) {
+                        activity.startVideo(video, if (finished) 0L else null, ignoreSavedPosition = finished)
+                    })
+                }
             }
             val id = video.id
             if (started && !id.isNullOrBlank()) {

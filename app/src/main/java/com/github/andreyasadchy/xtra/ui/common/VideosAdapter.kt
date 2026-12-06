@@ -1,6 +1,7 @@
 package com.github.andreyasadchy.xtra.ui.common
 
 import android.content.Intent
+import android.widget.Toast
 import android.text.format.DateUtils
 import android.view.LayoutInflater
 import android.view.View
@@ -89,7 +90,13 @@ class VideosAdapter(
                     val startFromBeginning = position != null && durSec != null && durSec > 0 && position >= (durSec * 1000)
                             && !item.thumbnail.isNullOrBlank()
                     val isTv = com.github.andreyasadchy.xtra.ui.view.TvUi.isTv(context)
+                    val subOnly = item.isSubscriberOnly
+                    subOnlyBadge.visibility = if (subOnly) View.VISIBLE else View.GONE
                     root.setOnClickListener {
+                        if (subOnly) {
+                            Toast.makeText(context, R.string.tv_video_subscriber_only, Toast.LENGTH_SHORT).show()
+                            return@setOnClickListener
+                        }
                         (fragment.activity as MainActivity).startVideo(
                             item,
                             if (startFromBeginning) {

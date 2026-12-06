@@ -891,6 +891,7 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
         uploadDate = createdAt,
         duration = durationSeconds?.toString(),
         type = type,
+        status = if (subOnly) "subscriber_only" else null,
     )
 
     private fun com.github.andreyasadchy.xtra.model.ui.Video.toResumeItem(positionMs: Long) = com.github.andreyasadchy.xtra.ui.tv.TvResumeHistory.Item(
@@ -907,6 +908,7 @@ class TvHomeFragment : Fragment(), com.github.andreyasadchy.xtra.ui.tv.TvPreview
         durationSeconds = durationSeconds,
         positionMs = positionMs,
         type = type,
+        subOnly = isSubscriberOnly,
     )
 
     /** OK held down on a video of "Continue watching" or "Followed videos": resume, watch from the start, remove from the history, open channel. */

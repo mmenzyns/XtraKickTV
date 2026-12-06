@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
@@ -3058,12 +3059,17 @@ private fun FollowedVideoCard(
 ) {
     val small = width < 230.dp
     val positionMs = actions.videoPosition(video)
+    val context = LocalContext.current
     FocusCard(
         width = width,
         modifier = modifier,
         onClick = {
             onSelected()
-            actions.openFollowedVideo(video)
+            if (video.isSubscriberOnly) {
+                Toast.makeText(context, R.string.tv_video_subscriber_only, Toast.LENGTH_SHORT).show()
+            } else {
+                actions.openFollowedVideo(video)
+            }
         },
         onLongClick = {
             onSelected()
@@ -3078,6 +3084,20 @@ private fun FollowedVideoCard(
                     .background(Color(0xFF222129))
             ) {
                 VideoThumbnail(video.thumbnail, video.channelImage)
+                if (video.isSubscriberOnly) {
+                    Text(
+                        "★ SUB",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFE9DCFF),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xCC000000))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
                 val seconds = video.durationSeconds ?: 0
                 if (seconds > 0) {
                     Text(

@@ -47,7 +47,7 @@ class LoginActivity : AppCompatActivity() {
         const val EXTRA_EXPIRED = "tv_login_expired"
         // the addresses and the selectors of the login are the ones of Xtra-Kick (KickFollowImportDialog / Resolver)
         private const val KICK_HOME_URL = "https://kick.com/"
-        private const val KICK_LOGIN_URL = "https://id.kick.com/en/login"
+        private const val KICK_LOGIN_URL = "https://id.kick.com/login"
         private const val FORM_TRIES = 10
 
         /** "form" when the login form is shown, "clicked" after a click on "Log In", else "none". */
@@ -168,7 +168,9 @@ class LoginActivity : AppCompatActivity() {
         screen?.visibility = View.GONE
         root.addView(layout, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         layout.requestFocus()
-        webView.loadUrl(KICK_HOME_URL)
+        // Go straight to the login form: the homepage auto-click flow was flaky and left
+        // the user staring at the Kick homepage instead of the sign-in screen.
+        webView.loadUrl(KICK_LOGIN_URL)
         Toast.makeText(this, R.string.kick_login_web_hint, Toast.LENGTH_LONG).show()
 
         // the session_token cookie appears when the login is done: save the account then

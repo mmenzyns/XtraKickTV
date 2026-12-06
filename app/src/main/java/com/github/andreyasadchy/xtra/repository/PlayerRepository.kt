@@ -159,7 +159,17 @@ class PlayerRepository(
 
         val numericId = id.all(Char::isDigit)
         val listed = if (numericId) fromChannelList() ?: byId() else byId() ?: fromChannelList()
+        // Kick's public listing APIs no longer return VOD playback URLs (source is empty),
+        // so resolve through Kick's own tv.kick.com stream-playback endpoint, matching the
+        // recording by its channel id + title/duration.
         val directUrl = listed?.url?.takeIf { it.isNotBlank() }
+            ?: (listed?.channelId ?: channelId)?.takeIf { it.isNotBlank() }?.let { chId ->
+                kickRepository.resolveVodPlaybackUrlViaStreamApi(
+                    channelId = chId,
+                    title = listed?.title.orEmpty(),
+                    durationSeconds = listed?.durationSeconds?.toLong(),
+                )
+            }
             ?: kickRepository.resolveSubOnlyVodPlaybackUrl(
                 videoId = id,
                 channelId = channelId ?: listed?.channelId,

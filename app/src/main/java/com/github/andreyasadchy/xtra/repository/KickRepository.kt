@@ -3574,6 +3574,8 @@ class KickRepository constructor(
                     ?: channelLogo
                 val ingestVodId = item.objOrNull("livestream")?.primitiveOrNull("vod_id")
                     ?: item.primitiveOrNull("vod_id")
+                val videoStatus = item.objOrNull("video")?.primitiveOrNull("status")
+                    ?: item.primitiveOrNull("status")
                 Video(
                     id = id,
                     source = C.KICK,
@@ -3594,6 +3596,7 @@ class KickRepository constructor(
                     uuid = uuid,
                     slug = slug,
                     vodId = ingestVodId,
+                    status = videoStatus,
                 )
             }
             .distinctBy { it.id }
@@ -4343,6 +4346,120 @@ class KickRepository constructor(
             )
         }
         null
+    }
+
+    /**
+     * Resolves a VOD playback URL through Kick's own stream-playback endpoint — the
+     * same endpoint the official Kick TV/mobile apps use. The public listing APIs
+     * (getChannelVideos, getVideoById) stopped returning VOD playback URLs, and the
+     * numeric listing ids are unknown to the tv.kick.com backend, which keys recordings
+     * by a timestamp ULID. So this first reads the channel's recordings from
+     * /api/v1/channels/{channelId}/videos, matches the listing by title/duration, then
+     * POSTs /api/v1/stream/{streamId}/playback to obtain the signed HLS master playlist.
+     * Returns null when the recording cannot be resolved.
+     */
+    suspend fun resolveVodPlaybackUrlViaStreamApi(
+        channelId: String,
+        title: String,
+        durationSeconds: Long?,
+    ): String? = withContext(Dispatchers.IO) {
+        val chId = channelId.trim().takeIf { it.isNotBlank() && it.all(Char::isDigit) } ?: run {
+            Log.w("KickVodPlayer", "stream playback needs a numeric channel id, got: $channelId")
+            return@withContext null
+        }
+        val bearer = AuthStateHelper.getKickBearerToken(context)?.let { "Bearer $it" }
+            ?: getKickCookieHeader()?.let { AuthStateHelper.extractKickSessionToken(it) }?.let { "Bearer $it" }
+            ?: getKickCookieHeader()?.let { extractKickWebAuthToken(it) }?.let { "Bearer $it" }
+        fun newRequest(url: String): Request.Builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", kickWebUserAgent)
+            .header("Accept", "application/json")
+            .header("x-app-platform", "tv")
+            .apply { bearer?.let { header("Authorization", it) } }
+
+        // 1. Find the recording's timestamp ULID on the tv.kick.com backend.
+        val listUrl = "https://tv.kick.com/api/v1/channels/${urlEncode(chId)}/videos"
+        val listRaw = try {
+            okHttpClient.newCall(newRequest(listUrl).build()).useCancellable { response ->
+                if (!response.isSuccessful) throw IOException("Kick channel recordings failed (${response.code})")
+                response.body.string()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("KickVodPlayer", "tv.kick.com channel recordings failed for $chId: ${e.message}")
+            return@withContext null
+        }
+        val listRoot = runCatching { json.parseToJsonElement(listRaw).jsonObject }.getOrNull() ?: return@withContext null
+        val items = (listRoot["data"] as? JsonArray)?.mapNotNull { it as? JsonObject } ?: return@withContext null
+        val streamId = items.firstOrNull { item -> item.primitiveOrNull("title") == title }
+            ?.primitiveOrNull("id")?.takeIf { it.isNotBlank() }
+            ?: items.firstOrNull { item ->
+                durationSeconds != null && item.firstLongOrNull("duration") == durationSeconds
+            }?.primitiveOrNull("id")?.takeIf { it.isNotBlank() }
+            ?: run {
+                Log.w("KickVodPlayer", "no recording on tv.kick.com for channel $chId title=\"${title.take(40)}\" dur=$durationSeconds")
+                return@withContext null
+            }
+
+        // 2. Ask the playback endpoint for the signed HLS master playlist.
+        val url = "https://tv.kick.com/api/v1/stream/${urlEncode(streamId)}/playback"
+        val body = buildJsonObject {
+            put("video_player", buildJsonObject {
+                put("player", buildJsonObject {
+                    put("player_name", JsonPrimitive("AndroidTV"))
+                    put("player_version", JsonPrimitive("AndroidTV_1.13.2"))
+                    put("player_software", JsonPrimitive("ExoPlayer"))
+                    put("player_software_version", JsonPrimitive("ExoPlayer 1.10.1"))
+                })
+                put("mux_sdk", buildJsonObject {
+                    put("sdk_available", JsonPrimitive(true))
+                    put("mux_sdk_version", JsonPrimitive("1.13.0"))
+                })
+            })
+            put("video_session", buildJsonObject {
+                put("page_type", JsonPrimitive("video"))
+            })
+            put("user_session", buildJsonObject {
+                put("player_device_id", JsonPrimitive(getOrCreateKickPlayerDeviceId()))
+            })
+        }.toString()
+        val raw = try {
+            okHttpClient.newCall(
+                newRequest(url)
+                    .header("Content-Type", "application/json")
+                    .post(body.toRequestBody("application/json".toMediaTypeOrNull()))
+                    .build()
+            ).useCancellable { response ->
+                if (!response.isSuccessful) throw IOException("Kick stream playback failed (${response.code}) for $url")
+                response.body.string()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("KickVodPlayer", "stream playback endpoint failed for $streamId: ${e.message}")
+            return@withContext null
+        }
+        val playbackRoot = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@withContext null
+        val vodUrl = playbackRoot
+            .objOrNull("playback_url")
+            ?.primitiveOrNull("vod")
+            ?: playbackRoot.objOrNull("data")?.objOrNull("playback_url")?.primitiveOrNull("vod")
+        if (vodUrl.isNullOrBlank()) {
+            Log.w("KickVodPlayer", "stream playback: no vod url for $streamId (response=${raw.take(200)})")
+            return@withContext null
+        }
+        Log.i("KickVodPlayer", "tv.kick.com playback resolved for $streamId: $vodUrl")
+        vodUrl
+    }
+
+    private fun getOrCreateKickPlayerDeviceId(): String {
+        val prefs = context.prefs()
+        val existing = prefs.getString("kick_player_device_id", null)
+        if (!existing.isNullOrBlank()) return existing
+        val id = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString("kick_player_device_id", id).apply()
+        return id
     }
 
     // Subscriber-only replays withhold playback_url on every web API, but the IVS
