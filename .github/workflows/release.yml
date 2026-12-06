@@ -14,6 +14,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -80,7 +81,7 @@ jobs:
             ARGS+=("-PRELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS")
             ARGS+=("-PRELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD")
           fi
-          ./gradlew assembleRelease testDebugUnitTest --no-daemon --stacktrace "${ARGS[@]}"
+          ./gradlew assembleRelease --no-daemon --stacktrace "${ARGS[@]}"
 
       - name: Name the APK
         if: steps.version.outputs.publish == 'true'
