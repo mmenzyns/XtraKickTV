@@ -1,0 +1,23 @@
+{
+  "branches": ["master"],
+  "tagFormat": "v${version}",
+  "plugins": [
+    "@semantic-release/commit-analyzer",
+    "@semantic-release/release-notes-generator",
+    ["@semantic-release/changelog", { "changelogFile": "CHANGELOG.md", "changelogTitle": "# Changelog" }],
+    ["@semantic-release/exec", { "prepareCmd": "scripts/release-build.sh ${nextRelease.version}" }],
+    ["@semantic-release/github", {
+      "assets": [
+        { "path": "dist/XtraKickTV-*.apk", "label": "XtraKickTV-${nextRelease.version}.apk" },
+        { "path": "dist/XtraKickTV.apk", "label": "XtraKickTV.apk (always the latest version)" }
+      ],
+      "successComment": false,
+      "failComment": false,
+      "releasedLabels": false
+    }],
+    ["@semantic-release/git", {
+      "assets": ["CHANGELOG.md", "docs/release-notes.md"],
+      "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
+    }]
+  ]
+}

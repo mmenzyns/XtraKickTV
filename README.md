@@ -8,11 +8,16 @@ Not affiliated with Kick.
 
 ## Download
 
-Get the APK from the [Releases](https://github.com/mmenzyns/XtraKickTV/releases/latest) page and install it on the TV
-(for example with the Downloader app), or from a computer:
+**Downloader app on the TV: code `5356074`**
+
+Or get the APK from the [Releases](https://github.com/mmenzyns/XtraKickTV/releases/latest) page. This link always
+downloads the newest version:
+[`XtraKickTV.apk`](https://github.com/mmenzyns/XtraKickTV/releases/latest/download/XtraKickTV.apk).
+
+From a computer:
 
 ```
-adb install -r XtraKickTV-1.0.0.apk
+adb install -r XtraKickTV.apk
 ```
 
 It installs next to Xtra, XtraATV and XtraPlus (package `com.xtrakick.tv`).
@@ -29,6 +34,23 @@ JDK 21 and the Android SDK:
 ```
 
 `local.properties` may set `KICK_CLIENT_ID` (public value). Never put a client secret in the app.
+
+## Releases and versioning
+
+Releases are automatic: every push to `master` runs [semantic-release](https://github.com/semantic-release/semantic-release)
+(`.github/workflows/release.yml`, `.releaserc.json`). The commit messages since the last release decide the next
+[semantic version](https://semver.org), so they follow [Conventional Commits](https://www.conventionalcommits.org):
+
+| Commit message | Release |
+|---|---|
+| `fix: VOD stays black after seeking` | patch, 1.1.0 → 1.1.1 |
+| `feat: chat replies with the remote` | minor, 1.1.0 → 1.2.0 |
+| `feat!: …` or a `BREAKING CHANGE:` footer | major, 1.1.0 → 2.0.0 |
+| `chore:`, `ci:`, `docs:`, `refactor:`, `test:` … | no release |
+
+A release builds the APK with that version (`versionCode` = major × 1 000 000 + minor × 1 000 + patch), tags
+`v<version>`, publishes the GitHub release with `XtraKickTV-<version>.apk` and `XtraKickTV.apk`, and commits
+`CHANGELOG.md` and the in-app release notes (`docs/release-notes.md`). Local builds are `<last release>-dev`.
 
 ## License
 

@@ -62,3 +62,4 @@ fastlane/readme.md
 
 /.kotlin/
 local.properties
+/dist/

@@ -1,8 +1,27 @@
 import java.util.Properties
 
-// Base of the version name ("major.minor"); the patch and versionCode are derived
-// automatically from the git commit count. Bump this only for a breaking change.
-val BASE_VERSION = "1.1"
+// Versions come from semantic-release (Conventional Commits, see .releaserc.json): the release workflow passes
+// -PVERSION_NAME=<x.y.z>. A local build takes the version of the last release tag (v<x.y.z>) with "-dev".
+fun gitOutput(vararg args: String): String? = runCatching {
+    ProcessBuilder("git", *args)
+        .directory(rootDir)
+        .redirectErrorStream(true)
+        .start()
+        .inputStream.bufferedReader().use { it.readText().trim() }
+}.getOrNull()?.takeIf { it.isNotEmpty() && !it.startsWith("fatal") }
+
+val releaseVersion: String = (project.findProperty("VERSION_NAME") as String?)
+    ?: gitOutput("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "--exclude", "*-*")
+        ?.removePrefix("v")?.let { "$it-dev" }
+    ?: "0.0.0-dev"
+
+// versionCode must grow with every release: major * 1 000 000 + minor * 1 000 + patch (1.2.3 -> 1002003).
+// Older builds used the commit count (below 1 000 000), so every new version installs over them.
+val releaseVersionCode: Int = (project.findProperty("VERSION_CODE") as String?)?.toIntOrNull()
+    ?: Regex("""^(\d+)\.(\d+)\.(\d+)""").find(releaseVersion)?.destructured?.let { (major, minor, patch) ->
+        major.toInt() * 1_000_000 + minor.toInt() * 1_000 + patch.toInt()
+    }
+    ?: 1
 
 plugins {
     alias(libs.plugins.android.application)
@@ -58,18 +77,8 @@ android {
         applicationId = "com.xtrakick.tv"
         minSdk = 24
         targetSdk = 37
-        // Automatic versioning: versionCode is the git commit count (monotonic), and
-        // versionName is BASE_VERSION.<commitCount>-tv. Override for a special build with
-        // -PVERSION_CODE / -PVERSION_NAME.
-        val gitCommitCount = runCatching {
-            ProcessBuilder("git", "rev-list", "--count", "HEAD")
-                .directory(rootProject.projectDir)
-                .redirectErrorStream(true)
-                .start()
-                .inputStream.bufferedReader().use { it.readText().trim().toInt() }
-        }.getOrDefault(1)
-        versionCode = (project.findProperty("VERSION_CODE") as String?)?.toIntOrNull() ?: gitCommitCount
-        versionName = (project.findProperty("VERSION_NAME") as String?) ?: "$BASE_VERSION.$gitCommitCount-tv"
+        versionCode = releaseVersionCode
+        versionName = releaseVersion
         // Kick OAuth: only public values, from local.properties (empty without it). A client secret never goes in the app.
         val localProperties = Properties().apply {
             val file = rootProject.file("local.properties")
