@@ -8,7 +8,7 @@ Not affiliated with Kick.
 
 ## Download
 
-**Downloader app on the TV: code `5356074`**
+**Downloader app on the TV: code `7244187`**
 
 Or get the APK from the [Releases](https://github.com/mmenzyns/XtraKickTV/releases/latest) page. This link always
 downloads the newest version:
