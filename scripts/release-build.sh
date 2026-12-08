@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Called by semantic-release (@semantic-release/exec, prepare step) with the new version, after CHANGELOG.md was
 # written: puts the notes of this version in docs/release-notes.md (shown in the app), builds the signed release APK
-# and copies it to dist/ under a versioned name and under a fixed one (the latest-download link and Downloader code).
+# and copies it to dist/XtraKickTV.apk: always the same name, so releases/latest/download/XtraKickTV.apk (and the
+# Downloader code) gives the newest version.
 set -euo pipefail
 version="$1"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "bad version: $version" >&2; exit 1; }
@@ -24,5 +25,4 @@ fi
 ./gradlew assembleRelease --no-daemon --stacktrace "${args[@]}"
 
 mkdir -p dist
-cp app/build/outputs/apk/release/app-release.apk "dist/XtraKickTV-$version.apk"
 cp app/build/outputs/apk/release/app-release.apk dist/XtraKickTV.apk

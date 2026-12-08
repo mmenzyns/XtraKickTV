@@ -8,8 +8,7 @@
     ["@semantic-release/exec", { "prepareCmd": "scripts/release-build.sh ${nextRelease.version}" }],
     ["@semantic-release/github", {
       "assets": [
-        { "path": "dist/XtraKickTV-*.apk", "label": "XtraKickTV-${nextRelease.version}.apk" },
-        { "path": "dist/XtraKickTV.apk", "label": "XtraKickTV.apk (always the latest version)" }
+        { "path": "dist/XtraKickTV.apk", "name": "XtraKickTV.apk" }
       ],
       "successComment": false,
       "failComment": false,
