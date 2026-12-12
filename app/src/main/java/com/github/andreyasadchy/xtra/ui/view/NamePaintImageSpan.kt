@@ -63,28 +63,30 @@ class NamePaintImageSpan(
                 fullHeight = top + drawableHeight
             }
         }
-        drawable.setBounds(xOffset, top, fullWidth, fullHeight)
-        drawable.draw(canvas)
-        val maskBitmap = Bitmap.createBitmap(max(fullWidth - xOffset, 0), max(fullHeight - top, 0), Bitmap.Config.ARGB_8888)
-        val maskCanvas = Canvas(maskBitmap)
+        val layerWidth = max(fullWidth - xOffset, 0)
+        val layerHeight = max(fullHeight - top, 0)
+        if (layerWidth == 0 || layerHeight == 0) return
+        val yOffset = y.toFloat() - top
+        // shadows under the name, drawn with the text itself
+        shadows?.forEach {
+            val shadowPaint = Paint(paint)
+            shadowPaint.color = it.color
+            shadowPaint.setShadowLayer(it.radius, it.xOffset, it.yOffset, it.color)
+            canvas.drawText(name, x, y.toFloat(), shadowPaint)
+        }
+        // the paint (gradient or image) kept only where the letters are: it needs no opaque background behind the
+        // message, so it also works on a see-through chat
+        val layer = Bitmap.createBitmap(layerWidth, layerHeight, Bitmap.Config.ARGB_8888)
+        val layerCanvas = Canvas(layer)
+        drawable.setBounds(0, 0, layerWidth, layerHeight)
+        drawable.draw(layerCanvas)
         val maskPaint = Paint(paint)
         maskPaint.style = Paint.Style.FILL
-        maskPaint.color = bottomBackgroundColor
-        maskCanvas.drawPaint(maskPaint)
-        backgroundColor?.let {
-            maskPaint.color = it
-            maskCanvas.drawPaint(maskPaint)
-        }
-        maskPaint.color = paint.color
-        val yOffset = y.toFloat() - top
-        shadows?.forEach {
-            maskPaint.setShadowLayer(it.radius, it.xOffset, it.yOffset, it.color)
-            maskCanvas.drawText(name, 0f, yOffset, maskPaint)
-        }
         maskPaint.clearShadowLayer()
-        maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC)
-        maskPaint.alpha = 0
-        maskCanvas.drawText(name, 0f, yOffset, maskPaint)
-        canvas.drawBitmap(maskBitmap, xOffset.toFloat(), top.toFloat(), paint)
+        maskPaint.color = android.graphics.Color.BLACK
+        maskPaint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        layerCanvas.drawText(name, 0f, yOffset, maskPaint)
+        canvas.drawBitmap(layer, xOffset.toFloat(), top.toFloat(), null)
+        layer.recycle()
     }
 }

@@ -1465,7 +1465,11 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                         chatUrl = chatUrl,
                         getEmoteBytes = viewModel::getEmoteBytes,
                         fragment = this@ChatFragment,
-                        backgroundColor = MaterialColors.getColor(requireView(), com.google.android.material.R.attr.colorSurface),
+                        backgroundColor = if (resources.getBoolean(R.bool.isTv)) {
+                            android.graphics.Color.TRANSPARENT
+                        } else {
+                            MaterialColors.getColor(requireView(), com.google.android.material.R.attr.colorSurface)
+                        },
                         dialogBackgroundColor = MaterialColors.getColor(
                             requireView(),
                             if (requireContext().prefs().getBoolean(C.UI_THEME_MATERIAL3, true)) {
@@ -2315,7 +2319,8 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
                 messageView.visibility = View.GONE
                 dismissActiveReply()
                 val isChatBarVisible = !isPlayerContext || ctx.prefs().getBoolean(C.KEY_CHAT_BAR_VISIBLE, true)
-                guestLoginPromptView.visibility = if (isLive && !isLiveRewound && !currentLoggedIn && isChatBarVisible) View.VISIBLE else View.GONE
+                // TV: no "log in to chat" button under the chat (the account is in the side menu)
+                guestLoginPromptView.visibility = if (!resources.getBoolean(R.bool.isTv) && isLive && !isLiveRewound && !currentLoggedIn && isChatBarVisible) View.VISIBLE else View.GONE
                 messagingEnabled = false
             }
         }
@@ -2844,7 +2849,9 @@ class ChatFragment : BaseNetworkFragment(), MessageClickedDialog.OnButtonClickLi
             showStvBadges = prefs.getBoolean(C.CHAT_SHOW_STV_BADGES, true),
             showKickBadges = prefs.getBoolean(C.CHAT_SHOW_KICK_BADGES, true),
             showPersonalEmotes = prefs.getBoolean(C.CHAT_SHOW_PERSONAL_EMOTES, true),
-            enableAlternatingLineShadows = prefs.getBoolean(C.CHAT_ALTERNATING_LINE_SHADOW, true),
+            // TV: the messages have no background of their own (no alternating shades nor dividers): the background of the
+            // chat, with the opacity of the chat settings, is the only one
+            enableAlternatingLineShadows = !resources.getBoolean(R.bool.isTv) && prefs.getBoolean(C.CHAT_ALTERNATING_LINE_SHADOW, true),
             alternatingLineShadowStrength = prefs.getInt(
                 C.CHAT_ALTERNATING_LINE_SHADOW_STRENGTH,
                 ChatBackgroundUtils.DEFAULT_ALTERNATING_LINE_SHADOW_STRENGTH
